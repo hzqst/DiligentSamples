@@ -139,7 +139,7 @@ struct PathTracerConstants
 
     Uint32 nestedDielectricsQuality = 1;
     Uint32 superResolutionActive    = 0;
-    Uint32 transparentBackground    = 0; // Reference only: the pixels whose camera ray misses the scene are transparent.
+    Uint32 _paddingR6_1             = 0;
     Uint32 _paddingR6_2             = 0;
 
     PathTracerCameraData camera     = {};
@@ -155,7 +155,6 @@ static_assert(offsetof(PathTracerConstants, genericTSLineStride) == 104, "PathTr
 static_assert(offsetof(PathTracerConstants, sampleIndex) == 128, "PathTracerConstants sampleIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, environmentIntensity) == 140, "PathTracerConstants environmentIntensity offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, nestedDielectricsQuality) == 160, "PathTracerConstants nestedDielectricsQuality offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(PathTracerConstants, transparentBackground) == 168, "PathTracerConstants transparentBackground offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, camera) == 176, "PathTracerConstants camera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConstants prevCamera offset must match PathTracer/PathTracerShared.h");
 
@@ -204,8 +203,11 @@ struct SampleConstants
     PathTracerConstants  ptConsts                  = {};
     RTXPTEnvMapConstants envMap                    = {};
     RTXPTSunConstants    sun                       = {};
+    // The radiance, in scene units, that a camera ray sees where it leaves the scene directly or only through delta
+    // lobes, in place of the environment and the sun disk, when w is nonzero. Other rays still see the environment.
+    float4 cameraBackground = float4{0, 0, 0, 0};
 };
-static_assert(sizeof(SampleConstants) == 1584, "SampleConstants layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SampleConstants) == 1600, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, view) == 160, "SampleConstants view offset must match PathTracer/PathTracerShared.h");
@@ -214,6 +216,7 @@ static_assert(offsetof(SampleConstants, camera) == 896, "SampleConstants camera 
 static_assert(offsetof(SampleConstants, ptConsts) == 1008, "SampleConstants ptConsts offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, envMap) == 1408, "SampleConstants envMap offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, sun) == 1536, "SampleConstants sun offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, cameraBackground) == 1584, "SampleConstants cameraBackground offset must match PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants
 {

@@ -212,10 +212,6 @@ struct RTXPTEmbeddedViewCreateInfo
     bool                             EnableProfiling  = false;
     //Hosts that can reject a submitted frame explicitly CommitFrame after Render succeeds, or InvalidateOutput.
     bool DeferredFrameCommit = false;
-    //Reference only: the camera does not see the environment, which still lights the scene. The output's alpha is the
-    //coverage of each pixel by the scene, and its color is premultiplied by it: a pixel whose camera rays all miss is
-    //transparent black. The other modes return UnsupportedViewConfiguration.
-    bool TransparentBackground = false;
     //Native validation control only: false makes NRD ignore the per-pixel history validity of the layers.
     bool NativeHistoryConfidence = true;
     //RealtimeNative and RealtimeDLSSSR: the radiance denoiser of the layers (RTXPTRealtimeDenoiser: REBLUR keeps part
@@ -300,7 +296,10 @@ public:
     //jitter; DLSSSR and DLSSRR add their own. AutoExposure is the auto exposure of the view's camera, required when
     //Display enables it and ignored otherwise: Render begins its frame at Time and meters it, and the host commits that
     //frame once it has accepted the whole frame (RTXPTAutoExposure::Commit). A Render that fails aborts it.
-    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr);
+    //CameraBackground, when not null, is the radiance in scene units (finite, not negative) that the camera sees in
+    //place of the environment and the sun disk, where its rays leave the scene directly or only through mirrors and
+    //glass; the environment still lights the scene. A Reference view whose background changes restarts accumulation.
+    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* CameraBackground = nullptr);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.
     void InvalidateOutput();

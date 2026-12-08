@@ -1449,12 +1449,12 @@ void RTXPTSample::UpdateFrameConstants(double CurrTime)
             m_CurrentSuperResolutionFrame.Enabled ?
         1u :
         0u;
-    PtConsts.transparentBackground = 0u;
-    PtConsts._paddingR6_2          = 0u;
-    PtConsts.camera                = CurrentCamera;
-    PtConsts.prevCamera            = PreviousCamera;
-    m_LastFrameConstants.envMap    = m_EnvMapBaker.GetConstants();
-    m_LastFrameConstants.sun       = pSceneLights != nullptr ? MakeRTXPTSunConstants(*pSceneLights) : RTXPTSunConstants{};
+    PtConsts._paddingR6_1       = 0u;
+    PtConsts._paddingR6_2       = 0u;
+    PtConsts.camera             = CurrentCamera;
+    PtConsts.prevCamera         = PreviousCamera;
+    m_LastFrameConstants.envMap = m_EnvMapBaker.GetConstants();
+    m_LastFrameConstants.sun    = pSceneLights != nullptr ? MakeRTXPTSunConstants(*pSceneLights) : RTXPTSunConstants{};
 
     if (m_FrameConstantsCB)
     {
