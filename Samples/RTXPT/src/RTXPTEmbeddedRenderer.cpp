@@ -131,9 +131,9 @@ RTXPTErrorCode RTXPTEmbeddedScene::Initialize(IRenderDevice* Device, IDeviceCont
     auto& S           = *m_Impl;
     S.EnableProfiling = CreateInfo.EnableProfiling;
     //An empty scene names neither a scene nor materials; a scene names both.
-    const bool EmptyScene = !CreateInfo.Scene && !CreateInfo.Materials;
-    const bool Source     = EmptyScene || (CreateInfo.Scene && CreateInfo.Materials);
-    if (!Device || !Context || !Source || !CreateInfo.Shaders || !CreateInfo.Cache ||
+    const bool EmptyScene  = !CreateInfo.Scene && !CreateInfo.Materials;
+    const bool SourceValid = EmptyScene || (CreateInfo.Scene && CreateInfo.Materials);
+    if (!Device || !Context || !SourceValid || !CreateInfo.Shaders || !CreateInfo.Cache ||
         !std::isfinite(CreateInfo.RadianceScale) || CreateInfo.RadianceScale <= 0.0f)
         return RTXPTErrorCode::InvalidArgument;
     S.RadianceScale = CreateInfo.RadianceScale;

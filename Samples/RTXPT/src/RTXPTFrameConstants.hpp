@@ -148,7 +148,6 @@ struct PathTracerConstants
 static_assert(sizeof(PathTracerConstants) == 400, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, sampleBaseIndex) == 8, "PathTracerConstants sampleBaseIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, invSubSampleCount) == 32, "PathTracerConstants invSubSampleCount offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(PathTracerConstants, transparentBackground) == 168, "PathTracerConstants transparentBackground offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, frameIndex) == 48, "PathTracerConstants frameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, resetAccumulation) == 60, "PathTracerConstants resetAccumulation offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, _activeDenoisingLayerCount) == 92, "PathTracerConstants active stable-plane count offset must match PathTracer/PathTracerShared.h");
@@ -156,6 +155,7 @@ static_assert(offsetof(PathTracerConstants, genericTSLineStride) == 104, "PathTr
 static_assert(offsetof(PathTracerConstants, sampleIndex) == 128, "PathTracerConstants sampleIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, environmentIntensity) == 140, "PathTracerConstants environmentIntensity offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, nestedDielectricsQuality) == 160, "PathTracerConstants nestedDielectricsQuality offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, transparentBackground) == 168, "PathTracerConstants transparentBackground offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, camera) == 176, "PathTracerConstants camera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConstants prevCamera offset must match PathTracer/PathTracerShared.h");
 

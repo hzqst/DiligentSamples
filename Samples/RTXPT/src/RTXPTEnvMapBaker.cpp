@@ -453,6 +453,11 @@ bool RTXPTEnvMapBaker::Update(IRenderDevice* pDevice, IDeviceContext* pContext, 
     const bool CubeChanged        = !m_Stats.Ready || DirectionalChanged || SourceColorChanged || DirectionalRotated;
     if (DirectionalChanged)
         m_DirectionalLights = DirectionalLights;
+    //An environment that lights nothing, neither its source nor a directional light, is black: the fallback textures
+    //hold it instead of a full-size baked cube.
+    const bool EnvironmentLit = Attribs.Settings.Enabled || !DirectionalLights.empty();
+    if (!EnvironmentLit)
+        return UseUnlitEnvironment(Attribs.Settings);
     const bool SourceChanged = Attribs.ForceRebuild || !m_SourceTexture || !m_SourceSRV ||
         !m_EnvironmentMapSRV || !m_DiffuseIrradianceSRV || !m_BRDFLUTSRV ||
         EnvMapSourceChanged(m_LastSettings, Attribs.Settings);
@@ -1258,6 +1263,37 @@ bool RTXPTEnvMapBaker::DispatchImportanceReduce(IDeviceContext* pContext, Uint32
                              STATE_TRANSITION_FLAG_UPDATE_STATE);
 
     return true;
+}
+
+//Binds the black fallback textures for an environment that lights nothing and releases what was baked.
+bool RTXPTEnvMapBaker::UseUnlitEnvironment(const RTXPTEnvMapSettings& Settings)
+{
+    ITextureView* pFallbackEnvironmentSRV = m_FallbackEnvironmentMap->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    const bool    WasLit                  = m_EnvironmentMapSRV != pFallbackEnvironmentSRV || m_Stats.ImportanceReady;
+
+    //The update that lights the environment again finds no source and bakes it anew.
+    m_SourceTexture.Release();
+    m_SourceSRV.Release();
+    m_EnvironmentCube.Release();
+    m_EnvironmentCubeResolution = 0;
+    m_EnvironmentMapSRV         = pFallbackEnvironmentSRV;
+    m_DiffuseIrradianceSRV      = m_FallbackDiffuseIrradiance->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    m_BRDFLUTSRV                = m_FallbackBRDFLUT->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    UseFallbackImportanceMaps(Settings.ImportanceMapResolution);
+
+    m_LastSettings           = Settings;
+    m_Stats.SourceLoaded     = false;
+    m_Stats.BRDFLUTReady     = false;
+    m_Stats.CompressedOutput = false;
+    m_Stats.CubeResolution   = kFallbackCubeSize;
+    m_Stats.CubeMipLevels    = 1;
+    m_Stats.LastError.clear();
+    if (WasLit)
+        ++m_Stats.Version;
+
+    m_Stats.Ready = m_EnvironmentSampler && m_ImportanceSampler && m_ImportanceMapSRV && m_RadianceMapSRV;
+    UpdateConstants(Settings);
+    return m_Stats.Ready;
 }
 
 void RTXPTEnvMapBaker::UseFallbackImportanceMaps(Uint32 RequestedResolution)

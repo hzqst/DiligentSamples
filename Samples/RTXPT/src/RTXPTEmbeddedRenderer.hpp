@@ -64,13 +64,13 @@ enum class RTXPTRayReconstructionQuality
 class RTXPTEmbeddedScene;
 
 //The source of an RTXPTEmbeddedScene and how it compiles shaders. Shaders and Cache are required; PSOCache is optional.
-//Scene and Materials are given together, or both left null for an empty scene: nothing is imported, the host adds
-//every asset and instance through GetRuntime, and no environment lights it. RadianceScale is the working units of the traced radiance per unit of the scene's radiance, a
-//finite positive number: the realtime views of the scene scale the radiance of every light, emissive surface and the
-//environment by it where a path evaluates it, so that their fp16 layers, firefly filter and denoiser inputs, whose
-//clamps are fixed in working units (RTXPTTraceClampExposure), suit scenes lit in large units such as lux, and divide the
-//HDR they hand on by it. The HDR of a view stays in scene units whatever the scale; Reference views trace in scene
-//units. Changing it needs a new scene.
+//Scene and Materials are given together, or both left null for an empty scene: nothing is imported, the host adds every
+//asset and instance through GetRuntime, and no environment lights it. RadianceScale is the working units of the traced
+//radiance per unit of the scene's radiance, a finite positive number: the realtime views of the scene scale the
+//radiance of every light, emissive surface and the environment by it where a path evaluates it, so that their fp16
+//layers, firefly filter and denoiser inputs, whose clamps are fixed in working units (RTXPTTraceClampExposure), suit
+//scenes lit in large units such as lux, and divide the HDR they hand on by it. The HDR of a view stays in scene units
+//whatever the scale; Reference views trace in scene units. Changing it needs a new scene.
 struct RTXPTEmbeddedSceneCreateInfo
 {
     RTXPTScene*                      Scene           = nullptr;

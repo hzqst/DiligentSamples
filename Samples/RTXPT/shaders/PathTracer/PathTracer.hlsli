@@ -839,7 +839,10 @@ namespace PathTracer
                            const float rayTCurrent,
                            const WorkingContext workingContext)
     {
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
+        // Read before UpdatePathTravelled advances the path past the camera vertex.
         const bool cameraRayMissed = path.getVertexIndex() == 0u;
+#endif
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
