@@ -130,15 +130,16 @@ RTXPTErrorCode RTXPTEmbeddedScene::Initialize(IRenderDevice* Device, IDeviceCont
 {
     auto& S           = *m_Impl;
     S.EnableProfiling = CreateInfo.EnableProfiling;
-    if (!Device || !Context || !CreateInfo.Scene || !CreateInfo.Materials || !CreateInfo.Shaders || !CreateInfo.Cache ||
+    //An empty scene names neither a scene nor materials; a scene names both.
+    const bool EmptyScene  = !CreateInfo.Scene && !CreateInfo.Materials;
+    const bool SourceValid = EmptyScene || (CreateInfo.Scene && CreateInfo.Materials);
+    if (!Device || !Context || !SourceValid || !CreateInfo.Shaders || !CreateInfo.Cache ||
         !std::isfinite(CreateInfo.RadianceScale) || CreateInfo.RadianceScale <= 0.0f)
         return RTXPTErrorCode::InvalidArgument;
     S.RadianceScale = CreateInfo.RadianceScale;
-    auto& Scene     = *CreateInfo.Scene;
-    auto& Materials = *CreateInfo.Materials;
     if (!IsDeviceSupported(Device))
         return RTXPTErrorCode::DeviceFeaturesMissing;
-    if (Scene.HasSkinnedGeometry())
+    if (!EmptyScene && CreateInfo.Scene->HasSkinnedGeometry())
         return RTXPTErrorCode::SkinnedGeometryUnsupported;
     S.Cache    = CreateInfo.Cache;
     S.PSOCache = CreateInfo.PSOCache;
@@ -150,7 +151,10 @@ RTXPTErrorCode RTXPTEmbeddedScene::Initialize(IRenderDevice* Device, IDeviceCont
     if (S.Runtime.BeginUpdate() != RTXPTSceneResult::Ok)
         return RTXPTErrorCode::UpdateFailed;
     RTXPTSceneSnapshotPtr Snapshot;
-    const RTXPTErrorCode  ImportCode = ImportRTXPTScene(Device, Context, Scene, Materials, S.Runtime, S.Imported);
+    //The first snapshot of an empty scene has no instances.
+    const RTXPTErrorCode ImportCode = EmptyScene ?
+        RTXPTErrorCode::Ok :
+        ImportRTXPTScene(Device, Context, *CreateInfo.Scene, *CreateInfo.Materials, S.Runtime, S.Imported);
     if (ImportCode != RTXPTErrorCode::Ok)
     {
         S.Runtime.CancelUpdate();
@@ -167,13 +171,18 @@ RTXPTErrorCode RTXPTEmbeddedScene::Initialize(IRenderDevice* Device, IDeviceCont
     if (FramesCode != RTXPTErrorCode::Ok)
         return FramesCode;
 
-    const auto& Graph = Scene.GetSceneGraphData();
-    //Only the scene can opt into a background sky; its directional lights are baked over that source or black.
-    S.EnvironmentSettings         = RTXPTEnvMapBaker::MakeSceneDefaultSettings(Graph);
-    S.EnvironmentSettings.Enabled = std::any_of(Graph.Lights.begin(), Graph.Lights.end(),
+    //Only the scene can opt into a background sky; its directional lights are baked over that source or black. An empty
+    //scene has neither.
+    const RTXPTSceneGraphData EmptyGraph;
+    const auto&               Graph = EmptyScene ? EmptyGraph : CreateInfo.Scene->GetSceneGraphData();
+    S.EnvironmentSettings           = RTXPTEnvMapBaker::MakeSceneDefaultSettings(Graph);
+    S.EnvironmentSettings.Enabled   = std::any_of(Graph.Lights.begin(), Graph.Lights.end(),
                                                 [](const auto& Light) { return Light.Type == "EnvironmentLight"; });
-    S.EnvironmentAssetsRoot       = Scene.GetAssetsRoot();
-    S.Environment.SetFileSource(Scene.GetFileSource());
+    if (!EmptyScene)
+    {
+        S.EnvironmentAssetsRoot = CreateInfo.Scene->GetAssetsRoot();
+        S.Environment.SetFileSource(CreateInfo.Scene->GetFileSource());
+    }
     if (!S.Environment.CreateResources(Device, Context, Factory, S.Cache, S.PSOCache, true))
         return RTXPTErrorCode::EnvironmentFailed;
 
@@ -256,6 +265,7 @@ struct RTXPTEmbeddedView::Impl
     bool             EnableProfiling{};
     bool             DeferredFrameCommit{};
     bool             PendingFrame{};
+    bool             TransparentBackground{};
     RTXPTGpuProfiler Profiler;
 
     bool IsRealtime() const { return Mode != RTXPTViewMode::Reference; }
@@ -526,9 +536,11 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
         CreateInfo.RenderSize.Width == CreateInfo.DisplaySize.Width && CreateInfo.RenderSize.Height == CreateInfo.DisplaySize.Height;
     if (!bRenderSizeValid || CreateInfo.DisplayRTVFormat != TEX_FORMAT_RGBA8_UNORM_SRGB ||
         (CreateInfo.Mode != RTXPTViewMode::Reference && CreateInfo.Mode != RTXPTViewMode::RealtimeRaw &&
-         CreateInfo.Mode != RTXPTViewMode::RealtimeNative && !bQueriedSize))
+         CreateInfo.Mode != RTXPTViewMode::RealtimeNative && !bQueriedSize) ||
+        (CreateInfo.TransparentBackground && CreateInfo.Mode != RTXPTViewMode::Reference))
         return RTXPTErrorCode::UnsupportedViewConfiguration;
-    R.Mode = CreateInfo.Mode;
+    R.Mode                  = CreateInfo.Mode;
+    R.TransparentBackground = CreateInfo.TransparentBackground;
     if (R.IsDenoised() && !RTXPTIsNrdAvailable())
         return RTXPTErrorCode::DenoiserUnavailable;
     R.DisplayWidth  = CreateInfo.DisplaySize.Width;
@@ -712,6 +724,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.camera                           = FrameCamera;
     PT.prevCamera                       = ResetHistory ? FrameCamera : R.PreviousCamera;
     PT.analyticLightCount               = Frame.pLights->GetStats().LightCount;
+    PT.transparentBackground            = R.TransparentBackground ? 1u : 0u;
     PT.NEEType                          = R.Lighting.ImportanceSamplingType;
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
     Constants.envMap                    = S.Environment.GetConstants();

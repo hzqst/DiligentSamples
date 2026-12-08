@@ -777,7 +777,10 @@ namespace PathTracer
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // Stable radiance and stable-plane data are committed incrementally while tracing.
 #elif PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
-        workingContext.OutputColor[path.GetPixelPos()] = float4(path.GetL().rgb, 1.0);
+        // The coverage of the pixel: 0 where the camera ray missed with a transparent background (HandleMiss).
+        const float4 L        = path.GetL();
+        const float  coverage = workingContext.PtConsts.transparentBackground != 0u ? 1.0 - L.a : 1.0;
+        workingContext.OutputColor[path.GetPixelPos()] = float4(L.rgb, coverage);
 #elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
         workingContext.DenoisingLayers.CommitDenoiserRadiance(path);
 #else
@@ -836,6 +839,10 @@ namespace PathTracer
                            const float rayTCurrent,
                            const WorkingContext workingContext)
     {
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
+        // Read before UpdatePathTravelled advances the path past the camera vertex.
+        const bool cameraRayMissed = path.getVertexIndex() == 0u;
+#endif
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
@@ -889,6 +896,16 @@ namespace PathTracer
 #if RTXPT_SHARC_TRAIN
         SharcThroughputCheckpoint(path);
         SharcBackPropagate(environmentEmission);
+#endif
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
+        // With a transparent background the camera does not see the environment, which still lights the rays that
+        // bounce off the scene: the pixel of a camera ray that misses keeps no radiance, and L.a, which Reference does
+        // not otherwise use, records the miss for CommitPixel.
+        if (cameraRayMissed && workingContext.PtConsts.transparentBackground != 0u)
+        {
+            path.SetL(float4(0.0, 0.0, 0.0, 1.0));
+            environmentEmission = float3(0.0, 0.0, 0.0);
+        }
 #endif
         if (any(environmentEmission > 0.0))
         {

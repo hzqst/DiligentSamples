@@ -105,7 +105,7 @@ struct PathTracerConstants
 
     uint nestedDielectricsQuality;
     uint superResolutionActive;
-    uint _paddingR6_1;
+    uint transparentBackground; // Reference only: the pixels whose camera ray misses the scene are transparent.
     uint _paddingR6_2;
 
     PathTracerCameraData camera;
