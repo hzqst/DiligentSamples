@@ -215,6 +215,11 @@ namespace Bridge
         return g_Const.sun;
     }
 
+    float4 getBackgroundColor()
+    {
+        return g_Const.backgroundColor;
+    }
+
     LightingControlData getLightingControl()
     {
         return t_LightingControl[0];

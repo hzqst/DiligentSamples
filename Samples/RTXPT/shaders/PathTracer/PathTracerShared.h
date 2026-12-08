@@ -105,7 +105,7 @@ struct PathTracerConstants
 
     uint nestedDielectricsQuality;
     uint superResolutionActive;
-    uint transparentBackground; // Reference only: the pixels whose camera ray misses the scene are transparent.
+    uint _paddingR6_1;
     uint _paddingR6_2;
 
     PathTracerCameraData camera;
@@ -158,6 +158,8 @@ struct SampleConstants
     PathTracerConstants  ptConsts;
     RTXPTEnvMapConstants envMap;
     RTXPTSunConstants    sun;
+    // The radiance a camera ray sees where it leaves the scene directly or only through delta lobes, when w is nonzero.
+    float4 backgroundColor;
 };
 
 struct SampleMiniConstants
