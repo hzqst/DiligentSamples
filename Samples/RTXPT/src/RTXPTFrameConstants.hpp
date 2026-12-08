@@ -205,7 +205,7 @@ struct SampleConstants
     RTXPTSunConstants    sun                       = {};
     // The radiance, in scene units, that a camera ray sees where it leaves the scene directly or only through delta
     // lobes, in place of the environment and the sun disk, when w is nonzero. Other rays still see the environment.
-    float4 cameraBackground = float4{0, 0, 0, 0};
+    float4 backgroundColor = float4{0, 0, 0, 0};
 };
 static_assert(sizeof(SampleConstants) == 1600, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");
@@ -216,7 +216,7 @@ static_assert(offsetof(SampleConstants, camera) == 896, "SampleConstants camera 
 static_assert(offsetof(SampleConstants, ptConsts) == 1008, "SampleConstants ptConsts offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, envMap) == 1408, "SampleConstants envMap offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, sun) == 1536, "SampleConstants sun offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, cameraBackground) == 1584, "SampleConstants cameraBackground offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, backgroundColor) == 1584, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants
 {

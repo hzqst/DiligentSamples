@@ -34,7 +34,7 @@ namespace
 constexpr Uint32 kNEECandidateSamples = 5;
 constexpr Uint32 kNEEFullSamples      = 1;
 
-bool IsValidRTXPTCameraBackground(const float3& Radiance)
+bool IsValidRTXPTBackgroundColor(const float3& Radiance)
 {
     return std::isfinite(Radiance.x) && std::isfinite(Radiance.y) && std::isfinite(Radiance.z) &&
         Radiance.x >= 0.0f && Radiance.y >= 0.0f && Radiance.z >= 0.0f;
@@ -261,7 +261,7 @@ struct RTXPTEmbeddedView::Impl
     RTXPTLightsBakerSettings Lighting;
     PathTracerCameraData     PreviousCamera{};
     PathTracerViewData       PreviousView{};
-    float4                   PreviousCameraBackground{};
+    float4                   PreviousBackgroundColor{};
     double                   PreviousTime{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
@@ -307,7 +307,7 @@ struct RTXPTEmbeddedView::Impl
         return false;
     }
 
-    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& CameraBackground, double Time, Uint32 SampleCount, Uint64 Revision, const RTXPTPreparedSceneToken& Prepared)
+    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& BackgroundColor, double Time, Uint32 SampleCount, Uint64 Revision, const RTXPTPreparedSceneToken& Prepared)
     {
         History.Scene                         = Prepared;
         History.PreviousViewScene             = LastScene;
@@ -322,7 +322,7 @@ struct RTXPTEmbeddedView::Impl
         History.LightFeedbackHistoryFrames    = LightsBaker.GetFeedbackHistoryFrameCount();
         PreviousCamera                        = Camera;
         PreviousView                          = View;
-        PreviousCameraBackground              = CameraBackground;
+        PreviousBackgroundColor               = BackgroundColor;
         PreviousTime                          = Time;
         Samples                               = SampleCount;
         ContentRevision                       = Revision;
@@ -654,7 +654,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
     return RTXPTErrorCode::Ok;
 }
 
-RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* CameraBackground)
+RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* BackgroundColor)
 {
     auto& R = *m_Impl;
     if (R.PendingFrame)
@@ -671,10 +671,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const bool bAuto = Display.AutoExposure.Enabled;
     if (!IsValidRTXPTViewDisplaySettings(Display) || (bAuto && (!AutoExposure || !AutoExposure->IsReady())))
         return RTXPTErrorCode::InvalidArgument;
-    if (CameraBackground && !IsValidRTXPTCameraBackground(*CameraBackground))
+    if (BackgroundColor && !IsValidRTXPTBackgroundColor(*BackgroundColor))
         return RTXPTErrorCode::InvalidArgument;
-    const float4 FrameCameraBackground = CameraBackground ? float4{*CameraBackground, 1.0f} : float4{0, 0, 0, 0};
-    const auto   ToneParameters        = MakeRTXPTToneMappingParameters(Display);
+    const float4 FrameBackgroundColor = BackgroundColor ? float4{*BackgroundColor, 1.0f} : float4{0, 0, 0, 0};
+    const auto   ToneParameters       = MakeRTXPTToneMappingParameters(Display);
     if (Camera.ViewportWidth != R.Width || Camera.ViewportHeight != R.Height ||
         View.ViewportSize.x != float(R.Width) || View.ViewportSize.y != float(R.Height))
         return RTXPTErrorCode::InvalidArgument;
@@ -712,7 +712,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
-            std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || FrameCameraBackground != R.PreviousCameraBackground ||
+            std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || FrameBackgroundColor != R.PreviousBackgroundColor ||
             Frame.Snapshot->ContentRevision != R.ContentRevision;
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
@@ -737,7 +737,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
-    Constants.cameraBackground          = FrameCameraBackground;
+    Constants.backgroundColor           = FrameBackgroundColor;
     if (R.IsRealtime())
     {
         // Build supplies per-pixel path validity. Also reset the shared light proposals conservatively when
@@ -781,7 +781,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
             R.RayReconstruction.Executes     = Stats.RayReconstructionExecutes;
             R.RayReconstruction.Resets       = Stats.RayReconstructionResets;
         }
-        R.AcceptFrame(FrameCamera, FrameView, FrameCameraBackground, Time, 0, Frame.Snapshot->ContentRevision, Frame.Prepared);
+        R.AcceptFrame(FrameCamera, FrameView, FrameBackgroundColor, Time, 0, Frame.Snapshot->ContentRevision, Frame.Prepared);
         R.PublishAutoExposure(FrameAutoExposure);
         UpscalerFrame.Succeed(!R.DeferredFrameCommit);
         AutoExposureGuard.Succeed();
@@ -818,7 +818,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const auto PostCode = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
-    R.AcceptFrame(Camera, View, FrameCameraBackground, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared);
+    R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared);
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();
     return RTXPTErrorCode::Ok;

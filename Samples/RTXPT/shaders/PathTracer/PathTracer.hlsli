@@ -880,9 +880,9 @@ namespace PathTracer
 #if !RTXPT_SHARC_TRAIN
         // The camera sees the background instead of the environment directly and through mirrors and glass; the rays
         // that bounce off the scene still see the environment.
-        const float4 cameraBackground = Bridge::getCameraBackground();
-        if (cameraBackground.w != 0.0 && path.isDeltaOnlyPath())
-            environmentEmission = cameraBackground.rgb * workingContext.PtConsts.radianceScale;
+        const float4 backgroundColor = Bridge::getBackgroundColor();
+        if (backgroundColor.w != 0.0 && path.isDeltaOnlyPath())
+            environmentEmission = backgroundColor.rgb * workingContext.PtConsts.radianceScale;
 #endif
 
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_REFERENCE || defined(__INTELLISENSE__)

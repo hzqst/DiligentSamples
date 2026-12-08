@@ -159,7 +159,7 @@ struct SampleConstants
     RTXPTEnvMapConstants envMap;
     RTXPTSunConstants    sun;
     // The radiance a camera ray sees where it leaves the scene directly or only through delta lobes, when w is nonzero.
-    float4 cameraBackground;
+    float4 backgroundColor;
 };
 
 struct SampleMiniConstants

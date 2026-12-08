@@ -296,10 +296,10 @@ public:
     //jitter; DLSSSR and DLSSRR add their own. AutoExposure is the auto exposure of the view's camera, required when
     //Display enables it and ignored otherwise: Render begins its frame at Time and meters it, and the host commits that
     //frame once it has accepted the whole frame (RTXPTAutoExposure::Commit). A Render that fails aborts it.
-    //CameraBackground, when not null, is the radiance in scene units (finite, not negative) that the camera sees in
+    //BackgroundColor, when not null, is the radiance in scene units (finite, not negative) that the camera sees in
     //place of the environment and the sun disk, where its rays leave the scene directly or only through mirrors and
     //glass; the environment still lights the scene. A Reference view whose background changes restarts accumulation.
-    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* CameraBackground = nullptr);
+    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.
     void InvalidateOutput();
