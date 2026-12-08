@@ -139,7 +139,7 @@ struct PathTracerConstants
 
     Uint32 nestedDielectricsQuality = 1;
     Uint32 superResolutionActive    = 0;
-    Uint32 _paddingR6_1             = 0;
+    Uint32 transparentBackground    = 0; // Reference only: the pixels whose camera ray misses the scene are transparent.
     Uint32 _paddingR6_2             = 0;
 
     PathTracerCameraData camera     = {};
@@ -148,6 +148,7 @@ struct PathTracerConstants
 static_assert(sizeof(PathTracerConstants) == 400, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, sampleBaseIndex) == 8, "PathTracerConstants sampleBaseIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, invSubSampleCount) == 32, "PathTracerConstants invSubSampleCount offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, transparentBackground) == 168, "PathTracerConstants transparentBackground offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, frameIndex) == 48, "PathTracerConstants frameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, resetAccumulation) == 60, "PathTracerConstants resetAccumulation offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, _activeDenoisingLayerCount) == 92, "PathTracerConstants active stable-plane count offset must match PathTracer/PathTracerShared.h");

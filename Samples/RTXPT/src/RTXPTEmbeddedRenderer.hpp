@@ -63,8 +63,9 @@ enum class RTXPTRayReconstructionQuality
 
 class RTXPTEmbeddedScene;
 
-//The source of an RTXPTEmbeddedScene and how it compiles shaders. Scene, Materials, Shaders and Cache are required;
-//PSOCache is optional. RadianceScale is the working units of the traced radiance per unit of the scene's radiance, a
+//The source of an RTXPTEmbeddedScene and how it compiles shaders. Shaders and Cache are required; PSOCache is optional.
+//Scene and Materials are given together, or both left null for an empty scene: nothing is imported, the host adds
+//every asset and instance through GetRuntime, and no environment lights it. RadianceScale is the working units of the traced radiance per unit of the scene's radiance, a
 //finite positive number: the realtime views of the scene scale the radiance of every light, emissive surface and the
 //environment by it where a path evaluates it, so that their fp16 layers, firefly filter and denoiser inputs, whose
 //clamps are fixed in working units (RTXPTTraceClampExposure), suit scenes lit in large units such as lux, and divide the
@@ -211,6 +212,10 @@ struct RTXPTEmbeddedViewCreateInfo
     bool                             EnableProfiling  = false;
     //Hosts that can reject a submitted frame explicitly CommitFrame after Render succeeds, or InvalidateOutput.
     bool DeferredFrameCommit = false;
+    //Reference only: the camera does not see the environment, which still lights the scene. The output's alpha is the
+    //coverage of each pixel by the scene, and its color is premultiplied by it: a pixel whose camera rays all miss is
+    //transparent black. The other modes return UnsupportedViewConfiguration.
+    bool TransparentBackground = false;
     //Native validation control only: false makes NRD ignore the per-pixel history validity of the layers.
     bool NativeHistoryConfidence = true;
     //RealtimeNative and RealtimeDLSSSR: the radiance denoiser of the layers (RTXPTRealtimeDenoiser: REBLUR keeps part
@@ -243,7 +248,7 @@ public:
     //Whether Device has what every scene needs: ray tracing with standalone shaders, bindless resources and compute.
     //Initialize returns DeviceFeaturesMissing otherwise.
     static bool IsDeviceSupported(IRenderDevice* Device);
-    //Imports the scene, prepares its first frame and waits for the GPU.
+    //Imports the scene, if any, prepares its first frame and waits for the GPU.
     RTXPTErrorCode Initialize(IRenderDevice* Device, IDeviceContext* Context, const RTXPTEmbeddedSceneCreateInfo& CreateInfo);
     bool           IsReady() const;
     //Prepares the frame of the current scene state; views render the last prepared frame. Call once per host frame
@@ -251,7 +256,8 @@ public:
     RTXPTErrorCode Prepare(IDeviceContext* Context);
     //Prepares the frame of Snapshot, a snapshot committed by GetRuntime, as Prepare does.
     RTXPTErrorCode Prepare(IDeviceContext* Context, const RTXPTSceneSnapshotPtr& Snapshot);
-    //The runtime scene, with the imported scene as its first commit. Valid once the scene is ready.
+    //The runtime scene, with the imported scene as its first commit (none for an empty scene). Valid once the scene is
+    //ready.
     RTXPTSceneRuntime&        GetRuntime();
     const RTXPTImportedScene& GetImportedScene() const;
     //The work counters of the frames prepared for the scene since Initialize, its first frame included: each Prepare
