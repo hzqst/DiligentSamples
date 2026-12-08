@@ -205,7 +205,7 @@ struct SampleConstants
     RTXPTSunConstants    sun                       = {};
     // The radiance, in scene units, that a camera ray sees where it leaves the scene directly or only through delta
     // lobes, in place of the environment and the sun disk, when w is nonzero. Other rays still see the environment.
-    float4 backgroundColor = float4{0, 0, 0, 0};
+    float4 backgroundColor = {};
 };
 static_assert(sizeof(SampleConstants) == 1600, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");

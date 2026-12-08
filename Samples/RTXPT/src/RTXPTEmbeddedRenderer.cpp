@@ -34,10 +34,11 @@ namespace
 constexpr Uint32 kNEECandidateSamples = 5;
 constexpr Uint32 kNEEFullSamples      = 1;
 
-bool IsValidRTXPTBackgroundColor(const float3& Radiance)
+bool IsValidRTXPTBackgroundColor(const float3& BackgroundColor)
 {
-    return std::isfinite(Radiance.x) && std::isfinite(Radiance.y) && std::isfinite(Radiance.z) &&
-        Radiance.x >= 0.0f && Radiance.y >= 0.0f && Radiance.z >= 0.0f;
+    const bool bFinite      = std::isfinite(BackgroundColor.x) && std::isfinite(BackgroundColor.y) && std::isfinite(BackgroundColor.z);
+    const bool bNonNegative = BackgroundColor.x >= 0.0f && BackgroundColor.y >= 0.0f && BackgroundColor.z >= 0.0f;
+    return bFinite && bNonNegative;
 }
 
 #if RTXPT_HAS_RAY_RECONSTRUCTION
@@ -695,8 +696,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     if (!S.Environment.GetStats().Ready)
         return RTXPTErrorCode::EnvironmentFailed;
     const bool CameraCorrespondenceValid = !ResetHistory && R.LastScene.IsPreviousOf(Frame.Prepared);
+    //Pixels that saw the previous background, or the environment, have no history for this one.
+    const bool BackgroundColorChanged = FrameBackgroundColor != R.PreviousBackgroundColor;
     if (R.IsRealtime())
-        ResetHistory = !CameraCorrespondenceValid;
+        ResetHistory = !CameraCorrespondenceValid || BackgroundColorChanged;
     if (!R.BindFrame(Frame))
         return RTXPTErrorCode::SceneBindingsFailed;
     //The exposure of the frame is written before anything reads it; a later failure aborts the frame's meter.
@@ -712,7 +715,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
-            std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || FrameBackgroundColor != R.PreviousBackgroundColor ||
+            std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged ||
             Frame.Snapshot->ContentRevision != R.ContentRevision;
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
