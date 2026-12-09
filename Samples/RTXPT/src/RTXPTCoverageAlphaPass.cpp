@@ -108,6 +108,8 @@ bool RTXPTCoverageAlphaPass::Apply(IDeviceContext* Context, ITextureView* Covera
     Context->SetPipelineState(m_PSO);
     Context->CommitShaderResources(m_SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     Context->Draw(DrawAttribs{3, DRAW_FLAG_VERIFY_ALL});
+    //The passes after it read OutputRTV's texture, which Vulkan would otherwise unbind with a warning.
+    Context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
     return true;
 }
 } // namespace Diligent
