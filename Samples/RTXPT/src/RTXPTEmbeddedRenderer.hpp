@@ -301,7 +301,12 @@ public:
     //place of the environment and the sun disk, where its rays leave the scene directly or only through mirrors and
     //glass; the environment still lights the scene. A view whose background changes, including to or from none,
     //restarts its history: Reference its accumulation, the realtime modes their denoiser and DLSS history.
-    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr);
+    //
+    //InstanceInclusionMask must not be zero. It is the TLAS instance mask of every ray of the frame: the view sees, in
+    //its image and in every reflection and shadow, only the instances whose RTXPTInstanceDesc::Mask shares a bit with
+    //it. A change of the mask, or of the instances' masks, does not restart the history by itself: the host resets it
+    //(ResetHistory) when what the view sees changes.
+    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, Uint8 InstanceInclusionMask = kRTXPTDefaultInstanceMask);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.
     void InvalidateOutput();

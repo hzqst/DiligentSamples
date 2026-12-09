@@ -107,7 +107,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     PathPayload payload = PathPayload::pack(path);
     TraceRay(t_SceneBVH,
              RAY_FLAG_NONE,
-             0xFF,
+             g_Const.ptConsts.instanceInclusionMask,
              RTXPT_PRIMARY_RAY_INDEX,
              RTXPT_HIT_GROUP_STRIDE,
              RTXPT_PRIMARY_RAY_INDEX,

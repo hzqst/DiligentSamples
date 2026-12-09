@@ -71,7 +71,7 @@ namespace PathTracer
         PathPayload payload = MakeVisibilityPayload(Bridge::getPixelPosition());
         TraceRay(t_SceneBVH,
                  RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-                 0xFF,
+                 g_Const.ptConsts.instanceInclusionMask,
                  RTXPT_VISIBILITY_RAY_INDEX,
                  RTXPT_HIT_GROUP_STRIDE,
                  RTXPT_VISIBILITY_RAY_INDEX,
@@ -99,7 +99,7 @@ namespace PathTracer
         PathPayload payload = MakeVisibilityPayload(Bridge::getPixelPosition());
         TraceRay(t_SceneBVH,
                  RAY_FLAG_NONE,
-                 0xFF,
+                 g_Const.ptConsts.instanceInclusionMask,
                  RTXPT_VISIBILITY_RAY_INDEX,
                  RTXPT_HIT_GROUP_STRIDE,
                  RTXPT_VISIBILITY_RAY_INDEX,
