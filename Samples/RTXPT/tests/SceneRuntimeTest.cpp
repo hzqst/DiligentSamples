@@ -283,17 +283,32 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Fifth), "commit 5");
     Require(Fifth->ContentRevision == Fourth->ContentRevision, "moving a disabled instance keeps the content revision");
 
+    // The mask of an instance is kept; a new mask of an enabled instance changes the content, of a disabled one not.
+    constexpr Uint8       kFirstViewMask = 1;
+    RTXPTSceneSnapshotPtr Masked, MaskedDisabled;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(A, kRTXPTDefaultInstanceMask), "same mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(A, kFirstViewMask), "mask A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Masked), "commit mask");
+    Require(Masked->ContentRevision != Fifth->ContentRevision, "a new mask changes the content revision");
+    Require(Fifth->Instances[0]->Mask == kRTXPTDefaultInstanceMask && Masked->Instances[0]->Mask == kFirstViewMask, "an instance keeps its mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin disabled mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(B, kFirstViewMask), "mask disabled B");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(MaskedDisabled), "commit disabled mask");
+    Require(MaskedDisabled->ContentRevision == Masked->ContentRevision, "masking a disabled instance keeps the content revision");
+
     // A removed instance leaves the next snapshot; its handle becomes stale and its slot gets a new generation.
     RTXPTSceneSnapshotPtr Sixth;
     RTXPTInstanceHandle   C;
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin 6");
     RequireResult(RTXPTSceneResult::Ok, Runtime.RemoveInstance(A), "remove A");
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.RemoveInstance(A), "remove A twice");
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceMask(A, kRTXPTDefaultInstanceMask), "mask removed A");
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceTransform(A, Translation(1)), "move removed A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Geometry, Material, 3), C), "create C");
     Require(C.Slot == A.Slot && C.Generation != A.Generation, "C reuses the slot of A with a new generation");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Sixth), "commit 6");
-    Require(Sixth->Instances.size() == 2 && Sixth->Instances[0]->Handle == C && Fifth->Instances[0]->Handle == A, "removal reaches only the next snapshot");
+    Require(Sixth->Instances.size() == 2 && Sixth->Instances[0]->Handle == C && MaskedDisabled->Instances[0]->Handle == A, "removal reaches only the next snapshot");
 
     // A cancelled update publishes nothing, and its handles never match a later occupant.
     RTXPTInstanceHandle D, E;

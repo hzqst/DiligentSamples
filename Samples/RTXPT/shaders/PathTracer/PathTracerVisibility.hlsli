@@ -29,7 +29,7 @@ namespace Bridge
 #if USE_DX_HIT_OBJECT_EXTENSION
     void traceScatterRay(RayDesc ray, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xFF, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -53,7 +53,7 @@ namespace Bridge
     bool traceVisibilityRay(RayDesc ray)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xFF, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -71,7 +71,7 @@ namespace Bridge
     float traceVisibilityRayHitDistance(RayDesc ray, float missDistance, out bool visible)
     {
         RayQuery<RAY_FLAG_NONE> rayQuery;
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xFF, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "BasicMath.hpp"
+#include "RTXPTFrameConstants.hpp"
 #include "BasicTypes.h"
 #include "Buffer.h"
 #include "RefCntAutoPtr.hpp"
@@ -250,7 +251,9 @@ struct RTXPTSceneLight
 
 // A new instance: one mesh of a geometry under one transform, with a complete binding of its material slots.
 // Skinned geometry requires its initial palette (pPose, PoseMatrixCount == JointCount). UserKey identifies the
-// instance in light sampling history and diagnostics; it does not need to be unique.
+// instance in light sampling history and diagnostics; it does not need to be unique. Mask is the instance mask of its
+// TLAS instance: a view's rays hit it only where it shares a bit with the view's InstanceInclusionMask (see
+// RTXPTEmbeddedView::Render).
 enum class RTXPTInstanceContinuity : Uint32
 {
     Untracked,
@@ -266,6 +269,7 @@ struct RTXPTInstanceDesc
     const RTXPTMaterialHandle* pMaterials      = nullptr;
     Uint32                     MaterialCount   = 0;
     bool                       Enabled         = true;
+    Uint8                      Mask            = kRTXPTDefaultInstanceMask;
     const float4x4*            pPose           = nullptr;
     Uint32                     PoseMatrixCount = 0;
     Uint64                     UserKey         = 0;
@@ -329,6 +333,7 @@ struct RTXPTSceneInstanceState
     std::vector<std::shared_ptr<const RTXPTMaterialAsset>> Materials;
     std::shared_ptr<const std::vector<float4x4>>           Pose;
     bool                                                   Enabled = true;
+    Uint8                                                  Mask    = kRTXPTDefaultInstanceMask;
     Uint64                                                 UserKey = 0;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
     Uint64                  TransformRevision = 0;
@@ -381,6 +386,9 @@ public:
     RTXPTSceneResult SetInstancePose(RTXPTInstanceHandle Handle, const float4x4* pPose, Uint32 MatrixCount);
     RTXPTSceneResult SetInstanceMaterial(RTXPTInstanceHandle Handle, Uint32 Slot, RTXPTMaterialHandle Material);
     RTXPTSceneResult SetInstanceEnabled(RTXPTInstanceHandle Handle, bool Enabled);
+    // Changes which views' rays hit the instance (see RTXPTInstanceDesc::Mask); a change of an enabled instance is a
+    // content change.
+    RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
     // Reset marks a discontinuity; later Continuous updates may use that reset frame as their new baseline.
     RTXPTSceneResult SetInstanceContinuity(RTXPTInstanceHandle Handle, RTXPTInstanceContinuity Continuity);
     RTXPTSceneResult RemoveInstance(RTXPTInstanceHandle Handle);

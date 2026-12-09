@@ -105,7 +105,7 @@ struct PathTracerConstants
 
     uint nestedDielectricsQuality;
     uint superResolutionActive;
-    uint _paddingR6_1;
+    uint instanceInclusionMask; // The TLAS instance mask of every ray the view traces.
     uint _paddingR6_2;
 
     PathTracerCameraData camera;

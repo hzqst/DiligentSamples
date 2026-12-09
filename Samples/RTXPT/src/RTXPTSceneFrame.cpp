@@ -1100,7 +1100,7 @@ struct RTXPTSceneFrameBuilder::Impl
             Instance.Transform = ToInstanceMatrix(pState->Transform);
             Instance.CustomId  = SubInstanceBase;
             Instance.Flags     = RAYTRACING_INSTANCE_NONE;
-            Instance.Mask      = 0xFF;
+            Instance.Mask      = pState->Mask;
             TLASInstances.push_back(Instance);
         }
 
