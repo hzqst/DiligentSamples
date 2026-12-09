@@ -1,0 +1,21 @@
+// The coverage of a view, bilinearly filtered from its render-size color at the display pixel's position. Only the
+// alpha reaches the target (RTXPTCoverageAlphaPass); the color channels are not written.
+SamplerState      s_LinearSampler;
+Texture2D<float4> t_Coverage;
+
+struct PSInput
+{
+    float4 Pos : SV_POSITION;
+    float2 UV  : TEX_COORD;
+};
+
+struct PSOutput
+{
+    float4 Color : SV_TARGET;
+};
+
+void main(in PSInput Input,
+          out PSOutput Output)
+{
+    Output.Color = float4(0.0, 0.0, 0.0, t_Coverage.SampleLevel(s_LinearSampler, Input.UV, 0.0).a);
+}
