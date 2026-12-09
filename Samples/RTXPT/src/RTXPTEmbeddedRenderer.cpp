@@ -744,14 +744,17 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;
+    //The light proposals are screen-space feedback reprojected with the previous frame's depth and motion, so every
+    //history reset of either mode restarts them; Reference feedback thus follows its accumulation. Realtime also resets
+    //them conservatively when actual scene instances lack correspondence (including missing/recovered parts).
+    const bool InstanceHistoryLost = R.IsRealtime() && Frame.InvalidHistoryInstances != 0;
+    const bool FeedbackReset       = ResetHistory || InstanceHistoryLost;
+    if (FeedbackReset)
+        R.LightsBaker.RequestFeedbackReset();
     if (R.IsRealtime())
     {
-        // Build supplies per-pixel path validity. Also reset the shared light proposals conservatively when
-        // actual scene instances lack correspondence (including missing/recovered parts). Native's denoiser history
-        // follows the camera correspondence alone; instances without correspondence lose it per pixel instead.
-        const bool FeedbackReset = ResetHistory || Frame.InvalidHistoryInstances != 0;
-        if (FeedbackReset)
-            R.LightsBaker.RequestFeedbackReset();
+        // Build supplies per-pixel path validity. Native's denoiser history follows the camera correspondence alone;
+        // instances without correspondence lose it per pixel instead.
         PT.sampleBaseIndex = PT.sampleIndex = R.FrameIndex;
         //The realtime layers, clamps and denoiser inputs are in the working units of the scene; Reference traces in
         //scene units.
@@ -825,6 +828,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared);
+    R.History.LightFeedbackReset = FeedbackReset;
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();
     return RTXPTErrorCode::Ok;
