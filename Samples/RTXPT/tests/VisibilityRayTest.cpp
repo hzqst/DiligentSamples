@@ -16,6 +16,7 @@
 #include "../../../../DiligentCore/Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
 #include "GraphicsTypesX.hpp"
 #include "ShaderMacroHelper.hpp"
+#include "../src/RTXPTFrameConstants.hpp"
 #include "../src/RTXPTMaterials.hpp"
 #include "../src/RTXPTSceneGraph.hpp"
 #include "../src/GPUTLAS.hpp"
@@ -440,11 +441,15 @@ RWStructuredBuffer<uint4> u_Hits;
     PSO->CreateShaderResourceBinding(&SRB, true);
     auto Output = Buffer(Device, 48 * 4 * sizeof(Uint32), BIND_UNORDERED_ACCESS, nullptr, 16);
     auto Hits   = Buffer(Device, 48 * 4 * sizeof(Uint32), BIND_UNORDERED_ACCESS, nullptr, 16);
+    // The production rays take their instance inclusion mask from the frame constants; every bit by default.
+    SampleConstants Constants{};
+    auto            ConstantBuffer = Buffer(Device, sizeof(Constants), BIND_UNIFORM_BUFFER, &Constants);
     for (SHADER_TYPE Stage : {SHADER_TYPE_RAY_GEN, SHADER_TYPE_RAY_ANY_HIT})
     {
         auto Set = [&](const char* Name, IDeviceObject* Object) {
             if (auto* Variable = SRB->GetVariableByName(Stage, Name)) Variable->Set(Object);
         };
+        Set("g_Const", ConstantBuffer);
         Set("t_SceneBVH", TLAS);
         Set("t_SubInstanceData", SubBuffer->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
         Set("t_PTMaterialData", MaterialBuffer->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
@@ -508,6 +513,32 @@ RWStructuredBuffer<uint4> u_Hits;
         Values.insert(Values.end(), HitValues.begin(), HitValues.end());
         return Values;
     };
+    // A view's rays hit only the instances sharing a bit with its inclusion mask: when every instance lacks the view's
+    // bit, its visibility rays are unoccluded and its scatter rays miss, while the reference rays, with every bit, hit
+    // as before.
+    constexpr Uint8 kViewBit = 1;
+    for (auto& Instance : Instances)
+        Instance.Mask = kRTXPTDefaultInstanceMask & ~kViewBit;
+    Context->BuildTLAS(BuildTLAS);
+    Constants.ptConsts.instanceInclusionMask = kViewBit;
+    Context->UpdateBuffer(ConstantBuffer, 0, sizeof(Constants), &Constants, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const auto Masked = TraceAndRead();
+    for (Uint32 N = 0; N < 48; ++N)
+    {
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+        {
+            const bool   bViewRay        = Channel == 0 || Channel == 3;
+            const Uint32 ChannelExpected = bViewRay ? 1u : Result[N * 4 + Channel];
+            if (ChannelExpected != Masked[N * 4 + Channel])
+            {
+                std::cerr << "Masked ray " << N << " channel " << Channel << ": expected " << ChannelExpected << ", got " << Masked[N * 4 + Channel] << '\n';
+                throw std::runtime_error{"Instance inclusion mask mismatch"};
+            }
+        }
+    }
+    Constants.ptConsts.instanceInclusionMask = kRTXPTDefaultInstanceMask;
+    Context->UpdateBuffer(ConstantBuffer, 0, sizeof(Constants), &Constants, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
     std::array<float4x4, 33>             Transforms;
     std::array<GPUTLAS::InstanceData, 3> GPUInstances;
     auto                                 TransformBuffer = Buffer(Device, sizeof(Transforms), BIND_SHADER_RESOURCE, nullptr, sizeof(float4x4));

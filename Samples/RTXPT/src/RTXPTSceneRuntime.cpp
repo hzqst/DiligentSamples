@@ -790,8 +790,6 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceMask(RTXPTInstanceHandle Handle, 
         auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Mask                     = Mask;
         I.Pending.Instances[Handle.Slot] = std::move(pState);
-        if (pCurrent->Enabled)
-            I.bContentChanged = true;
         return RTXPTSceneResult::Ok;
     });
 }

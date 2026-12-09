@@ -283,15 +283,17 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Fifth), "commit 5");
     Require(Fifth->ContentRevision == Fourth->ContentRevision, "moving a disabled instance keeps the content revision");
 
-    // The mask of an instance is kept; a new mask of an enabled instance changes the content, of a disabled one not.
+    // The mask of an instance is kept; a new mask is not a content change, so the views that see the same instances
+    // keep their history.
     constexpr Uint8       kFirstViewMask = 1;
     RTXPTSceneSnapshotPtr Masked, MaskedDisabled;
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin mask");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(A, kRTXPTDefaultInstanceMask), "same mask");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(A, kFirstViewMask), "mask A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Masked), "commit mask");
-    Require(Masked->ContentRevision != Fifth->ContentRevision, "a new mask changes the content revision");
-    Require(Fifth->Instances[0]->Mask == kRTXPTDefaultInstanceMask && Masked->Instances[0]->Mask == kFirstViewMask, "an instance keeps its mask");
+    Require(Masked->ContentRevision == Fifth->ContentRevision, "a new mask keeps the content revision");
+    Require(Fifth->Instances[0]->Mask == kRTXPTDefaultInstanceMask, "an earlier snapshot keeps the earlier mask");
+    Require(Masked->Instances[0]->Mask == kFirstViewMask, "the next snapshot has the new mask");
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin disabled mask");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(B, kFirstViewMask), "mask disabled B");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(MaskedDisabled), "commit disabled mask");

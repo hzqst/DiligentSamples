@@ -80,8 +80,8 @@ static_assert(offsetof(PathTracerViewData, ViewportOrigin) == 320, "PathTracerVi
 static_assert(offsetof(PathTracerViewData, ViewportSizeInv) == 336, "PathTracerViewData ViewportSizeInv offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerViewData, ClipToWindowBias) == 360, "PathTracerViewData ClipToWindowBias offset must match PathTracer/PathTracerShared.h");
 
-// The instance mask of an instance every view's rays hit, and the inclusion mask of a view whose rays hit every instance
-// (see RTXPTInstanceDesc::Mask and PathTracerConstants::instanceInclusionMask).
+// The instance mask of an instance every view's rays hit, and the inclusion mask of a view whose rays hit every
+// instance (see RTXPTInstanceDesc::Mask and PathTracerConstants::instanceInclusionMask).
 constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 
 // The light sampling techniques of PathTracerConstants::NEEType and RTXPTLightsBakerSettings::ImportanceSamplingType.
@@ -143,7 +143,7 @@ struct PathTracerConstants
 
     Uint32 nestedDielectricsQuality = 1;
     Uint32 superResolutionActive    = 0;
-    Uint32 instanceInclusionMask    = kRTXPTDefaultInstanceMask; // The TLAS instance mask of every ray the view traces.
+    Uint32 instanceInclusionMask    = kRTXPTDefaultInstanceMask;
     Uint32 _paddingR6_2             = 0;
 
     PathTracerCameraData camera     = {};
