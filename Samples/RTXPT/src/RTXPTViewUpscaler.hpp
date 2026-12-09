@@ -53,13 +53,18 @@ struct RTXPTViewSuperResolutionInfo
     Uint32 Failures  = 0;
 };
 
+//KeepCoverage selects only a variant whose output alpha the host can rebuild from the coverage alpha of its render-size
+//color (RTXPTCoverageAlphaPass): a spatial one, since the temporal ones resolve their color over jittered frames. Auto
+//then skips the temporal variants; an explicit provider whose variant is temporal fails with
+//SuperResolutionCoverageUnavailable.
 struct RTXPTViewUpscalerCreateInfo
 {
     ISuperResolutionFactory*     Factory = nullptr;
     RTXPTViewSize                DisplaySize;
-    RTXPTUpscaleQuality          Quality     = RTXPTUpscaleQuality::Quality;
-    RTXPTSuperResolutionProvider Provider    = RTXPTSuperResolutionProvider::Auto;
-    TEXTURE_FORMAT               DepthFormat = TEX_FORMAT_R32_FLOAT;
+    RTXPTUpscaleQuality          Quality      = RTXPTUpscaleQuality::Quality;
+    RTXPTSuperResolutionProvider Provider     = RTXPTSuperResolutionProvider::Auto;
+    TEXTURE_FORMAT               DepthFormat  = TEX_FORMAT_R32_FLOAT;
+    bool                         KeepCoverage = false;
 };
 
 //Owns the factory, feature, query and successful-frame jitter sequence of a view. Producers supply scene-linear HDR

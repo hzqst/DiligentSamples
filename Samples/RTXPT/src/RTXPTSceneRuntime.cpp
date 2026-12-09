@@ -223,6 +223,8 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::SuperResolutionFactoryUnavailable: return "the super resolution factory is unavailable";
         case RTXPTErrorCode::DirectSRUnavailable: return "the DirectSR provider is unavailable";
         case RTXPTErrorCode::FSRUnavailable: return "the FSR provider is unavailable";
+        case RTXPTErrorCode::SuperResolutionCoverageUnavailable: return "the super resolution provider does not keep the coverage alpha";
+        case RTXPTErrorCode::CoverageAlphaFailed: return "the coverage alpha could not be upscaled";
         case RTXPTErrorCode::SuperResolutionQueryFailed: return "the requested super resolution quality is unsupported for the output size";
         case RTXPTErrorCode::SuperResolutionCreateFailed: return "the super resolution feature could not be created or failed its first execution";
         case RTXPTErrorCode::SuperResolutionInputsFailed: return "the super resolution inputs could not be prepared";

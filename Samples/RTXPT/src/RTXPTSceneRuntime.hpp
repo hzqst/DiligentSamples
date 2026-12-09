@@ -141,6 +141,8 @@ enum class RTXPTErrorCode : Uint32
     SuperResolutionFactoryUnavailable,
     DirectSRUnavailable,
     FSRUnavailable,
+    SuperResolutionCoverageUnavailable,
+    CoverageAlphaFailed,
 
     // RealtimeDLSSRR ray reconstruction
     RayReconstructionUnavailable,

@@ -50,7 +50,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Query(const RTXPTViewUpscalerCreateInfo& Creat
     return Select(CreateInfo, Variant, Desc);
 }
 
-//Auto takes the first of DLSS, DirectSR and FSR whose exact query succeeds; an explicit provider is never substituted.
+//Auto takes the first of DLSS, DirectSR and FSR whose exact query succeeds, and that keeps the coverage when asked to;
+//an explicit provider is never substituted.
 RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& CreateInfo, SuperResolutionInfo& Variant, SuperResolutionDesc& Desc)
 {
     if (!CreateInfo.Factory)
@@ -81,6 +82,12 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         });
         if (Found == Variants.end())
             continue;
+        if (CreateInfo.KeepCoverage && Found->Type == SUPER_RESOLUTION_TYPE_TEMPORAL)
+        {
+            if (CreateInfo.Provider == RTXPTSuperResolutionProvider::Auto)
+                continue;
+            return RTXPTErrorCode::SuperResolutionCoverageUnavailable;
+        }
         SuperResolutionSourceSettingsAttribs Query;
         Query.VariantId        = Found->VariantId;
         Query.OutputWidth      = CreateInfo.DisplaySize.Width;

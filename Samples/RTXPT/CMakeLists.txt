@@ -69,6 +69,7 @@ set(INCLUDE
     src/RTXPTToneMappingPass.hpp
     src/RTXPTViewPostProcess.hpp
     src/RTXPTViewUpscaler.hpp
+    src/RTXPTCoverageAlphaPass.hpp
     src/RTXPTBlitPass.hpp
     src/RTXPTPipelineStateCache.hpp
     RTXPT_FORK_MAPPING.md
@@ -148,6 +149,7 @@ set(SHADERS
     shaders/PostProcessing/RTXPTBloomShared.h
     shaders/PostProcessing/RTXPTBloomCopy.psh
     shaders/PostProcessing/RTXPTBloomBlur.psh
+    shaders/PostProcessing/RTXPTCoverageAlpha.psh
     shaders/PostProcessing/ToneMapper/ToneMappingShared.h
     shaders/PostProcessing/ToneMapper/ToneMapping.hlsl
     shaders/PostProcessing/ToneMapper/ToneMapping.ps.hlsli
