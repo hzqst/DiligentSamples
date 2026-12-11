@@ -70,9 +70,16 @@ struct RTXPTViewUpscalerCreateInfo
 //Owns the factory, feature, query and successful-frame jitter sequence of a view. Producers supply scene-linear HDR
 //and aligned inputs; the display transform follows Execute. CommitFrame accepts the whole producer/display frame.
 //InvalidateFrame leaves the sequence in place and forces a reset because provider history cannot be rolled back.
+//SupportsHistoryMask tells whether the ignore-history mask of Execute takes effect per pixel, as an ignore-history mask
+//or as a reactive mask; without either, a temporal feature resets when the producer reports surfaces without history.
 class RTXPTViewUpscaler
 {
 public:
+    //The format of the ignore-history mask producers pass in ExecuteSuperResolutionAttribs::pIgnoreHistoryMaskTextureSRV:
+    //0 keeps the history of a pixel, 1 discards it. A variant without an ignore-history mask but with a reactive one
+    //receives it as its reactive mask, whose format the feature is created with.
+    static constexpr TEXTURE_FORMAT IgnoreHistoryMaskFormat = TEX_FORMAT_R8_UNORM;
+
     RTXPTViewUpscaler()                         = default;
     RTXPTViewUpscaler(const RTXPTViewUpscaler&) = delete;
     RTXPTViewUpscaler& operator=(const RTXPTViewUpscaler&) = delete;
@@ -92,6 +99,8 @@ public:
     bool                                IsReady() const { return m_Feature != nullptr; }
     bool                                IsTemporal() const { return m_Type == SUPER_RESOLUTION_TYPE_TEMPORAL; }
     bool                                SupportsIgnoreHistoryMask() const { return (m_CapFlags & SUPER_RESOLUTION_TEMPORAL_CAP_FLAG_IGNORE_HISTORY_MASK) != 0; }
+    bool                                SupportsReactiveMask() const { return (m_CapFlags & SUPER_RESOLUTION_TEMPORAL_CAP_FLAG_REACTIVE_MASK) != 0; }
+    bool                                SupportsHistoryMask() const { return SupportsIgnoreHistoryMask() || SupportsReactiveMask(); }
     TEXTURE_VIEW_TYPE                   GetOutputViewType() const { return IsTemporal() ? TEXTURE_VIEW_UNORDERED_ACCESS : TEXTURE_VIEW_RENDER_TARGET; }
     float2                              GetJitter() const;
     const SuperResolutionDesc&          GetDesc() const { return m_Desc; }
