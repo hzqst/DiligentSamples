@@ -8,6 +8,7 @@
 #include "PipelineState.h"
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
+#include "RTXPTViewUpscaler.hpp"
 #include "ShaderResourceBinding.h"
 #include "Texture.h"
 
@@ -31,7 +32,7 @@ class RTXPTSuperResolutionInputPass
 public:
     static constexpr TEXTURE_FORMAT DepthFormat             = TEX_FORMAT_R32_FLOAT;
     static constexpr TEXTURE_FORMAT MotionVectorsFormat     = TEX_FORMAT_RG16_FLOAT;
-    static constexpr TEXTURE_FORMAT IgnoreHistoryMaskFormat = TEX_FORMAT_R8_UNORM;
+    static constexpr TEXTURE_FORMAT IgnoreHistoryMaskFormat = RTXPTViewUpscaler::IgnoreHistoryMaskFormat;
     static constexpr TEXTURE_FORMAT ExposureFormat          = TEX_FORMAT_R16_FLOAT;
 
     void Reset();

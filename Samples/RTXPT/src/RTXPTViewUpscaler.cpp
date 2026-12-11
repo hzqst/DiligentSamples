@@ -148,6 +148,9 @@ RTXPTErrorCode RTXPTViewUpscaler::InitializeFeature(const RTXPTViewUpscalerCreat
     m_Info.ActualProvider = Variant.Provider;
     m_Info.RenderSize     = {m_Desc.InputWidth, m_Desc.InputHeight};
     m_HasSelection        = true;
+    //The ignore-history mask becomes the reactive mask of a variant that only has the latter (see Execute).
+    if (IsTemporal() && !SupportsIgnoreHistoryMask() && SupportsReactiveMask())
+        m_Desc.ReactiveMaskFormat = IgnoreHistoryMaskFormat;
     m_Factory->CreateSuperResolution(m_Desc, &m_Feature);
     if (!m_Feature)
         return RTXPTErrorCode::SuperResolutionCreateFailed;
@@ -189,12 +192,19 @@ RTXPTErrorCode RTXPTViewUpscaler::Execute(const ExecuteSuperResolutionAttribs& A
         Execute.pMotionVectorsSRV            = nullptr;
         Execute.pIgnoreHistoryMaskTextureSRV = nullptr;
     }
-    else if (!(m_CapFlags & SUPER_RESOLUTION_TEMPORAL_CAP_FLAG_IGNORE_HISTORY_MASK))
+    else if (!SupportsIgnoreHistoryMask())
+    {
+        //A reactive mask of 1 uses the current frame only, as the ignore-history mask asks.
+        if (SupportsReactiveMask() && !Execute.pReactiveMaskTextureSRV)
+            Execute.pReactiveMaskTextureSRV = Execute.pIgnoreHistoryMaskTextureSRV;
         Execute.pIgnoreHistoryMaskTextureSRV = nullptr;
+    }
     if (m_Feature->GetDesc().ExposureFormat == TEX_FORMAT_UNKNOWN)
         Execute.pExposureTextureSRV = nullptr;
+    if (m_Feature->GetDesc().ReactiveMaskFormat == TEX_FORMAT_UNKNOWN)
+        Execute.pReactiveMaskTextureSRV = nullptr;
     Execute.ResetHistory = Execute.ResetHistory || m_RequireReset;
-    if (IsTemporal() && !SupportsIgnoreHistoryMask() && InvalidSurfaceHistory)
+    if (IsTemporal() && !SupportsHistoryMask() && InvalidSurfaceHistory)
         Execute.ResetHistory = True;
     if (!m_Feature->Execute(Execute))
     {
