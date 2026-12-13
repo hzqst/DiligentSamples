@@ -194,6 +194,19 @@ static void TestMaterialValidation()
     RTXPTSceneRuntime   Runtime;
     RTXPTMaterialHandle Handle;
     RTXPTMaterialDesc   Desc;
+    RTXPTMaterialAsset  Material;
+    Require(!Material.NeedsAnyHit(), "default material stays opaque");
+    Require(Material.Data.normalUV.U.x == 1 && Material.Data.normalUV.V.y == 1, "default UV transform is identity");
+    Material.Data.flags = kMaterialFlag_CullBackFaces;
+    Require(Material.NeedsAnyHit(), "single sided primitives reject back faces");
+    Material.Data.flags = kMaterialFlag_AlphaBlend;
+    Require(Material.NeedsAnyHit(), "blended primitives sample coverage");
+    Desc.Data.flags = kMaterialFlag_AlphaBlend | kMaterialFlag_AlphaTested;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "ambiguous alpha mode");
+    Desc.Data                 = {};
+    Desc.Data.baseColorUV.U.z = std::numeric_limits<float>::infinity();
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "invalid UV transform");
+    Desc.Data       = {};
     Desc.Data.flags = kMaterialFlag_HasBaseColorTexture;
     RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "texture flag without a texture");
     Desc.Data.flags        = 0;
@@ -503,6 +516,10 @@ static void TestPreparedRigidHistory()
     MaskedMaterial->Data.flags |= kMaterialFlag_AlphaTested;
     OpaqueChanged.Materials[0] = MaskedMaterial;
     Require(!History.FindPreviousRigid(OpaqueChanged), "changed coverage/failed masked binding rejects surface history");
+    MaskedMaterial->Data.flags = kMaterialFlag_AlphaBlend;
+    Require(!History.FindPreviousRigid(OpaqueChanged), "switching to blended coverage rejects surface history");
+    MaskedMaterial->Data.flags = kMaterialFlag_CullBackFaces;
+    Require(!History.FindPreviousRigid(OpaqueChanged), "changing sidedness rejects surface history");
 
     auto SkinnedGeometry        = std::make_shared<RTXPTGeometryAsset>(*TrackedAgain->Instances[0]->Geometry);
     SkinnedGeometry->JointCount = 1;

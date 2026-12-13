@@ -465,6 +465,18 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
 
     // Every texture the flags enable must name one of the material's views.
     const MaterialPTData& Data = Desc.Data;
+    for (const auto& UV : {Data.baseColorUV, Data.metallicRoughnessUV, Data.normalUV, Data.emissiveUV})
+    {
+        for (const auto& Row : {UV.U, UV.V})
+            if (!IsFinite(Row.x) || !IsFinite(Row.y) || !IsFinite(Row.z))
+                return RTXPTSceneResult::InvalidArgument;
+    }
+    if ((Data.flags & kMaterialFlag_AlphaTested) && (Data.flags & kMaterialFlag_AlphaBlend))
+        return RTXPTSceneResult::InvalidArgument;
+    if ((Data.flags & kMaterialFlag_CullBackFaces) && (Data.flags & kMaterialFlag_TwoSidedEmission))
+        return RTXPTSceneResult::InvalidArgument;
+    if (!IsFinite(Data.baseColorFactor.w) || !IsFinite(Data.alphaCutoff))
+        return RTXPTSceneResult::InvalidArgument;
     const struct
     {
         Uint32 Flag;
@@ -610,7 +622,9 @@ RTXPTSceneResult RTXPTSceneRuntime::BeginUpdate()
 static bool ValidInstanceVertices(const RTXPTGeometryAsset& Geometry, const RTXPTInstanceVertices& Vertices)
 {
     if (!Geometry.ExternalVertices)
-        return !Vertices.pBuffer && Vertices.Revision == 0 && Vertices.PreviousRevision == 0;
+        return !Vertices.pBuffer && !Vertices.pDirections && Vertices.Revision == 0 && Vertices.PreviousRevision == 0;
+    if (Vertices.pDirections && !IsValidSourceRange(Vertices.pDirections, 0, Geometry.VertexCount, sizeof(RTXPTVertexDirections)))
+        return false;
     return Vertices.Revision != 0 &&
         IsValidSourceRange(Vertices.pBuffer, 0, Geometry.VertexCount, sizeof(RTXPTGeometryVertex)) &&
         (Vertices.pBuffer->GetDesc().BindFlags & BIND_RAY_TRACING) != 0;
@@ -761,16 +775,20 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceVertices(RTXPTInstanceHandle Hand
 
     const auto& Current = pCurrent->Vertices;
     const bool  Changed = Current.Revision != Vertices.Revision;
-    if (!Changed && Current.pBuffer == Vertices.pBuffer && Current.PreviousRevision == Vertices.PreviousRevision)
+    if (!Changed && Current.pBuffer == Vertices.pBuffer && Current.pDirections == Vertices.pDirections &&
+        Current.PreviousRevision == Vertices.PreviousRevision)
         return RTXPTSceneResult::Ok;
 
+    const bool ShadingChanged = (Current.pDirections != nullptr) != (Vertices.pDirections != nullptr);
     return Impl::Guard([&]() {
         auto pState      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Vertices = Vertices;
         if (Changed)
             pState->PoseRevision = I.NewRevision();
+        if (ShadingChanged)
+            pState->MaterialRevision = I.NewRevision();
         I.Pending.Instances[Handle.Slot] = std::move(pState);
-        if (Changed && pCurrent->Enabled)
+        if ((Changed || ShadingChanged) && pCurrent->Enabled)
             I.bContentChanged = true;
         return RTXPTSceneResult::Ok;
     });

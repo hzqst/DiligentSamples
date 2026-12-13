@@ -1615,6 +1615,7 @@ bool RTXPTSample::BindSceneFrame()
     Bindings.pSubInstanceBuffer            = Frame.pSubInstanceBuffer;
     Bindings.pVertexBuffer                 = Frame.pVertexBuffer;
     Bindings.pSkinnedVertexBuffer          = Frame.pSkinnedVertexBuffer;
+    Bindings.pDirectionBuffer              = Frame.pDirectionBuffer;
     Bindings.pIndexBuffer                  = Frame.pIndexBuffer;
     Bindings.pMaterialTextures             = Frame.ppMaterialTextures;
     Bindings.MaterialTextureCount          = Frame.MaterialTextureCount;

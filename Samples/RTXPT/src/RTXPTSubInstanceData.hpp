@@ -24,7 +24,7 @@ struct SubInstanceData
     Uint32 VertexOffset           = 0;
     Uint32 VertexCount            = 0;
     Uint32 EmissiveTriangleOffset = 0;
-    Uint32 _padding1              = 0;
+    Uint32 DirectionOffset        = 0;
     // Current triangle indices/local positions are also the previous rigid surface when the validity flag is set.
     float4x4 PreviousTransform    = float4x4::Identity();
     Uint32   PreviousVertexOffset = 0;
@@ -48,5 +48,6 @@ constexpr Uint32 kSubInstanceFlag_PreviousSkinnedSurface = 0x8u;
 constexpr Uint32 kSubInstanceFlag_PreviousMaterial = 0x10u;
 // The previous surface has the current transform and pose: the surface did not move since the previous frame.
 constexpr Uint32 kSubInstanceFlag_UnchangedSurface = 0x20u;
+constexpr Uint32 kSubInstanceFlag_Directions       = 0x40u;
 
 } // namespace Diligent

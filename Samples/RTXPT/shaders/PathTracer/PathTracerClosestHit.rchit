@@ -81,28 +81,34 @@ namespace PathTracer
         worldNormal                  = Bridge::interpolateNormal(V0, V1, V2, Attributes.barycentrics);
         if (dot(worldNormal, worldNormal) < 1e-6)
             worldNormal = faceNormal;
-        if (dot(worldNormal, faceNormal) < 0.0)
-            worldNormal = -worldNormal;
-        vertexNormal = worldNormal;
+        const bool flipNormal = dot(worldNormal, faceNormal) < 0.0;
+        vertexNormal = flipNormal ? -worldNormal : worldNormal;
+        float4 vertexTangent = 0.0;
+        if ((subInstance.Flags & kSubInstanceFlagDirections) != 0u)
+            vertexTangent = Bridge::interpolateTangent(subInstance, PrimitiveIndex(), Attributes.barycentrics, worldNormal);
+        if (vertexTangent.w == 0.0)
+            worldNormal = vertexNormal;
 
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
             Bridge::getTangentNormal(material, texCoord);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
-            const float4 worldTangent = Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
+            const float4 worldTangent = vertexTangent.w != 0.0 ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
             const float3 T            = worldTangent.xyz;
             const float3 B            = cross(worldNormal, T) * worldTangent.w;
             const float3 mappedNormal = T * tangentNormal.x + B * tangentNormal.y + worldNormal * tangentNormal.z;
             const float  lenSq        = dot(mappedNormal, mappedNormal);
             if (lenSq > 1e-8)
-            {
                 worldNormal = mappedNormal * rsqrt(lenSq);
-                if (dot(worldNormal, faceNormal) < 0.0)
-                    worldNormal = -worldNormal;
-            }
         }
+        if (dot(worldNormal, faceNormal) < 0.0)
+            worldNormal = -worldNormal;
 
-        const float4 worldTangent = Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
+        // Reproject the tangent after perturbation. Flipping N changes the sign needed to recover B.
+        const float3 projected = vertexTangent.xyz - worldNormal * dot(vertexTangent.xyz, worldNormal);
+        const float4 worldTangent = dot(projected, projected) > 1e-12 ?
+            float4(normalize(projected), flipNormal ? -vertexTangent.w : vertexTangent.w) :
+            Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
         tangent                   = worldTangent.xyz;
         tangentSign               = worldTangent.w;
 
@@ -115,15 +121,14 @@ namespace PathTracer
         diffuseTransmissionFactor       = Bridge::getDiffuseTransmission(material, texCoord);
         thinSurface                     = Bridge::isThinSurface(material);
         shadowNoLFadeout                = Bridge::loadShadowNoLFadeout(materialID);
-        // RTXPT-fork single-sided emissives: only front-facing hits emit (PathTracerBridgeDonut.hlsli),
-        // keeping the BSDF-hit emission consistent with the one-sided NEE TriangleLight. In working units, as NEE.
-        surfaceEmission                 = frontFacing ? Bridge::getEmission(material, texCoord) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
-        // One-sided area-light pdf: only the front face can be sampled by NEE, so back-face hits carry no
-        // emissive light pdf (and emit nothing via the gate above), keeping BSDF/NEE MIS consistent.
-        if (!UseApproximateLightMIS() && frontFacing && (material.flags & kMaterialFlagEmissiveAreaLight) != 0u)
+        const bool twoSided = (material.flags & kMaterialFlagTwoSidedEmission) != 0u;
+        const bool emits = frontFacing || twoSided;
+        surfaceEmission = emits ? Bridge::getEmission(material, texCoord) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
+        if (!UseApproximateLightMIS() && emits && (material.flags & kMaterialFlagEmissiveAreaLight) != 0u)
         {
             // Full MIS looks up the same environment / analytic / triangle table as NEE.
-            neeTriangleLightIndex = Bridge::getLightingControl().EnvmapQuadNodeCount + Bridge::getAnalyticLightCount() + subInstance.emissiveTriangleOffset + PrimitiveIndex();
+            const uint light = twoSided ? 2u * PrimitiveIndex() + (frontFacing ? 0u : 1u) : PrimitiveIndex();
+            neeTriangleLightIndex = Bridge::getLightingControl().EnvmapQuadNodeCount + Bridge::getAnalyticLightCount() + subInstance.emissiveTriangleOffset + light;
 
             const float3 wp0   = mul(ObjectToWorld3x4(), float4(V0.position, 1.0));
             const float3 wp1   = mul(ObjectToWorld3x4(), float4(V1.position, 1.0));

@@ -71,10 +71,14 @@ public:
         // A changed masked/filtered binding may have made this surface absent. Opaque shading and light changes do
         // not destroy geometric correspondence; visibility-changing bindings conservatively reject surface history.
         if (Previous.Materials.size() != Current.Materials.size()) return nullptr;
+        constexpr Uint32 VisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
         for (size_t I = 0; I < Current.Materials.size(); ++I)
-            if (Previous.Materials[I] != Current.Materials[I] &&
-                (Previous.Materials[I]->NeedsAnyHit() || Current.Materials[I]->NeedsAnyHit()))
+        {
+            const auto& Before = *Previous.Materials[I];
+            const auto& After  = *Current.Materials[I];
+            if (&Before != &After && (Before.HasCoverage() || After.HasCoverage() || ((Before.Data.flags ^ After.Data.flags) & VisibilityFlags) != 0))
                 return nullptr;
+        }
         return &Previous;
     }
 

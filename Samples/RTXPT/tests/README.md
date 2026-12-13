@@ -181,6 +181,12 @@ the data changes, even when reusing a buffer. Pass the last corresponding revisi
 The BLAS reads the host buffer directly. A changed revision also copies the vertex range to the shader arena.
 The retry test injects a BLAS failure after this copy and checks that the published range survives.
 
+An external instance may also provide one `RTXPTVertexDirections` per vertex at the same revision.
+The current tangent and bitangent are interpolated for normal mapping. A stationary instance can add
+this stream without changing the position revision. The scene copies it once and retains the BLAS.
+Materials have independent affine rows for base color, metallic/roughness, normal and emission.
+All rows default to identity. The same global sampler applies to every slot.
+
 Each successful scene Prepare publishes an epoch/execution/previous-execution
 token. It identifies ordered GPU command recording, not completion or a CPU
 snapshot ID. A failed Prepare invalidates its public frame without advancing the
@@ -966,6 +972,8 @@ visibility, not just against the other rendering path. Coverage includes:
 - Opaque hits/misses, TMin/TMax clipping, and continued traversal after alpha rejection.
 - Texture alpha versus material opacity, the UNORM8 cutoff midpoint, glTF MASK,
   loaded material overrides, missing textures, and BLEND without stochastic filtering.
+- Explicit runtime coverage flags for transformed UVs, factor-only cutouts, zero and full
+  stochastic opacity, and front and back faces within a single BLAS.
 - `ExcludeFromNEE` ignores shadow hits while retaining primary hits, including
   CPU non-opaque classification when no texture exists.
 - Custom instance IDs distinct from instance indices, nonzero geometry/primitive

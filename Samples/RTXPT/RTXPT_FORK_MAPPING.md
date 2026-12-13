@@ -518,7 +518,7 @@ Raygen locals become camelCase:
 | `HasMaterialTable` / `GetMaterialCount` / `GetMaterial` | `hasMaterialTable` / `getMaterialCount` / `getMaterial` (style) | |
 | `SampleMaterialTexture` | `sampleMaterialTexture` (style) | |
 | `GetBaseColor` / `GetEmission` / `GetMetallicRoughness` / `GetTangentNormal` | `getBaseColor` / `getEmission` / `getMetallicRoughness` / `getTangentNormal` (style) | |
-| `AlphaTestPasses` | `alphaTestPasses` (style) | |
+| `AlphaTestPasses` | `getCoverage` / `acceptCandidate` | Runtime materials can opt into additional visibility rules |
 
 ### T-G. Shared CPU/GPU Structs - Type Names
 
@@ -691,21 +691,10 @@ Raygen locals become camelCase:
   upstream `PTMaterialData`; the other local backing layouts also remain
   port-specific. `PathPayload` is the shared packed path-state bridge documented
   in G4/G5.
-- **Material texture sampling (single-UV / single-wrap / no atlas transform) is an
-  intentional deviation that matches upstream behavior, not an outstanding task.**
-  `MaterialBridge.hlsli` samples every material texture with one interpolated UV set
-  (TEXCOORD_0), one immutable wrap-address sampler (`s_MaterialSampler`), and a
-  carried-but-unapplied atlas slice. Upstream `PathTracerBridgeDonut.hlsli` does the
-  same: one baked texcoord channel per geometry (`texCoord1Offset`), one global
-  `m_AnisotropicWrapSampler` bound as `s_MaterialSampler` for all material textures,
-  and standalone bindless `Texture2D` loads with no atlas, no UV scale/bias, and no
-  KHR_texture_transform. DiligentFX's glTF loader exposes `TextureShaderAttribs` UV
-  selectors, wrap modes, and `AtlasUVScaleAndBias`, but these have no upstream analog,
-  so there is nothing to re-port; honoring them would be a from-scratch addition and is
-  intentionally not done while it matches upstream for the single-UV/wrap case. Revisit
-  only if a scene needs per-texture UV sets, per-material wrap modes, or atlas/UV
-  transforms. (Orthogonal, separately tracked: upstream computes texture LOD via ray
-  cones / STF, while the port samples mip 0.)
+- **Material texture sampling.** The port keeps one UV set, one wrap sampler and mip 0 at
+  ray hits. Embedded hosts can supply per-slot affine transforms for base color, metallic/
+  roughness, normals and emission. The identity defaults preserve existing scene inputs.
+  Emissive triangle preparation also transforms the UV footprint for gradient sampling.
 - Shared struct fields follow T-H's upstream-style casing/alignment where
   applicable. Fields kept identical in T-H, such as `MaterialID`, `Flags`,
   `IndexCount`, and `VertexCount`, remain intentionally unchanged, and every
@@ -876,7 +865,7 @@ for the compiler test, scene regressions and measured performance.
 | `MaterialPTData` R6 fields | `Materials/MaterialPT.h::PTMaterialData` | Diligent layout differs but carries transmission, IoR, nested priority, and attenuation data |
 | `PathTracerClosestHit.rchit` two-sided payload | `PathTracerBridgeDonut.hlsli::loadSurface` | Diligent keeps closest-hit payload return style instead of RTXPT-fork `SurfaceData` |
 | `PathTracerSample.rgen` interior-list loop | `PathTracer.hlsli::HandleHit` | Diligent raygen loop owns path state; rejected hits do not consume bounce count |
-| `PathTracerAnyHit.rahit` primary / visibility entries | `PathTracerBridgeDonut.hlsli::AlphaTestImpl / AlphaTestVisibilityRay` | Upstream texture-alpha filtering; the former port-only stochastic BLEND filter has been removed (see inline visibility below) |
+| `PathTracerAnyHit.rahit` primary / visibility entries | `PathTracerBridgeDonut.hlsli::AlphaTestImpl / AlphaTestVisibilityRay` | Texture-alpha filtering by default, runtime coverage extensions below |
 
 ### Inline visibility and upstream alpha semantics (2026-09-14)
 
@@ -888,8 +877,7 @@ UV fetches retain the port's indexed/non-indexed and static/skinned layouts.
 Vulkan texel-buffer format annotations match the actual 16/32-bit index view.
 Opacity micromaps and SER are not introduced by this change.
 
-`AlphaTestImpl` samples base texture alpha at mip 0 without multiplying material
-opacity; CPU upload quantizes cutoff to UNORM8, matching upstream
+The standalone scene loader uses texture alpha at mip 0. It quantizes cutoff to UNORM8, matching upstream
 `MaterialsBaker::UpdateSubInstanceData` / `SubInstanceData::AlphaCutoff`.
 Loaded material extensions override glTF MASK classification. No enabled/loaded
 base texture means no alpha test. BLEND alone does not request non-opaque BLAS
@@ -898,6 +886,11 @@ geometry or stochastic acceptance; glass still uses the existing transmission BS
 (the port keeps its own buffer layout), and makes geometry non-opaque so shadow
 candidates can be rejected. Primary rays still accept these surfaces subject to
 their alpha test. It does not remove emitters from light sampling.
+
+Runtime materials can opt into factor times texture coverage for masks, stochastic BLEND,
+per-primitive back-face rejection and two-sided emission. Both traversal paths call
+`acceptCandidate`. Two-sided emitters have adjacent front and back light records. The
+emissive light builder estimates coverage at the triangle centroid.
 
 The default RT pipeline uses inline visibility when the adapter advertises
 `RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING`; unsupported adapters and
@@ -916,7 +909,7 @@ Reference/FILL pipelines retain recursion depth 2. Cache version is now 005.
 | `PathTracerHelpers.hlsli::ComputeLowGrazingAngleFalloff` | `PathTracer/PathTracerHelpers.hlsli::ComputeLowGrazingAngleFalloff` | Same direct-light shadow terminator fadeout formula |
 | `PathTracer::MakeVisibilityOrigin` | `PathTracer/PathTracerNEE.hlsli::ComputeVisibilityRay` | Diligent keeps visibility tracing in raygen helpers; face-normal side is still selected by the shading normal |
 | `PathTracerClosestHit.rchit::LoadCurrentSurfaceData` vertex normal | `Scene/ShadingData.hlsli::vertexN` | Shared local surface construction carries the corrected pre-normal-map vertex normal because Diligent does not materialize upstream `ShadingData` |
-| `MaterialPTData.shadowNoLFadeout` | `Materials/MaterialPT.h::ShadowNoLFadeout` | Stored in existing Diligent padding at offset 136; material record stays 144 bytes |
+| `MaterialPTData.shadowNoLFadeout` | `Materials/MaterialPT.h::ShadowNoLFadeout` | Stored at offset 136. The four UV transforms start at offset 144 and extend the record to 272 bytes |
 | `PathTracerCameraData` + `ComputeRayThinlens` | `PathTracerShared.h::PathTracerCameraData` + `PathTracerHelpers.hlsli::ComputeRayThinlens` | Same camera basis and thin-lens math; Diligent stores the camera block at top-level `SampleConstants.camera` |
 | `RTXPTSample` UI labels `Aperture` / `Focal Distance` | `SampleUI.cpp` camera section | Same labels, defaults, and clamp ranges; aperture 0 is the default pinhole path |
 

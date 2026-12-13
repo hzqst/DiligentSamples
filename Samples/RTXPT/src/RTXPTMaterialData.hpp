@@ -13,6 +13,13 @@
 namespace Diligent
 {
 
+// Two affine rows. Keep in sync with MaterialUVTransform in PathTracerShared.h.
+struct RTXPTMaterialUVTransform
+{
+    float4 U = {1, 0, 0, 0};
+    float4 V = {0, 1, 0, 0};
+};
+
 // GPU material record consumed by the reference path tracer (mirrors MaterialPTData in PathTracer/PathTracerShared.h).
 // One entry per GLTF material; the closest-hit / any-hit shaders index it via SubInstanceData::MaterialID.
 // All texture indices/slices reference the shared bindless table, with separate glTF color/data bindings.
@@ -56,8 +63,16 @@ struct MaterialPTData
     Uint32 pathDecompositionFlags = 0;    // offset 132
     float  shadowNoLFadeout       = 0.0f; // offset 136
     float  _paddingR7_1           = 0.0f; // offset 140
+
+    RTXPTMaterialUVTransform baseColorUV;
+    RTXPTMaterialUVTransform metallicRoughnessUV;
+    RTXPTMaterialUVTransform normalUV;
+    RTXPTMaterialUVTransform emissiveUV;
 };
-static_assert(sizeof(MaterialPTData) == 144, "MaterialPTData layout must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
+                  offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
+                  sizeof(MaterialPTData) == 272,
+              "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,
               "MaterialPTData baseColorFactor offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, emissiveFactor) == 16,
@@ -118,6 +133,11 @@ constexpr Uint32 kMaterialFlag_HasVolume                   = 0x100u;
 constexpr Uint32 kMaterialFlag_HasThicknessTexture         = 0x200u;
 constexpr Uint32 kMaterialFlag_ThinSurface                 = 0x400u;
 constexpr Uint32 kMaterialFlag_ExcludeFromNEE              = 0x1000u;
+constexpr Uint32 kMaterialFlag_AlphaBlend                  = 0x2000u;
+constexpr Uint32 kMaterialFlag_CullBackFaces               = 0x4000u;
+constexpr Uint32 kMaterialFlag_TwoSidedEmission            = 0x8000u;
+// Opt in to factor * texture coverage. Authored texture-only cutouts retain their original cutoff.
+constexpr Uint32 kMaterialFlag_UseBaseColorAlpha = 0x10000u;
 
 // Flag bits for MaterialPTData::pathDecompositionFlags. Keep in sync with PathTracer/PathTracerShared.h.
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDExclude                          = 0x1u;
