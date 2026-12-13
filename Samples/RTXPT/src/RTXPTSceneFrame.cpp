@@ -276,11 +276,11 @@ struct RTXPTSceneFrameBuilder::Impl
     // A skinned instance of the snapshot being prepared, and the work it needs.
     struct SkinJob
     {
-        SkinnedInstance*               pInstance = nullptr;
-        const RTXPTSceneInstanceState* pState    = nullptr;
-        const GeometryResidency*       pGeometry = nullptr;
-        Uint32                         TLASIndex = 0;
-        bool                           Reskin    = false;
+        SkinnedInstance*               pInstance       = nullptr;
+        const RTXPTSceneInstanceState* pState          = nullptr;
+        const GeometryResidency*       pGeometry       = nullptr;
+        Uint32                         TLASIndex       = 0;
+        bool                           RefreshVertices = false;
     };
 
     struct MaterialResidency
@@ -473,9 +473,9 @@ struct RTXPTSceneFrameBuilder::Impl
 
         GeometryResidency Residency;
         Residency.Asset       = pAsset;
-        Residency.VertexCount = pAsset->VertexCount;
+        Residency.VertexCount = pAsset->ExternalVertices ? 0 : pAsset->VertexCount;
         Residency.IndexCount  = pAsset->IndexCount;
-        if (!Vertices.Allocate(Device, pContext, Residency.VertexCount, Residency.VertexBase, BindingsChanged))
+        if (Residency.VertexCount && !Vertices.Allocate(Device, pContext, Residency.VertexCount, Residency.VertexBase, BindingsChanged))
         {
             LOG_ERROR_MESSAGE("RTXPT vertex arena allocation failed for ", pAsset->Name);
             return RTXPTErrorCode::ArenaAllocationFailed;
@@ -487,14 +487,14 @@ struct RTXPTSceneFrameBuilder::Impl
             return RTXPTErrorCode::ArenaAllocationFailed;
         }
 
-        const Uint64 VertexBytes = Uint64{pAsset->VertexCount} * kGeometryVertexStride;
+        const Uint64 VertexBytes = Uint64{Residency.VertexCount} * kGeometryVertexStride;
         const Uint64 IndexBytes  = Uint64{pAsset->IndexCount} * sizeof(Uint32);
         if (!pAsset->Vertices.empty())
         {
             pContext->UpdateBuffer(Vertices.Buffer, Uint64{Residency.VertexBase} * kGeometryVertexStride, VertexBytes, pAsset->Vertices.data(),
                                    RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
-        else
+        else if (VertexBytes != 0)
         {
             pContext->CopyBuffer(pAsset->pSourceVertexBuffer, pAsset->SourceVertexOffset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                  Vertices.Buffer, Uint64{Residency.VertexBase} * kGeometryVertexStride, VertexBytes,
@@ -515,7 +515,7 @@ struct RTXPTSceneFrameBuilder::Impl
             }
         }
         Stats.AssetUploadBytes += VertexBytes + IndexBytes;
-        if (pAsset->IsSkinned())
+        if (pAsset->HasSkinData())
         {
             const RTXPTErrorCode Code = UploadSkin(pContext, *pAsset, Residency, BindingsChanged);
             if (Code != RTXPTErrorCode::Ok)
@@ -747,14 +747,14 @@ struct RTXPTSceneFrameBuilder::Impl
         return true;
     }
 
-    // Skins the instances whose pose changed and builds or updates their BLASes.
+    // Refreshes changed vertices from host buffers or joint palettes and builds or updates their BLASes.
     RTXPTErrorCode PrepareSkinnedInstances(IDeviceContext* pContext, std::vector<SkinJob>& Jobs, std::vector<TLASBuildInstanceData>& TLASInstances, bool& BindingsChanged)
     {
         std::vector<float4x4> Palette;
         std::vector<Uint32>   JointBases(Jobs.size(), 0u);
         for (size_t i = 0; i < Jobs.size(); ++i)
         {
-            if (!Jobs[i].Reskin)
+            if (!Jobs[i].RefreshVertices || Jobs[i].pState->Geometry->ExternalVertices)
                 continue;
             JointBases[i] = static_cast<Uint32>(Palette.size());
             Palette.insert(Palette.end(), Jobs[i].pState->Pose->begin(), Jobs[i].pState->Pose->end());
@@ -780,7 +780,16 @@ struct RTXPTSceneFrameBuilder::Impl
             SkinJob&                  Job      = Jobs[i];
             SkinnedInstance&          Instance = *Job.pInstance;
             const RTXPTGeometryAsset& Geometry = *Job.pState->Geometry;
-            if (Job.Reskin)
+            if (Job.RefreshVertices && Geometry.ExternalVertices)
+            {
+                // BLAS reads the host stream directly. Hit and emissive shaders address one shared arena.
+                // Keep its last published range for motion and refresh only changed contents.
+                pContext->CopyBuffer(Job.pState->Vertices.pBuffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                                     SkinnedVertices.Buffer, Uint64{Instance.Vertices.OutputBase} * kGeometryVertexStride,
+                                     Uint64{Geometry.VertexCount} * kGeometryVertexStride, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                ++Stats.ExternalVertexCopyCount;
+            }
+            else if (Job.RefreshVertices)
             {
                 RTXPTSkinningDispatch Range;
                 Range.SourceVertexBase = Job.pGeometry->VertexBase;
@@ -798,9 +807,10 @@ struct RTXPTSceneFrameBuilder::Impl
             }
             if (Instance.NeedsBLASRebuild)
                 Instance.BLAS.Release();
-            if ((Job.Reskin || !Instance.BLAS) &&
-                !BuildMeshBLAS(pContext, Geometry, *Job.pGeometry, Job.pState->MeshIndex, Instance.AnyHitMask, SkinnedVertices.Buffer,
-                               Instance.Vertices.OutputBase, Instance.BLAS))
+            IBuffer*     pVertices  = Geometry.ExternalVertices ? Job.pState->Vertices.pBuffer.RawPtr() : SkinnedVertices.Buffer.RawPtr();
+            const Uint32 VertexBase = Geometry.ExternalVertices ? 0 : Instance.Vertices.OutputBase;
+            if ((Job.RefreshVertices || !Instance.BLAS) &&
+                !BuildMeshBLAS(pContext, Geometry, *Job.pGeometry, Job.pState->MeshIndex, Instance.AnyHitMask, pVertices, VertexBase, Instance.BLAS))
             {
                 LOG_ERROR_MESSAGE("RTXPT skinned BLAS build failed for ", Geometry.Name);
                 return RTXPTErrorCode::BLASBuildFailed;
@@ -1013,7 +1023,7 @@ struct RTXPTSceneFrameBuilder::Impl
                     Skinned.GeometryId = Geometry.AssetId;
                     Skinned.Vertices   = RTXPTSkinnedVertexHistory{AllocationBase, Geometry.VertexCount};
                 }
-                Job.Reskin = Skinned.Vertices.PreparePose(pState->PoseRevision);
+                Job.RefreshVertices = Skinned.Vertices.PreparePose(pState->PoseRevision);
                 if (Skinned.AnyHitMask != Key.AnyHitMask)
                 {
                     Skinned.NeedsBLASRebuild = true;

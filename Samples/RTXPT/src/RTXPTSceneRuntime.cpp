@@ -316,7 +316,7 @@ struct RTXPTSceneRuntime::Impl
 
     static RTXPTSceneResult ValidatePose(const RTXPTGeometryAsset& Geometry, const float4x4* pPose, Uint32 MatrixCount)
     {
-        if (!Geometry.IsSkinned())
+        if (Geometry.JointCount == 0)
             return pPose == nullptr && MatrixCount == 0 ? RTXPTSceneResult::Ok : RTXPTSceneResult::InvalidPose;
         if (pPose == nullptr || MatrixCount != Geometry.JointCount)
             return RTXPTSceneResult::InvalidPose;
@@ -376,7 +376,12 @@ RTXPTSceneResult ValidateGeometryMeshes(const RTXPTGeometryDesc& Desc)
 RTXPTSceneResult ValidateGeometrySources(const RTXPTGeometryDesc& Desc)
 {
     const bool bSkinned = Desc.JointCount != 0;
-    if ((Desc.pVertices != nullptr) == (Desc.pSourceVertexBuffer != nullptr))
+    if (Desc.ExternalVertices)
+    {
+        if (bSkinned || Desc.pVertices || Desc.pSourceVertexBuffer || Desc.SourceVertexOffset != 0)
+            return RTXPTSceneResult::InvalidArgument;
+    }
+    else if ((Desc.pVertices != nullptr) == (Desc.pSourceVertexBuffer != nullptr))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.IndexCount > 0 ? (Desc.pIndices != nullptr) == (Desc.pSourceIndexBuffer != nullptr) :
                               (Desc.pIndices != nullptr || Desc.pSourceIndexBuffer != nullptr))
@@ -507,6 +512,7 @@ RTXPTSceneResult RTXPTSceneRuntime::RegisterGeometry(const RTXPTGeometryDesc& De
         pAsset->IndexCount        = Desc.IndexCount;
         pAsset->MaterialSlotCount = Desc.MaterialSlotCount;
         pAsset->JointCount        = Desc.JointCount;
+        pAsset->ExternalVertices  = Desc.ExternalVertices;
         if (Desc.pVertices != nullptr)
             pAsset->Vertices.assign(Desc.pVertices, Desc.pVertices + Desc.VertexCount);
         if (Desc.pIndices != nullptr)
@@ -601,6 +607,15 @@ RTXPTSceneResult RTXPTSceneRuntime::BeginUpdate()
     });
 }
 
+static bool ValidInstanceVertices(const RTXPTGeometryAsset& Geometry, const RTXPTInstanceVertices& Vertices)
+{
+    if (!Geometry.ExternalVertices)
+        return !Vertices.pBuffer && Vertices.Revision == 0 && Vertices.PreviousRevision == 0;
+    return Vertices.Revision != 0 &&
+        IsValidSourceRange(Vertices.pBuffer, 0, Geometry.VertexCount, sizeof(RTXPTGeometryVertex)) &&
+        (Vertices.pBuffer->GetDesc().BindFlags & BIND_RAY_TRACING) != 0;
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc, RTXPTInstanceHandle& Handle)
 {
     Handle  = {};
@@ -612,6 +627,8 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
     if (ppGeometry == nullptr)
         return RTXPTSceneResult::InvalidHandle;
     const RTXPTGeometryAsset& Geometry = **ppGeometry;
+    if (!ValidInstanceVertices(Geometry, Desc.Vertices))
+        return RTXPTSceneResult::InvalidArgument;
     if (Desc.MeshIndex >= Geometry.Meshes.size() || !IsValidRTXPTInstanceTransform(Desc.Transform) ||
         Desc.Continuity > RTXPTInstanceContinuity::Reset)
         return RTXPTSceneResult::InvalidArgument;
@@ -632,6 +649,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         auto pState       = std::make_shared<RTXPTSceneInstanceState>();
         pState->Geometry  = *ppGeometry;
         pState->MeshIndex = Desc.MeshIndex;
+        pState->Vertices  = Desc.Vertices;
         pState->Transform = Desc.Transform;
         pState->Materials.reserve(Desc.MaterialCount);
         for (Uint32 i = 0; i < Desc.MaterialCount; ++i)
@@ -725,6 +743,34 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstancePose(RTXPTInstanceHandle Handle, 
         pState->PoseRevision             = I.NewRevision();
         I.Pending.Instances[Handle.Slot] = std::move(pState);
         if (pCurrent->Enabled)
+            I.bContentChanged = true;
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceVertices(RTXPTInstanceHandle Handle, const RTXPTInstanceVertices& Vertices)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const auto pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (!pCurrent->Geometry->ExternalVertices || !ValidInstanceVertices(*pCurrent->Geometry, Vertices))
+        return RTXPTSceneResult::InvalidArgument;
+
+    const auto& Current = pCurrent->Vertices;
+    const bool  Changed = Current.Revision != Vertices.Revision;
+    if (!Changed && Current.pBuffer == Vertices.pBuffer && Current.PreviousRevision == Vertices.PreviousRevision)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Vertices = Vertices;
+        if (Changed)
+            pState->PoseRevision = I.NewRevision();
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        if (Changed && pCurrent->Enabled)
             I.bContentChanged = true;
         return RTXPTSceneResult::Ok;
     });

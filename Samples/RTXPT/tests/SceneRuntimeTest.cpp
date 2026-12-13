@@ -158,6 +158,37 @@ static void TestGeometryValidation()
     Require(MeshCount == 1 && SlotCount == 1 && JointCount == 0, "geometry info values");
 }
 
+static void TestExternalVertices()
+{
+    RTXPTSceneRuntime   Runtime;
+    RTXPTGeometryHandle Geometry;
+    TriangleGeometry    Triangle;
+    Triangle.Desc.ExternalVertices = true;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterGeometry(Triangle.Desc, Geometry), "external vertices conflict with static vertices");
+    Triangle.Desc.pVertices  = nullptr;
+    Triangle.Desc.JointCount = 1;
+    Triangle.Desc.pSkin      = Triangle.Skin;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterGeometry(Triangle.Desc, Geometry), "external vertices conflict with a skin");
+    Triangle.Desc.JointCount = 0;
+    Triangle.Desc.pSkin      = nullptr;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.RegisterGeometry(Triangle.Desc, Geometry), "register external topology");
+
+    const auto          Material = RegisterMaterial(Runtime);
+    const auto          Rigid    = RegisterTriangle(Runtime);
+    RTXPTInstanceHandle Instance;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin external update");
+    auto Desc = MakeInstance(Geometry, Material);
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.CreateInstance(Desc, Instance), "external instance requires a buffer");
+    Desc.Vertices.Revision = 1;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.CreateInstance(Desc, Instance), "revision alone is insufficient");
+    Desc.Geometry = Rigid;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.CreateInstance(Desc, Instance), "rigid instance rejects external revisions");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Rigid, Material), Instance), "create rigid instance");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceVertices(Instance, {}), "cannot change a rigid instance to external");
+    Runtime.CancelUpdate();
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetInstanceVertices(Instance, {}), "external update requires a transaction");
+}
+
 static void TestMaterialValidation()
 {
     RTXPTSceneRuntime   Runtime;
@@ -593,6 +624,7 @@ int main()
     try
     {
         TestGeometryValidation();
+        TestExternalVertices();
         TestMaterialValidation();
         TestTransformValidation();
         TestUpdateRules();
