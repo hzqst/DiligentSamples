@@ -229,6 +229,8 @@ struct RTXPTGeometryDesc
 
     Uint32 MaterialSlotCount = 0;
     Uint32 JointCount        = 0;
+    // Register topology only. Each instance supplies its deformed vertices instead of a joint palette.
+    bool ExternalVertices = false;
 };
 
 // Immutable material: the GPU record and the texture views it samples. The texture index fields of Data
@@ -251,9 +253,6 @@ struct RTXPTSceneLight
     std::array<Uint64, 4>    Key   = {};
 };
 
-// A new instance: one mesh of a geometry under one transform, with a complete binding of its material slots.
-// Skinned geometry requires its initial palette (pPose, PoseMatrixCount == JointCount). UserKey identifies the
-// instance in light sampling history and diagnostics; it does not need to be unique.
 enum class RTXPTInstanceContinuity : Uint32
 {
     Untracked,
@@ -261,6 +260,18 @@ enum class RTXPTInstanceContinuity : Uint32
     Reset,
 };
 
+// VertexCount consecutive RTXPTGeometryVertex records starting at byte zero of a ray tracing buffer.
+// The host orders writes before Prepare and keeps the contents intact until its GPU reads have been recorded.
+// Revisions identify contents across buffer reuse. Zero PreviousRevision rejects correspondence.
+struct RTXPTInstanceVertices
+{
+    RefCntAutoPtr<IBuffer> pBuffer;
+    Uint64                 Revision         = 0;
+    Uint64                 PreviousRevision = 0;
+};
+
+// One mesh under one transform with all material slots bound. Supply a palette for joint-based skinning or
+// Vertices for external deformation. UserKey identifies the instance in light sampling history and diagnostics.
 // Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the view's
 // InstanceInclusionMask (see RTXPTEmbeddedView::Render).
 struct RTXPTInstanceDesc
@@ -277,6 +288,7 @@ struct RTXPTInstanceDesc
     Uint64                     UserKey         = 0;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
+    RTXPTInstanceVertices   Vertices;
 };
 
 struct RTXPTGeometryMesh
@@ -294,6 +306,7 @@ struct RTXPTGeometryAsset
     Uint32                           IndexCount        = 0;
     Uint32                           MaterialSlotCount = 0;
     Uint32                           JointCount        = 0;
+    bool                             ExternalVertices  = false;
     std::vector<RTXPTGeometryVertex> Vertices;
     std::vector<Uint32>              Indices;
     std::vector<RTXPTSkinVertex>     Skin;
@@ -306,7 +319,7 @@ struct RTXPTGeometryAsset
     Uint64                           SourceSkinOffset = 0;
     std::vector<RTXPTGeometryMesh>   Meshes;
 
-    bool IsSkinned() const { return JointCount != 0; }
+    bool IsSkinned() const { return JointCount != 0 || ExternalVertices; }
     bool HasSkinData() const { return !Skin.empty() || pSourceSkinBuffer; }
     bool HasNormalSkin() const { return !NormalSkin.empty(); }
 };
@@ -334,6 +347,7 @@ struct RTXPTSceneInstanceState
     float4x4                                               Transform = float4x4::Identity();
     std::vector<std::shared_ptr<const RTXPTMaterialAsset>> Materials;
     std::shared_ptr<const std::vector<float4x4>>           Pose;
+    RTXPTInstanceVertices                                  Vertices;
     bool                                                   Enabled = true;
     Uint8                                                  Mask    = kRTXPTDefaultInstanceMask;
     Uint64                                                 UserKey = 0;
@@ -386,6 +400,7 @@ public:
     RTXPTSceneResult CreateInstance(const RTXPTInstanceDesc& Desc, RTXPTInstanceHandle& Handle);
     RTXPTSceneResult SetInstanceTransform(RTXPTInstanceHandle Handle, const float4x4& Transform);
     RTXPTSceneResult SetInstancePose(RTXPTInstanceHandle Handle, const float4x4* pPose, Uint32 MatrixCount);
+    RTXPTSceneResult SetInstanceVertices(RTXPTInstanceHandle Handle, const RTXPTInstanceVertices& Vertices);
     RTXPTSceneResult SetInstanceMaterial(RTXPTInstanceHandle Handle, Uint32 Slot, RTXPTMaterialHandle Material);
     RTXPTSceneResult SetInstanceEnabled(RTXPTInstanceHandle Handle, bool Enabled);
     // Changes which views' rays hit the instance (see RTXPTInstanceDesc::Mask). It is not a content change: a view

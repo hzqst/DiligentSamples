@@ -41,18 +41,19 @@ struct RTXPTSceneFrameBuilderCreateInfo
 // Work counters since Initialize, and the size of the last prepared frame.
 struct RTXPTSceneFrameStats
 {
-    Uint64 PrepareCount           = 0;
-    Uint64 TLASBuildCount         = 0;
-    Uint64 TLASCreateCount        = 0;
-    Uint64 RigidBLASBuildCount    = 0;
-    Uint64 SkinnedBLASBuildCount  = 0;
-    Uint64 SkinnedBLASUpdateCount = 0;
-    Uint64 SkinningDispatchCount  = 0;
-    Uint64 ArenaGrowCount         = 0;
-    Uint64 TextureTableGrowCount  = 0;
-    Uint64 AssetUploadBytes       = 0;
-    Uint64 EmissiveBuildCount     = 0;
-    Uint64 PipelineCompileCount   = 0;
+    Uint64 PrepareCount            = 0;
+    Uint64 TLASBuildCount          = 0;
+    Uint64 TLASCreateCount         = 0;
+    Uint64 RigidBLASBuildCount     = 0;
+    Uint64 SkinnedBLASBuildCount   = 0;
+    Uint64 SkinnedBLASUpdateCount  = 0;
+    Uint64 SkinningDispatchCount   = 0;
+    Uint64 ExternalVertexCopyCount = 0;
+    Uint64 ArenaGrowCount          = 0;
+    Uint64 TextureTableGrowCount   = 0;
+    Uint64 AssetUploadBytes        = 0;
+    Uint64 EmissiveBuildCount      = 0;
+    Uint64 PipelineCompileCount    = 0;
 
     Uint32 InstanceCount                 = 0;
     Uint32 SubInstanceCount              = 0;

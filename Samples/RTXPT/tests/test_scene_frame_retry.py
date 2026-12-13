@@ -35,6 +35,7 @@ constexpr int VT_FLOAT32=1, RAYTRACING_GEOMETRY_FLAG_OPAQUE=1;
 constexpr int RESOURCE_STATE_TRANSITION_MODE_TRANSITION=1, RAYTRACING_BUILD_AS_PREFER_FAST_TRACE=1;
 constexpr int HIT_GROUP_BINDING_MODE_PER_GEOMETRY=1, TLAS_INSTANCE_DATA_SIZE=64;
 constexpr int kRTXPTImmediateContextMask=1, kMinTLASInstances=16, kHitGroupStride=1;
+constexpr Uint32 kGeometryVertexStride=32;
 struct float3 { float x,y,z; };
 struct float4x4 {};
 template<class T> struct RefCntAutoPtr {
@@ -83,20 +84,31 @@ struct MockDevice {
 };
 struct IDeviceContext {
     int blasBuilds=0, tlasBuilds=0;
+    Uint64 lastCopyOffset=0;
+    void CopyBuffer(IBuffer* src, Uint64 start, int, IBuffer* dst, Uint64 offset, Uint64 bytes, int) {
+        assert(src && dst && start==0 && bytes==3*kGeometryVertexStride);
+        lastCopyOffset=offset;
+    }
     void BuildBLAS(const BuildBLASAttribs& a) { assert(a.pBLAS && a.pScratchBuffer); a.pBLAS->built=true; ++blasBuilds; }
     void BuildTLAS(const BuildTLASAttribs& a) { assert(a.pTLAS && a.pInstanceBuffer && a.pScratchBuffer); ++tlasBuilds; }
 };
 Uint32 NextCapacity(Uint32 old, Uint32 count, Uint32 minimum) { return std::max({old*2,count,minimum}); }
 enum class RTXPTErrorCode { Ok, SkinningPassFailed, JointPaletteFailed, SkinningBindingsFailed, SkinningDispatchFailed, BLASBuildFailed };
 #define LOG_ERROR_MESSAGE(...) ((void)0)
-struct RTXPTGeometryAsset { const char* Name="skin"; };
+struct RTXPTGeometryAsset { const char* Name="skin"; bool ExternalVertices=false; Uint32 VertexCount=3; };
 struct GeometryResidency { Uint32 VertexBase=0,SkinBase=0,NormalSkinBase=0; };
 struct SkinnedInstance { Diligent::RTXPTSkinnedVertexHistory Vertices{0,3}; RefCntAutoPtr<IBottomLevelAS> BLAS; std::vector<Uint64> AnyHitMask; bool NeedsBLASRebuild=false; };
-struct State { std::shared_ptr<RTXPTGeometryAsset> Geometry=std::make_shared<RTXPTGeometryAsset>(); std::shared_ptr<std::vector<float4x4>> Pose=std::make_shared<std::vector<float4x4>>(1); Uint64 PoseRevision=1; Uint32 MeshIndex=0; };
-struct SkinJob { bool Reskin=true; State* pState; SkinnedInstance* pInstance; GeometryResidency* pGeometry; Uint32 TLASIndex=0; };
+struct State {
+    std::shared_ptr<RTXPTGeometryAsset> Geometry=std::make_shared<RTXPTGeometryAsset>();
+    std::shared_ptr<std::vector<float4x4>> Pose=std::make_shared<std::vector<float4x4>>(1);
+    Uint64 PoseRevision=1;
+    Uint32 MeshIndex=0;
+    struct { RefCntAutoPtr<IBuffer> pBuffer; } Vertices;
+};
+struct SkinJob { bool RefreshVertices=true; State* pState; SkinnedInstance* pInstance; GeometryResidency* pGeometry; Uint32 TLASIndex=0; };
 struct RTXPTSkinningBindings { IBuffer *pSourceVertices,*pSkinData,*pJointMatrices,*pSkinnedVertices; };
 struct RTXPTSkinningDispatch { Uint32 SourceVertexBase,DestVertexBase,JointBase,VertexCount,SkinBase,NormalSkinBase; };
-struct BufferHolder { IBuffer* Buffer=nullptr; bool Upload(MockDevice*, IDeviceContext*, const std::vector<float4x4>&, bool&) { return true; } };
+struct BufferHolder { RefCntAutoPtr<IBuffer> Buffer; bool Upload(MockDevice*, IDeviceContext*, const std::vector<float4x4>&, bool&) { return true; } };
 struct MockSkinning {
     float value=1;
     std::vector<float> positions=std::vector<float>(6);
@@ -112,13 +124,15 @@ struct Fixture {
     RefCntAutoPtr<IBuffer> BLASScratch, PlaceholderVertices, TLASInstanceBuffer, TLASScratch;
     RefCntAutoPtr<IBottomLevelAS> PlaceholderBLAS;
     RefCntAutoPtr<ITopLevelAS> TLAS;
-    struct { int TLASCreateCount=0,TLASBuildCount=0,SkinningDispatchCount=0; } Stats;
+    struct { int TLASCreateCount=0,TLASBuildCount=0,SkinningDispatchCount=0,ExternalVertexCopyCount=0; } Stats;
     MockSkinning Skinning;
     BufferHolder JointMatrices,Vertices,SkinData,SkinnedVertices;
     struct { void *pEngineFactory=nullptr,*pStateCache=nullptr,*pPSOCache=nullptr; } CreateInfo;
     bool failSkinBuild=true;
     int skinBuilds=0;
-    bool BuildMeshBLAS(IDeviceContext*, const RTXPTGeometryAsset&, const GeometryResidency&, Uint32, const std::vector<Uint64>&, IBuffer*, Uint32, RefCntAutoPtr<IBottomLevelAS>& blas) {
+    IBuffer* expectedSource=nullptr;
+    bool BuildMeshBLAS(IDeviceContext*, const RTXPTGeometryAsset& asset, const GeometryResidency&, Uint32, const std::vector<Uint64>&, IBuffer* source, Uint32 base, RefCntAutoPtr<IBottomLevelAS>& blas) {
+        if (asset.ExternalVertices) assert(source==expectedSource && base==0);
         ++skinBuilds;
         if (!blas) blas.ptr=std::make_shared<IBottomLevelAS>();
         if (failSkinBuild) return false;
@@ -155,21 +169,21 @@ int main() {
     std::vector<TLASBuildInstanceData> instances(1); bool changed=false;
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::BLASBuildFailed);
     assert(instance.Vertices.PoseRevision==0);
-    jobs[0].Reskin=instance.Vertices.PoseRevision!=state.PoseRevision; f.failSkinBuild=false;
+    jobs[0].RefreshVertices=instance.Vertices.PoseRevision!=state.PoseRevision; f.failSkinBuild=false;
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
     assert(instance.Vertices.PoseRevision==state.PoseRevision && instance.BLAS->built);
     instance.Vertices.Publish();
     const auto published=instance.Vertices.GetPreviousBase();
     state.PoseRevision=2; f.Skinning.value=2; f.failSkinBuild=true;
-    jobs[0].Reskin=instance.Vertices.PreparePose(state.PoseRevision);
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision);
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::BLASBuildFailed);
     assert(instance.Vertices.HasPreviousPose(1) && f.Skinning.positions[published]==1);
-    jobs[0].Reskin=instance.Vertices.PreparePose(state.PoseRevision); f.failSkinBuild=false;
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision); f.failSkinBuild=false;
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
     assert(instance.Vertices.HasPreviousPose(1) && f.Skinning.positions[published]==1);
     // A later scene-table/TLAS failure cannot publish this completed skin. Retry with another pose.
     state.PoseRevision=3; f.Skinning.value=3;
-    jobs[0].Reskin=instance.Vertices.PreparePose(state.PoseRevision);
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision);
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
     assert(instance.Vertices.HasPreviousPose(1) && f.Skinning.positions[published]==1);
     instance.Vertices.Publish();
@@ -177,7 +191,7 @@ int main() {
     // Collection observed a changed coverage mask, then a later instance failed before skin jobs ran.
     // The transient job is gone on retry; unchanged pose must still rebuild the old opaque BLAS.
     instance.AnyHitMask={1}; instance.NeedsBLASRebuild=true;
-    jobs[0].Reskin=false;
+    jobs[0].RefreshVertices=false;
     const int beforeRebuild=f.skinBuilds;
     f.failSkinBuild=true;
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::BLASBuildFailed);
@@ -185,7 +199,29 @@ int main() {
     f.failSkinBuild=false;
     assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
     assert(f.skinBuilds==beforeRebuild+2 && !instance.NeedsBLASRebuild);
-    std::puts("TLAS/placeholder failures, published skin history and pose/coverage retries passed");
+    // A failed external update leaves the published range intact. Retry copies into the same scratch range.
+    state.Geometry->ExternalVertices=true;
+    state.Pose.reset();
+    state.Vertices.pBuffer.ptr=std::make_shared<IBuffer>();
+    f.expectedSource=state.Vertices.pBuffer.RawPtr();
+    f.SkinnedVertices.Buffer.ptr=std::make_shared<IBuffer>();
+    const int beforeExternal=f.Stats.SkinningDispatchCount;
+    const auto lastBase=instance.Vertices.GetPreviousBase();
+    state.PoseRevision=4;
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision);
+    f.failSkinBuild=true;
+    assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::BLASBuildFailed);
+    assert(instance.Vertices.HasPreviousPose(3) && context.lastCopyOffset!=lastBase*kGeometryVertexStride);
+    const auto scratch=context.lastCopyOffset;
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision);
+    f.failSkinBuild=false;
+    assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
+    assert(context.lastCopyOffset==scratch && f.Stats.ExternalVertexCopyCount==2);
+    instance.Vertices.Publish();
+    jobs[0].RefreshVertices=instance.Vertices.PreparePose(state.PoseRevision);
+    assert(f.PrepareSkinnedInstances(&context,jobs,instances,changed)==RTXPTErrorCode::Ok);
+    assert(instance.Vertices.HasPreviousPose(4) && f.Stats.ExternalVertexCopyCount==2 && f.Stats.SkinningDispatchCount==beforeExternal);
+    std::puts("TLAS/placeholder failures, published skin history and pose/coverage/external retries passed");
 }
 '''
 

@@ -66,6 +66,8 @@ public:
             Previous.MeshIndex != Current.MeshIndex || Previous.HistoryRevision != Current.HistoryRevision ||
             Previous.Continuity == RTXPTInstanceContinuity::Untracked)
             return nullptr;
+        if (Current.Geometry->ExternalVertices && Current.Vertices.PreviousRevision != Previous.Vertices.Revision)
+            return nullptr;
         // A changed masked/filtered binding may have made this surface absent. Opaque shading and light changes do
         // not destroy geometric correspondence; visibility-changing bindings conservatively reject surface history.
         if (Previous.Materials.size() != Current.Materials.size()) return nullptr;

@@ -174,6 +174,13 @@ replacement, disabled/restored instances, slot reuse and residency reset. Run
 `build_scene_runtime_test.bat` from a VS x64 Native Tools prompt. The existing
 `test_scene_frame_retry.py` additionally checks resource allocation/pose retries.
 
+For externally deformed meshes, set `RTXPTGeometryDesc::ExternalVertices` and register topology only.
+Supply `RTXPTInstanceVertices` on creation and call `SetInstanceVertices` inside each update. The host
+keeps the buffer contents valid through preparation on the ordered queue. Set a new nonzero revision when
+the data changes, even when reusing a buffer. Pass the last corresponding revision or zero for a discontinuity.
+The BLAS reads the host buffer directly. A changed revision also copies the vertex range to the shader arena.
+The retry test injects a BLAS failure after this copy and checks that the published range survives.
+
 Each successful scene Prepare publishes an epoch/execution/previous-execution
 token. It identifies ordered GPU command recording, not completion or a CPU
 snapshot ID. A failed Prepare invalidates its public frame without advancing the
