@@ -260,6 +260,15 @@ enum class RTXPTInstanceContinuity : Uint32
     Reset,
 };
 
+// Optional deformed directions in the same space and vertex order as RTXPTGeometryVertex.
+struct RTXPTVertexDirections
+{
+    float3 Tangent;
+    float3 Bitangent;
+    float3 SmoothNormal;
+};
+static_assert(sizeof(RTXPTVertexDirections) == 36, "Keep in sync with the direction stream in PathTracerBridge.hlsli");
+
 // VertexCount consecutive RTXPTGeometryVertex records starting at byte zero of a ray tracing buffer.
 // The host orders writes before Prepare and keeps the contents intact until its GPU reads have been recorded.
 // Revisions identify contents across buffer reuse. Zero PreviousRevision rejects correspondence.
@@ -268,6 +277,8 @@ struct RTXPTInstanceVertices
     RefCntAutoPtr<IBuffer> pBuffer;
     Uint64                 Revision         = 0;
     Uint64                 PreviousRevision = 0;
+    // Optional RTXPTVertexDirections at byte zero. May be supplied later for the same revision.
+    RefCntAutoPtr<IBuffer> pDirections;
 };
 
 // One mesh under one transform with all material slots bound. Supply a palette for joint-based skinning or
@@ -333,8 +344,8 @@ struct RTXPTMaterialAsset
     std::vector<RefCntAutoPtr<ITextureView>> Textures;
     float                                    EmissionMagnitude = 0.0f;
 
-    // Alpha-tested and NEE-excluded materials need any-hit filtering, so their geometry cannot be built opaque.
-    bool NeedsAnyHit() const { return (Data.flags & (kMaterialFlag_AlphaTested | kMaterialFlag_ExcludeFromNEE)) != 0u; }
+    bool HasCoverage() const { return (Data.flags & (kMaterialFlag_AlphaTested | kMaterialFlag_AlphaBlend)) != 0u; }
+    bool NeedsAnyHit() const { return HasCoverage() || (Data.flags & (kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE)) != 0u; }
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
 };
 

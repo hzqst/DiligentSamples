@@ -359,8 +359,8 @@ RWStructuredBuffer<uint4> u_Hits;
     identity.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xff, ray);
     while (identity.Proceed())
         if (identity.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            Bridge::AlphaTestImpl(t_SubInstanceData[identity.CandidateInstanceID() + identity.CandidateGeometryIndex()],
-                identity.CandidatePrimitiveIndex(), identity.CandidateTriangleBarycentrics()))
+            Bridge::acceptCandidate(identity.CandidateInstanceID() + identity.CandidateGeometryIndex(), identity.CandidatePrimitiveIndex(),
+                                    identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection(), false))
             identity.CommitNonOpaqueTriangleHit();
     u_Hits[n] = uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
     if (identity.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -442,14 +442,17 @@ RWStructuredBuffer<uint4> u_Hits;
     auto Output = Buffer(Device, 48 * 4 * sizeof(Uint32), BIND_UNORDERED_ACCESS, nullptr, 16);
     auto Hits   = Buffer(Device, 48 * 4 * sizeof(Uint32), BIND_UNORDERED_ACCESS, nullptr, 16);
     // The production rays take their instance inclusion mask from the frame constants; every bit by default.
-    SampleConstants Constants{};
-    auto            ConstantBuffer = Buffer(Device, sizeof(Constants), BIND_UNIFORM_BUFFER, &Constants);
+    SampleConstants     Constants{};
+    auto                ConstantBuffer = Buffer(Device, sizeof(Constants), BIND_UNIFORM_BUFFER, &Constants);
+    SampleMiniConstants Mini{};
+    auto                MiniBuffer = Buffer(Device, sizeof(Mini), BIND_UNIFORM_BUFFER, &Mini);
     for (SHADER_TYPE Stage : {SHADER_TYPE_RAY_GEN, SHADER_TYPE_RAY_ANY_HIT})
     {
         auto Set = [&](const char* Name, IDeviceObject* Object) {
             if (auto* Variable = SRB->GetVariableByName(Stage, Name)) Variable->Set(Object);
         };
         Set("g_Const", ConstantBuffer);
+        Set("g_MiniConst", MiniBuffer);
         Set("t_SceneBVH", TLAS);
         Set("t_SubInstanceData", SubBuffer->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
         Set("t_PTMaterialData", MaterialBuffer->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
@@ -493,6 +496,32 @@ RWStructuredBuffer<uint4> u_Hits;
             }
         }
     }
+    // Compare inline and pipeline traversal against known coverage, including mixed
+    // winding in one BLAS and a shared texture with a per-material UV offset.
+    const auto OriginalMaterials   = Materials;
+    Materials[1].flags             = kMaterialFlag_CullBackFaces; // Reversed by the index buffer.
+    Materials[2].flags             = kMaterialFlag_CullBackFaces; // Non-indexed, facing the camera.
+    Materials[3].flags             = kMaterialFlag_AlphaTested | kMaterialFlag_UseBaseColorAlpha;
+    Materials[5].baseColorUV.U.z   = 0.25f;
+    Materials[5].flags             = kMaterialFlag_AlphaTested | kMaterialFlag_HasBaseColorTexture;
+    Materials[6].flags             = kMaterialFlag_AlphaBlend;
+    Materials[6].baseColorFactor.w = 0;
+    Materials[7].flags             = kMaterialFlag_AlphaBlend;
+    Materials[7].baseColorFactor.w = 1;
+    const auto UploadMaterials     = [&]() {
+        Context->UpdateBuffer(MaterialBuffer, 0, sizeof(Materials), Materials.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Context->SetPipelineState(PSO);
+        Context->CommitShaderResources(SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    };
+    UploadMaterials();
+    Context->TraceRays(Trace);
+    const auto   Coverage           = Read(Context, Device, Output);
+    const Uint32 ExpectedCoverage[] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0};
+    for (Uint32 N = 0; N < std::size(ExpectedCoverage); ++N)
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+            Require(ExpectedCoverage[N] == Coverage[N * 4 + Channel], "Material coverage differs across ray paths");
+    Materials = OriginalMaterials;
+    UploadMaterials();
     // Differential coverage uses the production GPU descriptor shader. CPU and GPU
     // builds deliberately receive different CPU transforms/masks, detecting any
     // accidental CPU overwrite of the prebuilt buffer in either backend.

@@ -30,6 +30,14 @@ SamplerState                           s_EnvironmentMapSampler;
 SamplerState                           s_EnvironmentImportanceSampler;
 StructuredBuffer<PackedGeometryVertexData> t_VertexBuffer;
 StructuredBuffer<PackedGeometryVertexData> t_SkinnedVertexBuffer;
+// RTXPTVertexDirections has a 36-byte stride. Scalar members avoid float3 padding in SPIR-V.
+struct VertexDirections
+{
+    float tx, ty, tz;
+    float bx, by, bz;
+    float nx, ny, nz;
+};
+StructuredBuffer<VertexDirections> t_Directions;
 #if RTXPT_INDEX_BUFFER_UINT16
 VK_IMAGE_FORMAT("r16ui") Buffer<uint> t_IndexBuffer;
 #else
@@ -167,6 +175,30 @@ namespace Bridge
         const float3 bary   = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
         const float3 objPos = v0.position * bary.x + v1.position * bary.y + v2.position * bary.z;
         return mul(ObjectToWorld3x4(), float4(objPos, 1.0));
+    }
+
+    // Interpolate the supplied frame before orthogonalizing it against the shading normal.
+    float4 interpolateTangent(SubInstanceData subInstance, uint primitive, float2 barycentrics, float3 normal)
+    {
+        const uint3 indices = getTriangleIndices(subInstance, primitive) + subInstance.directionOffset;
+        const float3 weights = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
+        float3 T = 0.0;
+        float3 B = 0.0;
+        [unroll]
+        for (uint i = 0; i < 3; ++i)
+        {
+            const VertexDirections d = t_Directions[indices[i]];
+            T += weights[i] * float3(d.tx, d.ty, d.tz);
+            B += weights[i] * float3(d.bx, d.by, d.bz);
+        }
+        T = mul((float3x3)ObjectToWorld3x4(), T);
+        B = mul((float3x3)ObjectToWorld3x4(), B);
+        T -= normal * dot(T, normal);
+        const float lenSq = dot(T, T);
+        if (lenSq <= 1e-12)
+            return 0.0;
+        T *= rsqrt(lenSq);
+        return float4(T, dot(cross(normal, T), B) < 0.0 ? -1.0 : 1.0);
     }
 
     // World-space tangent derived from triangle edges + UV deltas (vertex buffer 0 carries no tangent attribute).

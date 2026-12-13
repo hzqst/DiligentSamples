@@ -64,8 +64,22 @@ float transformDeterminant(float4x4 transform)
 float3 computeTriangleRadiance(MaterialPTData material, float2 uv0, float2 uv1, float2 uv2)
 {
     float3 radiance = material.emissiveFactor;
+    if ((material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u)
+    {
+        float alpha = 1.0;
+        if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
+        {
+            const float2 uv = TransformMaterialUV(material.baseColorUV, (uv0 + uv1 + uv2) / 3.0);
+            alpha = t_BindlessTextures[NonUniformResourceIndex(material.baseColorTextureIndex)]
+                .SampleLevel(s_MaterialSampler, float3(uv, material.baseColorTextureSlice), 0.0).a;
+        }
+        radiance *= MaterialCoverage(material, alpha);
+    }
     if ((material.flags & kMaterialFlagHasEmissiveTexture) != 0u)
     {
+        uv0 = TransformMaterialUV(material.emissiveUV, uv0);
+        uv1 = TransformMaterialUV(material.emissiveUV, uv1);
+        uv2 = TransformMaterialUV(material.emissiveUV, uv2);
         float2 edges[3];
         edges[0] = uv1 - uv0;
         edges[1] = uv2 - uv1;
@@ -167,7 +181,16 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         tri.edge1    = float4(edge1, 0.0);
         tri.edge2    = float4(edge2, 0.0);
         tri.radiance = float4(radiance, 0.0);
-        u_EmissiveTriangles[subInstance.emissiveTriangleOffset + localPrimitiveIndex] = PackTriangleLight(tri);
+        // One directed emitter per side. Keep the same order as the closest-hit MIS lookup.
+        const bool twoSided = (material.flags & kMaterialFlagTwoSidedEmission) != 0u;
+        const uint index = subInstance.emissiveTriangleOffset + localPrimitiveIndex * (twoSided ? 2u : 1u);
+        u_EmissiveTriangles[index] = PackTriangleLight(tri);
+        if (twoSided)
+        {
+            tri.edge1 = float4(edge2, 0.0);
+            tri.edge2 = float4(edge1, 0.0);
+            u_EmissiveTriangles[index + 1u] = PackTriangleLight(tri);
+        }
     }
 }
 

@@ -266,6 +266,8 @@ struct RTXPTSceneFrameBuilder::Impl
     {
         Uint64                        GeometryId = 0;
         RTXPTSkinnedVertexHistory     Vertices;
+        Uint32                        DirectionBase     = 0;
+        Uint64                        DirectionRevision = 0;
         std::vector<Uint64>           AnyHitMask;
         RefCntAutoPtr<IBottomLevelAS> BLAS;
         // Survives a failed Prepare during collection, before any skin job can invalidate the old BLAS.
@@ -339,6 +341,7 @@ struct RTXPTSceneFrameBuilder::Impl
     BufferArena                                 Indices;
     BufferArena                                 SkinData;
     BufferArena                                 SkinnedVertices;
+    BufferArena                                 Directions;
     UploadBuffer<float4x4>                      JointMatrices;
     RTXPTSkinningPass                           Skinning;
     std::unordered_map<Uint64, SkinnedInstance> SkinnedInstances;
@@ -747,6 +750,31 @@ struct RTXPTSceneFrameBuilder::Impl
         return true;
     }
 
+    void FreeSkinnedRanges(const SkinnedInstance& Instance)
+    {
+        SkinnedVertices.Ranges.Free(Instance.Vertices.AllocationBase, Instance.Vertices.VertexCount * RTXPTSkinnedVertexHistory::RangeCount);
+        if (Instance.DirectionRevision != 0)
+            Directions.Ranges.Free(Instance.DirectionBase, Instance.Vertices.VertexCount);
+    }
+
+    // Shading only reads the current frame's directions. A late stream for a stationary pose
+    // must not move the position history or cause a BLAS update.
+    bool PrepareDirections(IDeviceContext* pContext, SkinnedInstance& Instance, const RTXPTInstanceVertices& Source, bool& BindingsChanged)
+    {
+        if (!Source.pDirections || Instance.DirectionRevision == Source.Revision)
+            return true;
+
+        const Uint32 Count = Instance.Vertices.VertexCount;
+        if (Instance.DirectionRevision == 0 && !Directions.Allocate(Device, pContext, Count, Instance.DirectionBase, BindingsChanged))
+            return false;
+        pContext->CopyBuffer(Source.pDirections, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                             Directions.Buffer, Uint64{Instance.DirectionBase} * Directions.Stride,
+                             Uint64{Count} * Directions.Stride, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Instance.DirectionRevision = Source.Revision;
+        ++Stats.ExternalDirectionCopyCount;
+        return true;
+    }
+
     // Refreshes changed vertices from host buffers or joint palettes and builds or updates their BLASes.
     RTXPTErrorCode PrepareSkinnedInstances(IDeviceContext* pContext, std::vector<SkinJob>& Jobs, std::vector<TLASBuildInstanceData>& TLASInstances, bool& BindingsChanged)
     {
@@ -950,7 +978,7 @@ struct RTXPTSceneFrameBuilder::Impl
         bool         BindingsChanged = !HasPrepared;
         Frame                        = {};
         EvictReleasedAssets(BindingsChanged);
-        if (!Vertices.Reserve(Device) || !Indices.Reserve(Device) || !SkinData.Reserve(Device) || !SkinnedVertices.Reserve(Device) ||
+        if (!Vertices.Reserve(Device) || !Indices.Reserve(Device) || !SkinData.Reserve(Device) || !SkinnedVertices.Reserve(Device) || !Directions.Reserve(Device) ||
             !BuildPlaceholderBLAS(pContext))
             return RTXPTErrorCode::SceneBuffersFailed;
 
@@ -1018,11 +1046,13 @@ struct RTXPTSceneFrameBuilder::Impl
                         return RTXPTErrorCode::ArenaAllocationFailed;
                     }
                     if (Skinned.GeometryId != 0)
-                        SkinnedVertices.Ranges.Free(Skinned.Vertices.AllocationBase, Skinned.Vertices.VertexCount * RTXPTSkinnedVertexHistory::RangeCount);
+                        FreeSkinnedRanges(Skinned);
                     Skinned            = {};
                     Skinned.GeometryId = Geometry.AssetId;
                     Skinned.Vertices   = RTXPTSkinnedVertexHistory{AllocationBase, Geometry.VertexCount};
                 }
+                if (!PrepareDirections(pContext, Skinned, pState->Vertices, BindingsChanged))
+                    return RTXPTErrorCode::ArenaAllocationFailed;
                 Job.RefreshVertices = Skinned.Vertices.PreparePose(pState->PoseRevision);
                 if (Skinned.AnyHitMask != Key.AnyHitMask)
                 {
@@ -1073,13 +1103,19 @@ struct RTXPTSceneFrameBuilder::Impl
                 if (Previous)
                 {
                     Row.Flags |= Geometry.IsSkinned() ? kSubInstanceFlag_PreviousSkinnedSurface : kSubInstanceFlag_PreviousRigidSurface;
-                    if (Previous->Materials[Primitive.MaterialSlot] == pState->Materials[Primitive.MaterialSlot])
+                    if (Previous->Materials[Primitive.MaterialSlot] == pState->Materials[Primitive.MaterialSlot] &&
+                        (Previous->Vertices.pDirections != nullptr) == (pState->Vertices.pDirections != nullptr))
                         Row.Flags |= kSubInstanceFlag_PreviousMaterial;
                     if (Previous->Transform == pState->Transform && (!Geometry.IsSkinned() || Previous->PoseRevision == pState->PoseRevision))
                         Row.Flags |= kSubInstanceFlag_UnchangedSurface;
                     Row.PreviousTransform = Previous->Transform;
                     if (Geometry.IsSkinned())
                         Row.PreviousVertexOffset = SkinnedInstances[Handle].Vertices.GetPreviousBase() + (Primitive.IndexCount > 0 ? 0u : Primitive.FirstVertex);
+                }
+                if (pState->Vertices.pDirections && (Material.Data.flags & kMaterialFlag_HasNormalTexture))
+                {
+                    Row.Flags |= kSubInstanceFlag_Directions;
+                    Row.DirectionOffset = SkinnedInstances[Handle].DirectionBase + (Primitive.IndexCount > 0 ? 0u : Primitive.FirstVertex);
                 }
                 Row.VertexOffset = VertexBase + (Primitive.IndexCount > 0 ? 0u : Primitive.FirstVertex);
                 Row.VertexCount  = Primitive.VertexCount;
@@ -1092,7 +1128,8 @@ struct RTXPTSceneFrameBuilder::Impl
                 Row.EmissiveTriangleOffset = EmissiveTriangles;
                 if (Material.IsEmissiveAreaLight())
                 {
-                    const Uint32 TriangleCount = (Primitive.IndexCount > 0 ? Primitive.IndexCount : Primitive.VertexCount) / 3u;
+                    const Uint32 SideCount     = (Material.Data.flags & kMaterialFlag_TwoSidedEmission) ? 2u : 1u;
+                    const Uint32 TriangleCount = (Primitive.IndexCount > 0 ? Primitive.IndexCount : Primitive.VertexCount) / 3u * SideCount;
                     if (Uint64{EmissiveTriangles} + TriangleCount > std::numeric_limits<Uint32>::max())
                         return RTXPTErrorCode::EmissiveTriangleLimitExceeded;
                     Sources.push_back({{2u, Handle, Geometry.AssetId, (Uint64{pState->MeshIndex} << 32u) | i}, EmissiveTriangles, TriangleCount});
@@ -1143,7 +1180,7 @@ struct RTXPTSceneFrameBuilder::Impl
                 ++It;
                 continue;
             }
-            SkinnedVertices.Ranges.Free(It->second.Vertices.AllocationBase, It->second.Vertices.VertexCount * RTXPTSkinnedVertexHistory::RangeCount);
+            FreeSkinnedRanges(It->second);
             It = SkinnedInstances.erase(It);
         }
         if (!SkinJobs.empty())
@@ -1211,6 +1248,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pTLAS                       = TLAS;
         Frame.pVertexBuffer               = Vertices.Buffer;
         Frame.pSkinnedVertexBuffer        = SkinnedVertices.Buffer;
+        Frame.pDirectionBuffer            = Directions.Buffer;
         Frame.pIndexBuffer                = Indices.Buffer;
         Frame.pSubInstanceBuffer          = SubInstances.Buffer;
         Frame.pSubInstanceTransformBuffer = SubInstanceTransforms.Buffer;
@@ -1294,6 +1332,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Indices.Clear();
         SkinData.Clear();
         SkinnedVertices.Clear();
+        Directions.Clear();
         JointMatrices.Clear();
         Skinning.Reset();
         SkinnedInstances.clear();
@@ -1369,6 +1408,11 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
     I.SkinnedVertices.Mode      = BUFFER_MODE_STRUCTURED;
     I.SkinnedVertices.Stride    = kGeometryVertexStride;
     I.SkinnedVertices.Minimum   = kMinArenaSkinnedVertices;
+    I.Directions.Name           = "RTXPT deformed vertex directions";
+    I.Directions.BindFlags      = BIND_SHADER_RESOURCE;
+    I.Directions.Mode           = BUFFER_MODE_STRUCTURED;
+    I.Directions.Stride         = sizeof(RTXPTVertexDirections);
+    I.Directions.Minimum        = 1; // A bound placeholder until a material needs a tangent frame.
     I.JointMatrices.Name        = "RTXPT joint palette";
     I.JointMatrices.Minimum     = kMinJointMatrices;
 

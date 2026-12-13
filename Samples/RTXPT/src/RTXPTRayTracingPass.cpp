@@ -368,7 +368,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         ResourceLayout
             .AddVariable(ConstStages, "g_Const", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE)
             .AddVariable(ConstStages, "g_MiniConst", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
-        for (const char* Name : {"t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Lights", "t_LightsEx",
+        for (const char* Name : {"t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
                                  "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer"})
             ResourceLayout.AddVariable(ConstStages, Name, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, SHADER_VARIABLE_FLAG_NO_DYNAMIC_BUFFERS);
 
@@ -467,6 +467,7 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pSubInstanceBuffer == m_Bound.pSubInstanceBuffer &&
         Bindings.pVertexBuffer == m_Bound.pVertexBuffer &&
         Bindings.pSkinnedVertexBuffer == m_Bound.pSkinnedVertexBuffer &&
+        Bindings.pDirectionBuffer == m_Bound.pDirectionBuffer &&
         Bindings.pIndexBuffer == m_Bound.pIndexBuffer &&
         Bindings.MaterialTextureCount == m_Bound.MaterialTextureCount &&
         Bindings.pLightBuffer == m_Bound.pLightBuffer &&
@@ -555,6 +556,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"t_SubInstanceData", BufferSRV(Bindings.pSubInstanceBuffer), true},
         {"t_VertexBuffer", BufferSRV(Bindings.pVertexBuffer), true},
         {"t_SkinnedVertexBuffer", BufferSRV(Bindings.pSkinnedVertexBuffer), true},
+        {"t_Directions", BufferSRV(Bindings.pDirectionBuffer), false},
         {"t_IndexBuffer", m_IndexBufferView, true},
         {"t_Lights", BufferSRV(Bindings.pLightBuffer), false},
         {"t_LightsEx", BufferSRV(Bindings.pLightExBuffer), false},

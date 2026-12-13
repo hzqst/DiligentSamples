@@ -120,6 +120,7 @@ struct RTXPTRayTracingBindings
     IBuffer*              pSubInstanceBuffer            = nullptr;
     IBuffer*              pVertexBuffer                 = nullptr;
     IBuffer*              pSkinnedVertexBuffer          = nullptr;
+    IBuffer*              pDirectionBuffer              = nullptr;
     IBuffer*              pIndexBuffer                  = nullptr;
     IDeviceObject* const* pMaterialTextures             = nullptr;
     Uint32                MaterialTextureCount          = 0;

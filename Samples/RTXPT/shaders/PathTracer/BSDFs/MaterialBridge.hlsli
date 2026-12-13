@@ -34,7 +34,7 @@ namespace Bridge
     {
         float4 color = material.baseColorFactor;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            color *= sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv);
+            color *= sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, TransformMaterialUV(material.baseColorUV, uv));
         return color;
     }
 
@@ -42,18 +42,16 @@ namespace Bridge
     {
         float3 emission = material.emissiveFactor;
         if ((material.flags & kMaterialFlagHasEmissiveTexture) != 0u)
-            emission *= sampleMaterialTexture(material.emissiveTextureIndex, material.emissiveTextureSlice, uv).rgb;
+            emission *= sampleMaterialTexture(material.emissiveTextureIndex, material.emissiveTextureSlice, TransformMaterialUV(material.emissiveUV, uv)).rgb;
         return emission;
     }
 
-    // True when the hit passes the alpha test (or is not alpha tested).
-    bool alphaTestPasses(MaterialPTData material, float2 uv)
+    float getCoverage(MaterialPTData material, float2 uv)
     {
-        if ((material.flags & kMaterialFlagAlphaTested) == 0u)
-            return true;
-        // RTXPT-fork tests texture alpha at mip 0, without multiplying material opacity.
-        // The CPU uploads the same UNORM8-quantized cutoff as SubInstanceData::AlphaCutoff().
-        return sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv).a >= material.alphaCutoff;
+        float alpha = 1.0;
+        if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
+            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, TransformMaterialUV(material.baseColorUV, uv)).a;
+        return MaterialCoverage(material, alpha);
     }
 
     // glTF metallic-roughness packing: roughness in .g, metallic in .b, each scaled by the material factor.
@@ -63,7 +61,7 @@ namespace Bridge
         float roughness = material.roughnessFactor;
         if ((material.flags & kMaterialFlagHasMetallicRoughnessTexture) != 0u)
         {
-            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, material.metallicRoughnessTextureSlice, uv);
+            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, material.metallicRoughnessTextureSlice, TransformMaterialUV(material.metallicRoughnessUV, uv));
             roughness *= mr.g;
             metallic  *= mr.b;
         }
@@ -77,7 +75,7 @@ namespace Bridge
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
             return float3(0.0, 0.0, 1.0);
 
-        float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, uv).xyz * 2.0 - 1.0;
+        float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, TransformMaterialUV(material.normalUV, uv)).xyz * 2.0 - 1.0;
         n.xy *= material.normalScale;
         return normalize(n);
     }
@@ -184,14 +182,7 @@ namespace Bridge
     }
 } // namespace Bridge
 
-// NOTE(RTXPT-Port): Intentional deviation that matches upstream behavior. Material texture sampling assumes a
-// single UV set (TEXCOORD_0), a single immutable wrap-address sampler (s_MaterialSampler), and a carried-but-
-// untransformed atlas slice. Upstream PathTracerBridgeDonut.hlsli does the same: one baked texcoord channel per
-// geometry, one global AnisotropicWrap sampler bound as s_MaterialSampler for all material textures, and
-// standalone bindless Texture2D loads with no atlas / UV scale-bias / KHR_texture_transform. TextureShaderAttribs
-// UV selectors, wrap modes, and atlas UV transform are DiligentFX-loader concepts with no upstream analog, so
-// there is nothing to re-port; honoring them would be a from-scratch addition. See RTXPT_FORK_MAPPING.md
-// "Divergences". (Orthogonal, separately noted above: ray tracing cannot derive LOD here, so we sample mip 0,
-// whereas upstream computes texture LOD via ray cones / STF.)
+// The runtime applies each slot's affine transform to TEXCOORD_0. All slots still share the
+// immutable wrap sampler and sample mip zero at ray hits. The array slice is independent of UVs.
 
 #endif // __MATERIAL_BRIDGE_HLSLI__

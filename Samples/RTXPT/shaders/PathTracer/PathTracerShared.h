@@ -10,6 +10,7 @@ static const uint kSubInstanceFlagPreviousSkinnedSurface = 0x8u;
 static const uint kSubInstanceFlagSkinned                = 0x2u;
 static const uint kSubInstanceFlagPreviousMaterial       = 0x10u;
 static const uint kSubInstanceFlagUnchangedSurface       = 0x20u;
+static const uint kSubInstanceFlagDirections             = 0x40u;
 
 // Maximum area-light solid-angle pdf (G4). Mirrors RTXPT-fork PolymorphicLight.hlsli:25 MAX_SOLID_ANGLE_PDF;
 // clamps the area->solid-angle conversion for near-grazing / very close emissive-triangle samples.
@@ -246,7 +247,7 @@ struct SubInstanceData
     uint               VertexOffset;
     uint               VertexCount;
     uint               emissiveTriangleOffset; // First entry in t_EmissiveTriangles for this sub-instance (G4).
-    uint               _padding1;
+    uint               directionOffset;
     row_major float4x4 PreviousTransform;
     uint               PreviousVertexOffset;
     uint               _padding2;
@@ -254,7 +255,19 @@ struct SubInstanceData
     uint               _padding4;
 };
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterials.hpp (must keep order/size in sync; total size 144 bytes).
+struct MaterialUVTransform
+{
+    float4 U;
+    float4 V;
+};
+
+float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
+{
+    const float3 coord = float3(uv, 1.0);
+    return float2(dot(transform.U.xyz, coord), dot(transform.V.xyz, coord));
+}
+
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (272 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -295,6 +308,11 @@ struct MaterialPTData
     uint  pathDecompositionFlags; // offset 132
     float shadowNoLFadeout;       // offset 136
     float _paddingR7_1;
+
+    MaterialUVTransform baseColorUV;         // offset 144
+    MaterialUVTransform metallicRoughnessUV; // offset 176
+    MaterialUVTransform normalUV;            // offset 208
+    MaterialUVTransform emissiveUV;          // offset 240
 };
 
 // Mirrors the kMaterialFlag_* constants in RTXPTMaterials.hpp.
@@ -310,6 +328,24 @@ static const uint kMaterialFlagHasVolume                   = 0x100u;
 static const uint kMaterialFlagHasThicknessTexture         = 0x200u;
 static const uint kMaterialFlagThinSurface                 = 0x400u;
 static const uint kMaterialFlagExcludeFromNEE              = 0x1000u;
+static const uint kMaterialFlagAlphaBlend                  = 0x2000u;
+static const uint kMaterialFlagCullBackFaces               = 0x4000u;
+static const uint kMaterialFlagTwoSidedEmission            = 0x8000u;
+static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
+
+// Texture alpha is one for an absent map. Preserve texture-only masks from legacy scene loaders.
+float MaterialCoverage(MaterialPTData material, float textureAlpha)
+{
+    const float alpha = material.baseColorFactor.a * textureAlpha;
+    if ((material.flags & kMaterialFlagAlphaBlend) != 0u)
+        return saturate(alpha);
+    if ((material.flags & kMaterialFlagAlphaTested) != 0u)
+    {
+        const bool useFactor = (material.flags & kMaterialFlagUseBaseColorAlpha) != 0u;
+        return (useFactor ? alpha : textureAlpha) >= material.alphaCutoff ? 1.0 : 0.0;
+    }
+    return 1.0;
+}
 
 static const uint kMaterialPathDecompositionFlagPSDExclude                          = 0x1u;
 static const uint kMaterialPathDecompositionFlagPSDBlockMotionVectorsAtSurfaceMask  = 0x6u;
