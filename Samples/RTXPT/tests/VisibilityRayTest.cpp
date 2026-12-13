@@ -359,8 +359,8 @@ RWStructuredBuffer<uint4> u_Hits;
     identity.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xff, ray);
     while (identity.Proceed())
         if (identity.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            Bridge::acceptCandidate(identity.CandidateInstanceID() + identity.CandidateGeometryIndex(), identity.CandidatePrimitiveIndex(),
-                                    identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection(), false))
+            Bridge::acceptPrimaryCandidate(identity.CandidateInstanceID() + identity.CandidateGeometryIndex(), identity.CandidatePrimitiveIndex(),
+                                           identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection()))
             identity.CommitNonOpaqueTriangleHit();
     u_Hits[n] = uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
     if (identity.CommittedStatus() == COMMITTED_TRIANGLE_HIT)

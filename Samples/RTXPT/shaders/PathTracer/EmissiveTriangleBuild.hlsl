@@ -181,15 +181,15 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         tri.edge1    = float4(edge1, 0.0);
         tri.edge2    = float4(edge2, 0.0);
         tri.radiance = float4(radiance, 0.0);
-        // One directed emitter per side. Keep the same order as the closest-hit MIS lookup.
-        const bool twoSided = (material.flags & kMaterialFlagTwoSidedEmission) != 0u;
-        const uint index = subInstance.emissiveTriangleOffset + localPrimitiveIndex * (twoSided ? 2u : 1u);
-        u_EmissiveTriangles[index] = PackTriangleLight(tri);
-        if (twoSided)
+        // One directed emitter per side, at the indices the closest-hit MIS lookup computes.
+        const uint front = subInstance.emissiveTriangleOffset + EmissiveTriangleLightIndex(material.flags, localPrimitiveIndex, true);
+        u_EmissiveTriangles[front] = PackTriangleLight(tri);
+        if (HasTwoSidedEmission(material.flags))
         {
+            const uint back = subInstance.emissiveTriangleOffset + EmissiveTriangleLightIndex(material.flags, localPrimitiveIndex, false);
             tri.edge1 = float4(edge2, 0.0);
             tri.edge2 = float4(edge1, 0.0);
-            u_EmissiveTriangles[index + 1u] = PackTriangleLight(tri);
+            u_EmissiveTriangles[back] = PackTriangleLight(tri);
         }
     }
 }

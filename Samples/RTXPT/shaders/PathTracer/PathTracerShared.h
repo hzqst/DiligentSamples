@@ -347,6 +347,19 @@ float MaterialCoverage(MaterialPTData material, float textureAlpha)
     return 1.0;
 }
 
+bool HasTwoSidedEmission(uint materialFlags)
+{
+    return (materialFlags & kMaterialFlagTwoSidedEmission) != 0u;
+}
+
+// The directed triangle light of one side of an emissive primitive, relative to the first emissive triangle of its
+// sub-instance. A two-sided emitter has its front light first and its back light next; a one-sided emitter has only
+// the front light.
+uint EmissiveTriangleLightIndex(uint materialFlags, uint primitiveIndex, bool frontFacing)
+{
+    return HasTwoSidedEmission(materialFlags) ? 2u * primitiveIndex + (frontFacing ? 0u : 1u) : primitiveIndex;
+}
+
 static const uint kMaterialPathDecompositionFlagPSDExclude                          = 0x1u;
 static const uint kMaterialPathDecompositionFlagPSDBlockMotionVectorsAtSurfaceMask  = 0x6u;
 static const uint kMaterialPathDecompositionFlagPSDBlockMotionVectorsAtSurfaceShift = 1u;
