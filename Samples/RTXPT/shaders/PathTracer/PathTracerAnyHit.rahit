@@ -11,7 +11,7 @@ using ActiveRayPayload = PathPayload;
 #ifndef RTXPT_VISIBILITY_ANY_HIT
 [shader("anyhit")] void main(inout ActiveRayPayload                  Payload,
                              in BuiltInTriangleIntersectionAttributes Attributes) {
-    if (!Bridge::acceptCandidate(InstanceID() + GeometryIndex(), PrimitiveIndex(), Attributes.barycentrics, ObjectRayDirection(), false))
+    if (!Bridge::acceptPrimaryCandidate(InstanceID() + GeometryIndex(), PrimitiveIndex(), Attributes.barycentrics, ObjectRayDirection()))
         IgnoreHit();
 }
 #else
@@ -19,7 +19,7 @@ using ActiveRayPayload = PathPayload;
 [shader("anyhit")] void VisibilityMain(inout ActiveRayPayload Payload,
                                       in BuiltInTriangleIntersectionAttributes Attributes)
 {
-    if (!Bridge::acceptCandidate(InstanceID() + GeometryIndex(), PrimitiveIndex(), Attributes.barycentrics, ObjectRayDirection(), true))
+    if (!Bridge::acceptVisibilityCandidate(InstanceID() + GeometryIndex(), PrimitiveIndex(), Attributes.barycentrics, ObjectRayDirection()))
         IgnoreHit();
 }
 #endif

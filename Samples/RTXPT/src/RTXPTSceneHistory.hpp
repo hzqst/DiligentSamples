@@ -49,7 +49,7 @@ public:
     }
     const RTXPTSceneInstanceState* FindPreviousRigid(const RTXPTSceneInstanceState& Current) const
     {
-        return Current.Geometry && !Current.Geometry->IsSkinned() ? FindPreviousSurface(Current) : nullptr;
+        return Current.Geometry && !Current.Geometry->IsDeformable() ? FindPreviousSurface(Current) : nullptr;
     }
     // Skinned correspondence additionally requires the builder's published deformed vertex range.
     const RTXPTSceneInstanceState* FindPreviousSurface(const RTXPTSceneInstanceState& Current) const
@@ -71,12 +71,11 @@ public:
         // A changed masked/filtered binding may have made this surface absent. Opaque shading and light changes do
         // not destroy geometric correspondence; visibility-changing bindings conservatively reject surface history.
         if (Previous.Materials.size() != Current.Materials.size()) return nullptr;
-        constexpr Uint32 VisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
         for (size_t I = 0; I < Current.Materials.size(); ++I)
         {
-            const auto& Before = *Previous.Materials[I];
-            const auto& After  = *Current.Materials[I];
-            if (&Before != &After && (Before.HasCoverage() || After.HasCoverage() || ((Before.Data.flags ^ After.Data.flags) & VisibilityFlags) != 0))
+            const auto& pBefore = Previous.Materials[I];
+            const auto& pAfter  = Current.Materials[I];
+            if (pBefore != pAfter && (pBefore->HasCoverage() || pAfter->HasCoverage() || ((pBefore->Data.flags ^ pAfter->Data.flags) & kMaterialVisibilityFlags) != 0))
                 return nullptr;
         }
         return &Previous;

@@ -64,10 +64,10 @@ struct MaterialPTData
     float  shadowNoLFadeout       = 0.0f; // offset 136
     float  _paddingR7_1           = 0.0f; // offset 140
 
-    RTXPTMaterialUVTransform baseColorUV;
-    RTXPTMaterialUVTransform metallicRoughnessUV;
-    RTXPTMaterialUVTransform normalUV;
-    RTXPTMaterialUVTransform emissiveUV;
+    RTXPTMaterialUVTransform baseColorUV;         // offset 144
+    RTXPTMaterialUVTransform metallicRoughnessUV; // offset 176
+    RTXPTMaterialUVTransform normalUV;            // offset 208
+    RTXPTMaterialUVTransform emissiveUV;          // offset 240
 };
 static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
@@ -138,6 +138,8 @@ constexpr Uint32 kMaterialFlag_CullBackFaces               = 0x4000u;
 constexpr Uint32 kMaterialFlag_TwoSidedEmission            = 0x8000u;
 // Opt in to factor * texture coverage. Authored texture-only cutouts retain their original cutoff.
 constexpr Uint32 kMaterialFlag_UseBaseColorAlpha = 0x10000u;
+// The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
+constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
 
 // Flag bits for MaterialPTData::pathDecompositionFlags. Keep in sync with PathTracer/PathTracerShared.h.
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDExclude                          = 0x1u;

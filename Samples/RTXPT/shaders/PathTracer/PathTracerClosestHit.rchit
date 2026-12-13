@@ -83,17 +83,20 @@ namespace PathTracer
             worldNormal = faceNormal;
         const bool flipNormal = dot(worldNormal, faceNormal) < 0.0;
         vertexNormal = flipNormal ? -worldNormal : worldNormal;
+        // The handedness of a supplied tangent frame is relative to the interpolated normal, so the normal map perturbs
+        // that normal, and the flip toward the face waits until after the perturbation.
         float4 vertexTangent = 0.0;
         if ((subInstance.Flags & kSubInstanceFlagDirections) != 0u)
             vertexTangent = Bridge::interpolateTangent(subInstance, PrimitiveIndex(), Attributes.barycentrics, worldNormal);
-        if (vertexTangent.w == 0.0)
+        const bool hasVertexTangent = vertexTangent.w != 0.0;
+        if (!hasVertexTangent)
             worldNormal = vertexNormal;
 
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
             Bridge::getTangentNormal(material, texCoord);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
-            const float4 worldTangent = vertexTangent.w != 0.0 ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
+            const float4 worldTangent = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
             const float3 T            = worldTangent.xyz;
             const float3 B            = cross(worldNormal, T) * worldTangent.w;
             const float3 mappedNormal = T * tangentNormal.x + B * tangentNormal.y + worldNormal * tangentNormal.z;
@@ -121,13 +124,16 @@ namespace PathTracer
         diffuseTransmissionFactor       = Bridge::getDiffuseTransmission(material, texCoord);
         thinSurface                     = Bridge::isThinSurface(material);
         shadowNoLFadeout                = Bridge::loadShadowNoLFadeout(materialID);
-        const bool twoSided = (material.flags & kMaterialFlagTwoSidedEmission) != 0u;
-        const bool emits = frontFacing || twoSided;
+        // RTXPT-fork single-sided emissives: only front-facing hits emit (PathTracerBridgeDonut.hlsli), keeping the
+        // BSDF-hit emission consistent with the one-sided NEE TriangleLight. A two-sided emitter has a directed light
+        // per side, so both faces emit. In working units, as NEE.
+        const bool emits = frontFacing || HasTwoSidedEmission(material.flags);
         surfaceEmission = emits ? Bridge::getEmission(material, texCoord) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
+        // Only the sides NEE can sample carry an emissive light pdf, keeping BSDF/NEE MIS consistent.
         if (!UseApproximateLightMIS() && emits && (material.flags & kMaterialFlagEmissiveAreaLight) != 0u)
         {
             // Full MIS looks up the same environment / analytic / triangle table as NEE.
-            const uint light = twoSided ? 2u * PrimitiveIndex() + (frontFacing ? 0u : 1u) : PrimitiveIndex();
+            const uint light = EmissiveTriangleLightIndex(material.flags, PrimitiveIndex(), frontFacing);
             neeTriangleLightIndex = Bridge::getLightingControl().EnvmapQuadNodeCount + Bridge::getAnalyticLightCount() + subInstance.emissiveTriangleOffset + light;
 
             const float3 wp0   = mul(ObjectToWorld3x4(), float4(V0.position, 1.0));

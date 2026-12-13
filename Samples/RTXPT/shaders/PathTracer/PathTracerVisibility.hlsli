@@ -8,11 +8,12 @@ namespace Bridge
 {
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
-    bool acceptCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, bool visibility)
+    // Visibility rays also pass through materials excluded from NEE.
+    bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, bool visibilityRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         const MaterialPTData material = getMaterial(subInstance.MaterialID);
-        if (visibility && (material.flags & kMaterialFlagExcludeFromNEE) != 0u)
+        if (visibilityRay && (material.flags & kMaterialFlagExcludeFromNEE) != 0u)
             return false;
         const bool cull = (material.flags & kMaterialFlagCullBackFaces) != 0u;
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
@@ -21,8 +22,12 @@ namespace Bridge
 
         GeometryVertexData v0, v1, v2;
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
-        if (cull && dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0)
-            return false;
+        if (cull)
+        {
+            const bool backFacing = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
+            if (backFacing)
+                return false;
+        }
         if (!alpha)
             return true;
 
@@ -36,6 +41,17 @@ namespace Bridge
         return Hash32ToFloat(Hash32(seed)) < coverage;
     }
 
+    // The candidate filter of the primary hit group, which primary and scatter rays use.
+    bool acceptPrimaryCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, false);
+    }
+
+    bool acceptVisibilityCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, true);
+    }
+
 #if USE_DX_HIT_OBJECT_EXTENSION
     void traceScatterRay(RayDesc ray, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
@@ -43,8 +59,8 @@ namespace Bridge
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                acceptCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(), false))
+                acceptPrimaryCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                       rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
     }
@@ -68,8 +84,8 @@ namespace Bridge
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
-                if (acceptCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                    rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(), true))
+                if (acceptVisibilityCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
                     rayQuery.CommitNonOpaqueTriangleHit();
             }
         }
@@ -86,8 +102,8 @@ namespace Bridge
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
-                if (acceptCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                    rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(), true))
+                if (acceptVisibilityCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
                     rayQuery.CommitNonOpaqueTriangleHit();
             }
         }

@@ -330,7 +330,8 @@ struct RTXPTGeometryAsset
     Uint64                           SourceSkinOffset = 0;
     std::vector<RTXPTGeometryMesh>   Meshes;
 
-    bool IsSkinned() const { return JointCount != 0 || ExternalVertices; }
+    // Whether each instance has vertices of its own: skinned from its joint palette, or supplied by the caller.
+    bool IsDeformable() const { return JointCount != 0 || ExternalVertices; }
     bool HasSkinData() const { return !Skin.empty() || pSourceSkinBuffer; }
     bool HasNormalSkin() const { return !NormalSkin.empty(); }
 };
@@ -345,8 +346,9 @@ struct RTXPTMaterialAsset
     float                                    EmissionMagnitude = 0.0f;
 
     bool HasCoverage() const { return (Data.flags & (kMaterialFlag_AlphaTested | kMaterialFlag_AlphaBlend)) != 0u; }
-    bool NeedsAnyHit() const { return HasCoverage() || (Data.flags & (kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE)) != 0u; }
+    bool NeedsAnyHit() const { return HasCoverage() || (Data.flags & kMaterialVisibilityFlags) != 0u; }
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
+    bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
 };
 
 // The committed state of one instance. Immutable once published.

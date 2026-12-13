@@ -518,7 +518,7 @@ Raygen locals become camelCase:
 | `HasMaterialTable` / `GetMaterialCount` / `GetMaterial` | `hasMaterialTable` / `getMaterialCount` / `getMaterial` (style) | |
 | `SampleMaterialTexture` | `sampleMaterialTexture` (style) | |
 | `GetBaseColor` / `GetEmission` / `GetMetallicRoughness` / `GetTangentNormal` | `getBaseColor` / `getEmission` / `getMetallicRoughness` / `getTangentNormal` (style) | |
-| `AlphaTestPasses` | `getCoverage` / `acceptCandidate` | Runtime materials can opt into additional visibility rules |
+| `AlphaTestPasses` | `getCoverage` / `acceptPrimaryCandidate` / `acceptVisibilityCandidate` | Runtime materials can opt into additional visibility rules |
 
 ### T-G. Shared CPU/GPU Structs - Type Names
 
@@ -889,8 +889,9 @@ their alpha test. It does not remove emitters from light sampling.
 
 Runtime materials can opt into factor times texture coverage for masks, stochastic BLEND,
 per-primitive back-face rejection and two-sided emission. Both traversal paths call
-`acceptCandidate`. Two-sided emitters have adjacent front and back light records. The
-emissive light builder estimates coverage at the triangle centroid.
+`acceptPrimaryCandidate` / `acceptVisibilityCandidate`. Two-sided emitters have adjacent
+front and back light records (`EmissiveTriangleLightIndex`). The emissive light builder
+estimates coverage at the triangle centroid.
 
 The default RT pipeline uses inline visibility when the adapter advertises
 `RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING`; unsupported adapters and

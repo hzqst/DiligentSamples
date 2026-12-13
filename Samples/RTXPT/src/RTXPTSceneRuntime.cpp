@@ -619,7 +619,9 @@ RTXPTSceneResult RTXPTSceneRuntime::BeginUpdate()
     });
 }
 
-static bool ValidInstanceVertices(const RTXPTGeometryAsset& Geometry, const RTXPTInstanceVertices& Vertices)
+// Whether Vertices suit Geometry: external geometry needs a published ray tracing stream of all its vertices, with
+// optional directions of the same count; other geometry takes no stream.
+static bool IsValidInstanceVertices(const RTXPTGeometryAsset& Geometry, const RTXPTInstanceVertices& Vertices)
 {
     if (!Geometry.ExternalVertices)
         return !Vertices.pBuffer && !Vertices.pDirections && Vertices.Revision == 0 && Vertices.PreviousRevision == 0;
@@ -641,7 +643,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
     if (ppGeometry == nullptr)
         return RTXPTSceneResult::InvalidHandle;
     const RTXPTGeometryAsset& Geometry = **ppGeometry;
-    if (!ValidInstanceVertices(Geometry, Desc.Vertices))
+    if (!IsValidInstanceVertices(Geometry, Desc.Vertices))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MeshIndex >= Geometry.Meshes.size() || !IsValidRTXPTInstanceTransform(Desc.Transform) ||
         Desc.Continuity > RTXPTInstanceContinuity::Reset)
@@ -770,7 +772,7 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceVertices(RTXPTInstanceHandle Hand
     const auto pCurrent = I.FindInstance(Handle);
     if (!pCurrent)
         return RTXPTSceneResult::InvalidHandle;
-    if (!pCurrent->Geometry->ExternalVertices || !ValidInstanceVertices(*pCurrent->Geometry, Vertices))
+    if (!pCurrent->Geometry->ExternalVertices || !IsValidInstanceVertices(*pCurrent->Geometry, Vertices))
         return RTXPTSceneResult::InvalidArgument;
 
     const auto& Current = pCurrent->Vertices;
