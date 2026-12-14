@@ -223,6 +223,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
             Data.flags |= kMaterialFlag_HasTransmissionTexture;
             Data.transmissionTextureIndex = static_cast<Uint32>(TransmissionTextureId);
             Data.transmissionTextureSlice = Material.GetTextureAttrib(GLTF::DefaultTransmissionTextureAttribId).ShaderAttribs.TextureSlice;
+            Data.transmissionUV           = GetMaterialUVTransform(Material, GLTF::DefaultTransmissionTextureAttribId);
         }
     }
 
@@ -239,6 +240,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
             Data.flags |= kMaterialFlag_HasThicknessTexture;
             Data.thicknessTextureIndex = static_cast<Uint32>(ThicknessTextureId);
             Data.thicknessTextureSlice = Material.GetTextureAttrib(GLTF::DefaultThicknessTextureAttribId).ShaderAttribs.TextureSlice;
+            Data.thicknessUV           = GetMaterialUVTransform(Material, GLTF::DefaultThicknessTextureAttribId);
         }
     }
 

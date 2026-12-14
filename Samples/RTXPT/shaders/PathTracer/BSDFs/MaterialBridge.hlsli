@@ -109,7 +109,7 @@ namespace Bridge
     {
         float transmission = material.transmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
@@ -117,7 +117,7 @@ namespace Bridge
     {
         float transmission = material.diffuseTransmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
@@ -125,7 +125,7 @@ namespace Bridge
     {
         float thickness = material.thicknessFactor;
         if ((material.flags & kMaterialFlagHasThicknessTexture) != 0u)
-            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, material.thicknessTextureSlice, uv, footprint).g;
+            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, material.thicknessTextureSlice, uv, footprint, material.thicknessUV).g;
         return max(thickness, 0.0);
     }
 

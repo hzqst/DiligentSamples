@@ -60,13 +60,15 @@ namespace PathTracer
         const float3   worldEdge2    = mul(objectToWorld, V2.position - V0.position);
         const float2   uvEdge1       = V1.texCoord0 - V0.texCoord0;
         const float2   uvEdge2       = V2.texCoord0 - V0.texCoord0;
-        const MaterialTextureFootprint footprint = ComputeMaterialFootprint(
+        const MaterialTextureFootprint coneFootprint = ComputeMaterialFootprint(
             coneWidth,
             rayDir,
             worldEdge1,
             worldEdge2,
             uvEdge1,
             uvEdge2);
+        // The bias only selects the texture level. The physical cone keeps propagating unbiased.
+        const MaterialTextureFootprint footprint = ApplyTextureLODBias(coneFootprint, g_Const.ptConsts.texLODBias);
 
         const float3 geometricNormal = Bridge::computeGeometricNormal(V0, V1, V2);
         frontFacing                  = dot(-rayDir, geometricNormal) >= 0.0;

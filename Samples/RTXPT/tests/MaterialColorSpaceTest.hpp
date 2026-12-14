@@ -1,7 +1,7 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 9;
+constexpr Uint32 ColorSamplesPerMaterial = 10;
 
 static bool IsFinite(const float4& Value)
 {
@@ -56,6 +56,15 @@ RWStructuredBuffer<float4> Output;
     Output[offset + 7] = Bridge::getBaseColor(m, uv, collapsed);
     const MaterialTextureFootprint grazing = ComputeMaterialFootprint(1, e1, e1, e2, e1.xy, e2.xy);
     Output[offset + 8] = float4(grazing.dx, grazing.dy);
+
+    // A bias of -3 moves the full-repeat footprint below level zero, back to the black texel. Half a repeat
+    // of transmission offset moves the same texel center onto the white column at level zero.
+    const MaterialTextureFootprint biased = ApplyTextureLODBias(full, -3.0);
+    m.flags |= kMaterialFlagHasTransmissionTexture;
+    m.transmissionFactor = 1;
+    m.transmissionTextureIndex = m.metallicRoughnessTextureIndex;
+    m.transmissionUV.U.z = 0.5;
+    Output[offset + 9] = float4(Bridge::getBaseColor(m, uv, biased).r, Bridge::getTransmission(m, uv, footprint), 0, 1);
 }
 )");
     ShaderCreateInfo  ShaderCI;
@@ -187,7 +196,17 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
             Near(1.0f, S[6].z, "neutral normal at the filtered mip");
             Near(0.25f, S[6].w, "filtered color at a black texel");
             Near(0.0f, S[7].x, "collapsed triangle falls back to level zero");
+            // At grazing incidence the short axis keeps the cone width and the long axis stretches by
+            // 1 / minIncidentCosine. Keep in sync with ComputeMaterialFootprint in MaterialTextureFootprint.hlsli.
+            constexpr float GrazingStretch          = 1e4f;
+            constexpr float GrazingRelativeAccuracy = 1e-3f;
             Require(IsFinite(S[8]), "finite grazing gradients");
+            Near(0.0f, S[8].x, "grazing short axis has no U extent");
+            Near(1.0f, S[8].y, "grazing short axis keeps the cone width");
+            Require(std::abs(GrazingStretch - S[8].z) < GrazingStretch * GrazingRelativeAccuracy, "grazing long axis stretches by the incidence limit");
+            Near(0.0f, S[8].w, "grazing long axis has no V extent");
+            Near(0.0f, S[9].x, "negative LOD bias returns to level zero");
+            Near(1.0f, S[9].y, "transmission applies its UV transform");
         }
         // External material factors are independently authored and covered by the file-source test.
         if (i < 2)

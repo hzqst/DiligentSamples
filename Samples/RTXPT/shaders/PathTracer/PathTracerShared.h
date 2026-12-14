@@ -267,7 +267,7 @@ float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
     return float2(dot(transform.U.xyz, coord), dot(transform.V.xyz, coord));
 }
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (272 bytes).
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (336 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -313,6 +313,8 @@ struct MaterialPTData
     MaterialUVTransform metallicRoughnessUV; // offset 176
     MaterialUVTransform normalUV;            // offset 208
     MaterialUVTransform emissiveUV;          // offset 240
+    MaterialUVTransform transmissionUV;      // offset 272
+    MaterialUVTransform thicknessUV;         // offset 304
 };
 
 // Mirrors the kMaterialFlag_* constants in RTXPTMaterials.hpp.

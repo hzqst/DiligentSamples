@@ -16,6 +16,16 @@ MaterialTextureFootprint MakeLevelZeroFootprint()
     return (MaterialTextureFootprint)0;
 }
 
+// Scales both axes by 2^lodBias, which moves the selected level by lodBias. A negative bias selects sharper
+// levels, as the host requests when an upscaler reconstructs more pixels than are traced. Zero stays level zero.
+MaterialTextureFootprint ApplyTextureLODBias(MaterialTextureFootprint footprint, float lodBias)
+{
+    const float gradientScale = exp2(lodBias);
+    footprint.dx *= gradientScale;
+    footprint.dy *= gradientScale;
+    return footprint;
+}
+
 float2 TransformMaterialGradient(MaterialUVTransform transform, float2 gradient)
 {
     return float2(dot(transform.U.xy, gradient), dot(transform.V.xy, gradient));
@@ -30,6 +40,7 @@ MaterialTextureFootprint ComputeMaterialFootprint(float coneWidth, float3 rayDir
     MaterialTextureFootprint result = MakeLevelZeroFootprint();
 #if RTXPT_ENABLE_RAY_CONE_TEXTURE_LOD
     const float minSinAngleSq = 1e-12;
+    // Keep in sync with GrazingStretch in tests/MaterialColorSpaceTest.hpp.
     const float minIncidentCosine = 1e-4;
     const float3 scaledNormal = cross(e1, e2);
     const float areaSq = dot(scaledNormal, scaledNormal);
