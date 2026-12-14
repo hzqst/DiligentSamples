@@ -460,19 +460,21 @@ struct RTXPTSceneFrameBuilder::Impl
         {
             if (!ReserveTextureTable(static_cast<Uint32>(TextureSlots.size()) + 1u, BindingsChanged))
                 return false;
-            Slot = static_cast<Uint32>(TextureSlots.size());
+            // A new slot enters through the free list, which can hold every slot, so a release never allocates.
+            const size_t SlotCount = TextureSlots.size() + 1u;
+            if (FreeTextureSlots.capacity() < SlotCount)
+                FreeTextureSlots.reserve(std::max(SlotCount, 2u * FreeTextureSlots.capacity()));
             TextureSlots.emplace_back();
+            FreeTextureSlots.push_back(static_cast<Uint32>(SlotCount - 1u)); // Reserved, so it cannot throw.
         }
-        else
-        {
-            Slot = FreeTextureSlots.back();
-            FreeTextureSlots.pop_back();
-        }
+        // The insertion is the last step that can throw, so a failure takes no slot.
+        Slot = FreeTextureSlots.back();
+        TextureSlotOfView.emplace(pView, Slot);
+        FreeTextureSlots.pop_back();
         TextureSlots[Slot].View       = pView;
         TextureSlots[Slot].References = 1;
-        TextureSlotOfView.emplace(pView, Slot);
-        TextureTable[Slot] = pView;
-        BindingsChanged    = true;
+        TextureTable[Slot]            = pView;
+        BindingsChanged               = true;
         return true;
     }
 
@@ -685,14 +687,14 @@ struct RTXPTSceneFrameBuilder::Impl
         if (!MaterialRows.Allocate(1, Residency.Row))
         {
             const Uint32 Capacity = NextCapacity(MaterialRows.GetCapacity(), MaterialRows.GetCapacity() + 1u, kMinMaterialRows);
+            MaterialData.resize(Capacity); // Before the allocator exposes the rows it backs.
             MaterialRows.Grow(Capacity);
-            MaterialData.resize(Capacity);
             MaterialBuffer.Release();
             MaterialRows.Allocate(1, Residency.Row);
         }
 
-        // Prepare reports allocation failures as OutOfMemory and keeps the builder, so a throwing step returns the
-        // row and the references acquired so far, as a failing acquisition does.
+        // A failing or throwing step returns the row and the references acquired so far, exactly once. Prepare reports
+        // a throw as OutOfMemory and keeps the builder.
         TextureBinding Binding;
         bool           TextureHeld = false;
         const auto     Rollback    = [&]() {
@@ -700,6 +702,7 @@ struct RTXPTSceneFrameBuilder::Impl
                 ReleaseTextureSlot(Binding.Texture, BindingsChanged);
             ReleaseMaterialResidency(Residency, BindingsChanged);
         };
+        RTXPTErrorCode Code = RTXPTErrorCode::Ok;
         try
         {
             // Each local reference independently selects a view and a sampler, even for repeated views.
@@ -708,33 +711,35 @@ struct RTXPTSceneFrameBuilder::Impl
             {
                 if (!AcquireTextureSlot(pAsset->Textures[i], Binding.Texture, BindingsChanged))
                 {
-                    Rollback();
                     LOG_ERROR_MESSAGE("RTXPT material textures exceed the bindless table for ", pAsset->Name);
-                    return RTXPTErrorCode::BindlessTableExceeded;
+                    Code = RTXPTErrorCode::BindlessTableExceeded;
+                    break;
                 }
                 TextureHeld = true;
 
-                const SamplerDesc    Desc = pAsset->TextureSamplers.empty() ? RTXPTDefaultMaterialSamplerDesc() : pAsset->TextureSamplers[i];
-                const RTXPTErrorCode Code = AcquireSamplerSlot(Desc, Binding.Sampler, BindingsChanged);
+                const SamplerDesc Desc = pAsset->TextureSamplers.empty() ? RTXPTDefaultMaterialSamplerDesc() : pAsset->TextureSamplers[i];
+                Code                   = AcquireSamplerSlot(Desc, Binding.Sampler, BindingsChanged);
                 if (Code != RTXPTErrorCode::Ok)
-                {
-                    Rollback();
-                    return Code;
-                }
+                    break;
                 Residency.Bindings.push_back(Binding); // Reserved, so it cannot throw.
                 TextureHeld = false;
             }
-            MaterialData[Residency.Row] = MakeResidentMaterialData(pAsset->Data, Residency);
-            DirtyMaterialRows.push_back(Residency.Row);
-            // Copy rather than move, so that a throwing insertion leaves the residency to the rollback.
-            pResidency = &Materials.emplace(pAsset->AssetId, Residency).first->second;
+            if (Code == RTXPTErrorCode::Ok)
+            {
+                MaterialData[Residency.Row] = MakeResidentMaterialData(pAsset->Data, Residency);
+                DirtyMaterialRows.push_back(Residency.Row);
+                // Copy rather than move, so that a throwing insertion leaves the residency to the rollback.
+                pResidency = &Materials.emplace(pAsset->AssetId, Residency).first->second;
+            }
         }
         catch (const std::bad_alloc&)
         {
             Rollback();
             throw;
         }
-        return RTXPTErrorCode::Ok;
+        if (Code != RTXPTErrorCode::Ok)
+            Rollback();
+        return Code;
     }
 
     // Rebases the local texture index of each usage into the bindless table and records the sampler of that
@@ -1376,6 +1381,11 @@ struct RTXPTSceneFrameBuilder::Impl
                 return RTXPTErrorCode::SceneTablesFailed;
         }
 
+        // Before the lighting state below, which a failure here would leave committed without its revision.
+        const RTXPTErrorCode SamplerCode = UpdateSamplerBinding();
+        if (SamplerCode != RTXPTErrorCode::Ok)
+            return SamplerCode;
+
         bool LightingChanged = false;
         if (!LightsUploaded || Snapshot->LightRevision != LightRevision)
         {
@@ -1407,10 +1417,6 @@ struct RTXPTSceneFrameBuilder::Impl
         }
         EmissiveBuilt  = EmissiveTriangles != 0;
         EmissiveStates = std::move(Emissive);
-
-        const RTXPTErrorCode SamplerCode = UpdateSamplerBinding();
-        if (SamplerCode != RTXPTErrorCode::Ok)
-            return SamplerCode;
 
         if (BindingsChanged)
             ++LastBindingRevision;

@@ -84,8 +84,8 @@ void RequireRejected(Action Attempt, const char* Diagnostic)
     ExpectedError       = Diagnostic;
     const bool Accepted = Attempt();
     ExpectedError       = nullptr;
-    Require(!Accepted, "Invalid material texture table was accepted");
-    Require(Before + 1 == ExpectedErrorCount, "Missing material texture table diagnostic");
+    Require(!Accepted, "Invalid material binding was accepted");
+    Require(Before + 1 == ExpectedErrorCount, "Missing material binding diagnostic");
 }
 
 struct GPU

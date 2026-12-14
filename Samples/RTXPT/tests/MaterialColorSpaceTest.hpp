@@ -172,7 +172,9 @@ RWStructuredBuffer<float4> Output;
 }
 
 // Packs every usage on the CPU with SetMaterialSamplerIndex, replaces one of them, and decodes all of them on the GPU
-// with MaterialSamplerIndex. Distinct indices in both words catch a usage written to the wrong word or byte.
+// with MaterialSamplerIndex. Distinct indices in both words catch a usage written to the wrong word or byte. The GPU
+// decodes through the named usage constants, in the order of RTXPTSamplerSlot, so a constant whose value disagrees
+// with the CPU enumeration fails as well.
 static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory)
 {
     constexpr Uint32 SlotCount = static_cast<Uint32>(RTXPTSamplerSlot::Count);
@@ -195,9 +197,11 @@ static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContex
 #include "PathTracer/PathTracerShared.h"
 StructuredBuffer<MaterialPTData> Materials;
 RWStructuredBuffer<uint>         Output;
+static const uint Usages[SAMPLER_SLOT_COUNT] = {kSamplerBaseColor, kSamplerMetallicRoughness, kSamplerNormal,
+                                                kSamplerEmissive, kSamplerTransmission, kSamplerThickness};
 [numthreads(SAMPLER_SLOT_COUNT,1,1)] void main(uint slot : SV_GroupIndex)
 {
-    Output[slot] = MaterialSamplerIndex(Materials[0], slot);
+    Output[slot] = MaterialSamplerIndex(Materials[0], Usages[slot]);
 }
 )";
     ShaderCreateInfo  ShaderCI;
