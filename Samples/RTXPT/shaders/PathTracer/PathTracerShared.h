@@ -11,6 +11,12 @@ static const uint kSubInstanceFlagSkinned                = 0x2u;
 static const uint kSubInstanceFlagPreviousMaterial       = 0x10u;
 static const uint kSubInstanceFlagUnchangedSurface       = 0x20u;
 static const uint kSubInstanceFlagDirections             = 0x40u;
+// The surface of a view model: the rays leaving it see view models, as camera rays do (see
+// PathTracerConstants::cameraInstanceInclusionMask).
+static const uint kSubInstanceFlagViewModel              = 0x80u;
+// The vertices mirror the geometry their materials were authored for, which reverses their winding: front faces wind
+// clockwise in object space.
+static const uint kSubInstanceFlagMirroredVertices       = 0x100u;
 
 // Maximum area-light solid-angle pdf (G4). Mirrors RTXPT-fork PolymorphicLight.hlsli:25 MAX_SOLID_ANGLE_PDF;
 // clamps the area->solid-angle conversion for near-grazing / very close emissive-triangle samples.
@@ -106,9 +112,10 @@ struct PathTracerConstants
 
     uint nestedDielectricsQuality;
     uint superResolutionActive;
-    // The TLAS instance mask of every ray the view traces.
-    uint instanceInclusionMask;
-    uint _paddingR6_2;
+    // The TLAS instance masks of the view's rays: those leaving the camera or a view model (kSubInstanceFlagViewModel),
+    // and those leaving any other surface.
+    uint cameraInstanceInclusionMask;
+    uint worldInstanceInclusionMask;
 
     PathTracerCameraData camera;
     PathTracerCameraData prevCamera;

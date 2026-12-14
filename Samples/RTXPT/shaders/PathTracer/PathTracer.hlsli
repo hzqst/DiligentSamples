@@ -40,6 +40,14 @@ namespace PathTracer
 
     inline PathState EmptyPathInitialize(uint2 pixelPos, float pixelConeSpreadAngle);
 
+    // The TLAS instance mask of the rays leaving a vertex: the rays leaving the camera or a view model see view models
+    // (PathFlags::seesViewModels), the others do not, so a view model shows in its own reflections and shadows but not
+    // in those of the rest of the scene.
+    uint GetInstanceMask(bool seesViewModels)
+    {
+        return seesViewModels ? g_Const.ptConsts.cameraInstanceInclusionMask : g_Const.ptConsts.worldInstanceInclusionMask;
+    }
+
 #if !RTXPT_USE_INLINE_VISIBILITY
     inline PathPayload MakeVisibilityPayload(uint2 pixelPos)
     {
@@ -54,7 +62,7 @@ namespace PathTracer
     }
 #endif
 
-    bool TraceVisibilityRay(float3 origin, float3 dir, float tMax)
+    bool TraceVisibilityRay(float3 origin, float3 dir, float tMax, uint instanceMask)
     {
         if (tMax <= kVisibilityRayTMin)
             return false;
@@ -66,12 +74,12 @@ namespace PathTracer
         ray.TMax      = tMax;
 
 #if RTXPT_USE_INLINE_VISIBILITY
-        return Bridge::traceVisibilityRay(ray);
+        return Bridge::traceVisibilityRay(ray, instanceMask);
 #else
         PathPayload payload = MakeVisibilityPayload(Bridge::getPixelPosition());
         TraceRay(t_SceneBVH,
                  RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-                 g_Const.ptConsts.instanceInclusionMask,
+                 instanceMask,
                  RTXPT_VISIBILITY_RAY_INDEX,
                  RTXPT_HIT_GROUP_STRIDE,
                  RTXPT_VISIBILITY_RAY_INDEX,
@@ -84,7 +92,7 @@ namespace PathTracer
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS || defined(__INTELLISENSE__)
     // The distance to the closest occluder of a visibility ray, or kSunShadowMissDistance when nothing occludes it.
     // visible is false for any occluder, including one beyond kSunShadowMissDistance whose distance is clamped.
-    float TraceVisibilityRayHitDistance(float3 origin, float3 dir, float tMax, out bool visible)
+    float TraceVisibilityRayHitDistance(float3 origin, float3 dir, float tMax, uint instanceMask, out bool visible)
     {
         RayDesc ray;
         ray.Origin    = origin;
@@ -93,13 +101,13 @@ namespace PathTracer
         ray.TMax      = tMax;
 
 #if RTXPT_USE_INLINE_VISIBILITY
-        return Bridge::traceVisibilityRayHitDistance(ray, kSunShadowMissDistance, visible);
+        return Bridge::traceVisibilityRayHitDistance(ray, instanceMask, kSunShadowMissDistance, visible);
 #else
         // Unlike TraceVisibilityRay, the closest hit runs: it stores the hit distance in the first payload word.
         PathPayload payload = MakeVisibilityPayload(Bridge::getPixelPosition());
         TraceRay(t_SceneBVH,
                  RAY_FLAG_NONE,
-                 g_Const.ptConsts.instanceInclusionMask,
+                 instanceMask,
                  RTXPT_VISIBILITY_RAY_INDEX,
                  RTXPT_HIT_GROUP_STRIDE,
                  RTXPT_VISIBILITY_RAY_INDEX,
@@ -199,7 +207,7 @@ namespace PathTracer
 
     float3 SampleDirectLightNEE(SurfaceBSDFData bsdfData, float3 hitPos, float3 faceNormal, float3 vertexNormal,
                                 float posErrorScale, float shadowNoLFadeout, float3 wo, uint2 pixelPos, inout SampleGenerator sg,
-                                float fireflyFilterK, bool coherent, float3 pathThroughput, out float specularRadianceAvg)
+                                float fireflyFilterK, bool coherent, float3 pathThroughput, uint instanceMask, out float specularRadianceAvg)
     {
         specularRadianceAvg = 0.0;
 
@@ -220,7 +228,7 @@ namespace PathTracer
             const float visibilityDistance =
                 isEmissiveTriangle ? picked.distance * 0.9985 : picked.distance;
             const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, bsdfData.N, picked.dir, posErrorScale);
-            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, visibilityDistance);
+            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, visibilityDistance, instanceMask);
             if (!visible)
                 continue;
 
@@ -296,7 +304,7 @@ namespace PathTracer
     // specular keeps the sampled direction and its visibility, since a disk-centre BRDF times shadow is not its integral.
     float3 SampleSunNEE(SurfaceBSDFData bsdfData, float3 hitPos, float3 faceNormal, float posErrorScale, float shadowNoLFadeout,
                         float3 wo, inout SampleGenerator sg, float fireflyFilterK, float3 pathThroughput,
-                        bool sunShadowDenoiser, uint2 pixelPos, out float specularRadianceAvg)
+                        bool sunShadowDenoiser, uint2 pixelPos, uint instanceMask, out float specularRadianceAvg)
     {
         specularRadianceAvg         = 0.0;
         const AnalyticLightData sun = LoadSunLight();
@@ -311,13 +319,13 @@ namespace PathTracer
         if (sunShadowDenoiser)
         {
             // One nearest-hit query supplies both SIGMA's occluder distance and the specular sample's visibility.
-            const float hitDistance = TraceVisibilityRayHitDistance(visibilityOrigin, ls.dir, ls.distance, visible);
+            const float hitDistance = TraceVisibilityRayHitDistance(visibilityOrigin, ls.dir, ls.distance, instanceMask, visible);
             StoreSunShadowDenoiserInputs(sun, bsdfData, faceNormal, shadowNoLFadeout, wo, pathThroughput, pixelPos, hitDistance);
         }
         else
 #endif
         {
-            visible = TraceVisibilityRay(visibilityOrigin, ls.dir, ls.distance);
+            visible = TraceVisibilityRay(visibilityOrigin, ls.dir, ls.distance, instanceMask);
         }
         if (!visible)
             return float3(0.0, 0.0, 0.0);
@@ -391,6 +399,7 @@ namespace PathTracer
         path.SetThp(float3(1.0, 1.0, 1.0));
         path.setActive();
         path.setDeltaOnlyPath(true);
+        path.setFlag(PathFlags::seesViewModels);
         path.rayCone = RayCone::make(0.0, pixelConeSpreadAngle);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
@@ -484,6 +493,7 @@ namespace PathTracer
                     path.interiorList.handleIntersection(surfaceData.shadingData.materialID,
                                                          nestedPriority,
                                                          surfaceData.shadingData.frontFacing);
+                    // The ray goes on past the boundary, seeing what it saw from its origin (PathFlags::seesViewModels).
                     path.SetOrigin(surfaceData.shadingData.computeNewRayOrigin(false));
                     path.decrementVertexIndex();
                     return false;
@@ -550,6 +560,8 @@ namespace PathTracer
         if (!enableNEE || !bNonDelta || !ReferenceShouldRunNEE(preScatterPath, workingContext))
             return result;
 
+        const uint instanceMask = GetInstanceMask(surfaceData.viewModel);
+
         // The sun has its own sample sequence, so that the light-list samples do not change with it.
         if (Bridge::getSun().Enabled != 0u)
         {
@@ -575,6 +587,7 @@ namespace PathTracer
                                                                preScatterPath.GetThp(),
                                                                bSunShadowDenoiser,
                                                                preScatterPath.GetPixelPos(),
+                                                               instanceMask,
                                                                sunSpecularRadianceAvg) *
                 preScatterPath.GetThp();
             if (any(sunRadiance > 0.0))
@@ -605,6 +618,7 @@ namespace PathTracer
                                                      preScatterPath.GetFireflyFilterK(),
                                                      coherent,
                                                      preScatterPath.GetThp(),
+                                                     instanceMask,
                                                      specularRadianceAvg);
         directRadiance *= preScatterPath.GetThp();
 
@@ -629,6 +643,7 @@ namespace PathTracer
 
         path.clearScatterEventFlags();
         path.SetOrigin(scatterOrigin);
+        path.setFlag(PathFlags::seesViewModels, surfaceData.viewModel);
         path.SetDir(bs.wi);
         path.SetThp(path.GetThp() * bs.weight);
         path.SetFireflyFilterK_BsdfScatterPdf(ComputeNewScatterFireflyFilterK(path.GetFireflyFilterK(), pdf, lobeP), pdf);

@@ -149,12 +149,19 @@ namespace Bridge
     }
 
 #ifdef ENABLE_HIT_BRIDGE
+    // An object-space normal in world space: transformed by the inverse transpose of the linear part of the instance's
+    // transform, which keeps it perpendicular to the surface under a non-uniform scale and on its side under a mirroring.
+    float3 transformNormalToWorld(float3 objNormal)
+    {
+        return mul(objNormal, (float3x3)WorldToObject3x4());
+    }
+
     // Barycentric-interpolated object-space normal -> world-space, renormalized.
     float3 interpolateNormal(GeometryVertexData v0, GeometryVertexData v1, GeometryVertexData v2, float2 barycentrics)
     {
         const float3 bary        = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
         const float3 objNormal   = v0.normal * bary.x + v1.normal * bary.y + v2.normal * bary.z;
-        const float3 worldNormal = mul((float3x3)ObjectToWorld3x4(), objNormal);
+        const float3 worldNormal = transformNormalToWorld(objNormal);
         const float  len         = length(worldNormal);
         return len > 1e-6 ? worldNormal / len : float3(0.0, 1.0, 0.0);
     }
@@ -164,7 +171,7 @@ namespace Bridge
     float3 computeGeometricNormal(GeometryVertexData v0, GeometryVertexData v1, GeometryVertexData v2)
     {
         const float3 objFaceNormal   = cross(v1.position - v0.position, v2.position - v0.position);
-        const float3 worldFaceNormal = mul((float3x3)ObjectToWorld3x4(), objFaceNormal);
+        const float3 worldFaceNormal = transformNormalToWorld(objFaceNormal);
         const float  len             = length(worldFaceNormal);
         return len > 1e-6 ? worldFaceNormal / len : float3(0.0, 1.0, 0.0);
     }

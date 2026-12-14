@@ -70,7 +70,10 @@ namespace PathTracer
         // The bias only selects the texture level. The physical cone keeps propagating unbiased.
         const MaterialTextureFootprint footprint = ApplyTextureLODBias(coneFootprint, g_Const.ptConsts.texLODBias);
 
-        const float3 geometricNormal = Bridge::computeGeometricNormal(V0, V1, V2);
+        // The normal on the side of the front faces: mirrored vertices wind them the other way round.
+        const bool   mirrored        = (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+        const float3 windingNormal   = Bridge::computeGeometricNormal(V0, V1, V2);
+        const float3 geometricNormal = mirrored ? -windingNormal : windingNormal;
         frontFacing                  = dot(-rayDir, geometricNormal) >= 0.0;
         faceNormal                   = frontFacing ? geometricNormal : -geometricNormal;
         worldPos                     = Bridge::computeWorldHitPosition(V0, V1, V2, Attributes.barycentrics);
@@ -258,7 +261,8 @@ namespace PathTracer
 #endif
                                  neeTriangleLightIndex,
                                  0xFFFFFFFFu,
-                                  emissiveLightPdf);
+                                 emissiveLightPdf,
+                                 (subInstance.Flags & kSubInstanceFlagViewModel) != 0u);
     }
 
     inline void HandleHit(inout PathState path,

@@ -24,7 +24,10 @@ namespace Bridge
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
         if (cull)
         {
-            const bool backFacing = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
+            // Mirrored vertices wind their front faces the other way round.
+            const bool mirrored    = (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+            const bool backWinding = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
+            const bool backFacing  = backWinding != mirrored;
             if (backFacing)
                 return false;
         }
@@ -53,9 +56,9 @@ namespace Bridge
     }
 
 #if USE_DX_HIT_OBJECT_EXTENSION
-    void traceScatterRay(RayDesc ray, inout RayQuery<RAY_FLAG_NONE> rayQuery)
+    void traceScatterRay(RayDesc ray, uint instanceMask, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -76,10 +79,10 @@ namespace Bridge
 #endif
 
 #if RTXPT_USE_INLINE_VISIBILITY
-    bool traceVisibilityRay(RayDesc ray)
+    bool traceVisibilityRay(RayDesc ray, uint instanceMask)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -94,10 +97,10 @@ namespace Bridge
 
     // The distance to the closest occluder of the ray with the visibility-ray candidate filter, or missDistance
     // when nothing occludes it. Keep visibility separate from the clamped distance: a distant occluder is still a hit.
-    float traceVisibilityRayHitDistance(RayDesc ray, float missDistance, out bool visible)
+    float traceVisibilityRayHitDistance(RayDesc ray, uint instanceMask, float missDistance, out bool visible)
     {
         RayQuery<RAY_FLAG_NONE> rayQuery;
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_Const.ptConsts.instanceInclusionMask, ray);
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)

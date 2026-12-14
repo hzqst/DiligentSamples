@@ -25,7 +25,9 @@ enum class PathFlags
     delta                           = (1 << 4),
     insideDielectricVolume          = (1 << 5),
     terminateAtNextBounce           = (1 << 6),
-    restirGIStarted                 = (1 << 7),
+    // The next ray of the path leaves the camera or a view model, and sees view models (see PathTracer::GetInstanceMask).
+    // Takes the bit of the ReSTIR GI flag of RTXPT, which the fork does not port.
+    seesViewModels                  = (1 << 7),
     restirGICollectSecondarySurface = (1 << 8),
     enableThreadReorder             = (1 << 9),
     deltaTransmissionPath           = (1 << 11),

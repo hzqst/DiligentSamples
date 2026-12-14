@@ -42,6 +42,9 @@ float2 FirstHitFromVBuffer(inout PathState path,
     path.setVertexIndex(vertexIndex - 1);
     path.SetDir(sp.RayDir);
     path.SetOrigin(sp.RayOrigin);
+    // Build stored the layer with the path as its ray left the origin, and the replay sees what that ray saw.
+    const uint seesViewModelsBit = ((uint)PathFlags::seesViewModels) << kVertexIndexBitCount;
+    path.setFlag(PathFlags::seesViewModels, (sp.FlagsAndVertexIndex & seesViewModelsBit) != 0u);
     path.setFlag(PathFlags::denoisingLayerOnPlane, true);
     path.setFlag(PathFlags::denoisingLayerOnBranch, true);
     path.setDenoisingLayerIndex(basePlaneIndex);
@@ -88,9 +91,11 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     ray.TMin    = tMinMax.x;
     ray.TMax    = tMinMax.y;
 
+    const uint instanceMask = PathTracer::GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> rayQuery;
-    Bridge::traceScatterRay(ray, rayQuery);
+    Bridge::traceScatterRay(ray, instanceMask, rayQuery);
     if (rayQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     {
         PathTracer::HandleMiss(path, ray.Origin, ray.Direction, kMaxRayTravel, workingContext);
@@ -107,7 +112,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     PathPayload payload = PathPayload::pack(path);
     TraceRay(t_SceneBVH,
              RAY_FLAG_NONE,
-             g_Const.ptConsts.instanceInclusionMask,
+             instanceMask,
              RTXPT_PRIMARY_RAY_INDEX,
              RTXPT_HIT_GROUP_STRIDE,
              RTXPT_PRIMARY_RAY_INDEX,

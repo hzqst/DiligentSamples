@@ -672,10 +672,12 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
             pState->Materials.push_back(*I.Materials.Find(Desc.pMaterials[i]));
         if (Desc.pPose != nullptr)
             pState->Pose = std::make_shared<const std::vector<float4x4>>(Desc.pPose, Desc.pPose + Desc.PoseMatrixCount);
-        pState->Enabled    = Desc.Enabled;
-        pState->Mask       = Desc.Mask;
-        pState->UserKey    = Desc.UserKey;
-        pState->Continuity = Desc.Continuity;
+        pState->Enabled          = Desc.Enabled;
+        pState->Mask             = Desc.Mask;
+        pState->UserKey          = Desc.UserKey;
+        pState->Continuity       = Desc.Continuity;
+        pState->ViewModel        = Desc.ViewModel;
+        pState->MirroredVertices = Desc.MirroredVertices;
 
         // Reserve first, so that nothing below throws once the pending state changes.
         Impl::SceneState& Pending = I.Pending;

@@ -283,20 +283,26 @@ struct RTXPTInstanceVertices
 
 // One mesh under one transform with all material slots bound. Supply a palette for joint-based skinning or
 // Vertices for external deformation. UserKey identifies the instance in light sampling history and diagnostics.
-// Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the view's
-// InstanceInclusionMask (see RTXPTEmbeddedView::Render).
+// Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the ray's
+// inclusion mask (see RTXPTViewInstanceMasks).
+// ViewModel marks the surface of a view model: the rays leaving it take the camera's inclusion mask, so that a view model
+// a view's camera rays see also shows in its own reflections and shadows.
+// MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
+// clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
 {
     RTXPTGeometryHandle        Geometry;
-    Uint32                     MeshIndex       = 0;
-    float4x4                   Transform       = float4x4::Identity();
-    const RTXPTMaterialHandle* pMaterials      = nullptr;
-    Uint32                     MaterialCount   = 0;
-    bool                       Enabled         = true;
-    Uint8                      Mask            = kRTXPTDefaultInstanceMask;
-    const float4x4*            pPose           = nullptr;
-    Uint32                     PoseMatrixCount = 0;
-    Uint64                     UserKey         = 0;
+    Uint32                     MeshIndex        = 0;
+    float4x4                   Transform        = float4x4::Identity();
+    const RTXPTMaterialHandle* pMaterials       = nullptr;
+    Uint32                     MaterialCount    = 0;
+    bool                       Enabled          = true;
+    Uint8                      Mask             = kRTXPTDefaultInstanceMask;
+    const float4x4*            pPose            = nullptr;
+    Uint32                     PoseMatrixCount  = 0;
+    Uint64                     UserKey          = 0;
+    bool                       ViewModel        = false;
+    bool                       MirroredVertices = false;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
     RTXPTInstanceVertices   Vertices;
@@ -361,9 +367,11 @@ struct RTXPTSceneInstanceState
     std::vector<std::shared_ptr<const RTXPTMaterialAsset>> Materials;
     std::shared_ptr<const std::vector<float4x4>>           Pose;
     RTXPTInstanceVertices                                  Vertices;
-    bool                                                   Enabled = true;
-    Uint8                                                  Mask    = kRTXPTDefaultInstanceMask;
-    Uint64                                                 UserKey = 0;
+    bool                                                   Enabled          = true;
+    Uint8                                                  Mask             = kRTXPTDefaultInstanceMask;
+    Uint64                                                 UserKey          = 0;
+    bool                                                   ViewModel        = false;
+    bool                                                   MirroredVertices = false;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
     Uint64                  TransformRevision = 0;
     Uint64                  PoseRevision      = 0;
