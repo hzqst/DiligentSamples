@@ -247,9 +247,23 @@ struct RTXPTMaterialDesc
     Uint32               TextureCount      = 0;
     float                EmissionMagnitude = 0.0f;
     // Optional array parallel to ppTextures. Repeating a view permits distinct samplers per use.
-    // Omission selects the default trilinear wrap sampler for every texture.
+    // Omission selects RTXPTDefaultMaterialSamplerDesc for every texture.
     const SamplerDesc* pTextureSamplers = nullptr;
 };
+
+// The material sampler of textures without a sampler description: trilinear filtering with wrap addressing.
+// The frame builder keeps it at sampler table index zero and fills unused table entries with it.
+inline SamplerDesc RTXPTDefaultMaterialSamplerDesc()
+{
+    SamplerDesc Desc;
+    Desc.MinFilter = FILTER_TYPE_LINEAR;
+    Desc.MagFilter = FILTER_TYPE_LINEAR;
+    Desc.MipFilter = FILTER_TYPE_LINEAR;
+    Desc.AddressU  = TEXTURE_ADDRESS_WRAP;
+    Desc.AddressV  = TEXTURE_ADDRESS_WRAP;
+    Desc.AddressW  = TEXTURE_ADDRESS_WRAP;
+    return Desc;
+}
 
 // An analytic light of the scene and the key that identifies it across lighting updates (light sampling history).
 struct RTXPTSceneLight

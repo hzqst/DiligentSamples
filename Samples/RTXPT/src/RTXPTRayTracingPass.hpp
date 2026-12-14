@@ -92,8 +92,8 @@ struct RTXPTRayTracingPassCreateInfo
     IPipelineStateCache* pPSOCache       = nullptr;
     IBuffer*             pFrameConstants = nullptr;
     VALUE_TYPE           IndexValueType  = VT_UNDEFINED;
-    // The nonzero size of the bindless material-texture table the pipelines are compiled for. Bind requires a
-    // table of exactly this size, including placeholder entries for materials without textures.
+    // The nonzero sizes of the bindless material texture and sampler tables the pipelines are compiled for. Bind
+    // requires tables of exactly these sizes, including placeholder and default entries of unused slots.
     Uint32 MaterialTextureCount         = 0;
     Uint32 MaterialSamplerCount         = 0;
     bool   EnableAnyHit                 = false;
@@ -204,6 +204,9 @@ public:
     const RTXPTRayTracingPassStats&    GetStats() const { return m_Stats; }
     IBuffer*                           GetMiniConstantsBuffer() const { return m_MiniConstantsCB; }
     const RTXPTRayTracingVariantStats& GetVariantStats(RTXPTPathTraceVariant Variant) const;
+
+    // Whether the pipelines were compiled for material tables of these sizes, as Bind requires.
+    bool MatchesMaterialTables(Uint32 TextureCount, Uint32 SamplerCount) const;
 
 private:
     bool CreateBindings(const RTXPTRayTracingBindings& Bindings);

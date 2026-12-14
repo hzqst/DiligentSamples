@@ -396,8 +396,7 @@ struct RTXPTEmbeddedView::Impl
             LightsBaker.RequestProxyRebuild();
             EmissiveRevision = Frame.EmissiveRevision;
         }
-        const bool TablesChanged = Rays.GetStats().MaterialTextureCount != Frame.MaterialTextureCount ||
-            Rays.GetStats().MaterialSamplerCount != Frame.MaterialSamplerCount;
+        const bool TablesChanged = !Rays.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.MaterialSamplerCount);
         if (TablesChanged && !InitializeRays(Frame))
             return false;
 

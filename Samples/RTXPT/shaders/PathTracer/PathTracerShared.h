@@ -334,23 +334,29 @@ struct MaterialPTData
     MaterialUVTransform emissiveUV;          // offset 240
     MaterialUVTransform transmissionUV;      // offset 272
     MaterialUVTransform thicknessUV;         // offset 304
-    uint2 samplerIndices;                   // offset 336
+
+    uint2 samplerIndices; // offset 336
     uint2 _padding;
 };
 
 // Keep the byte order in sync with RTXPTSamplerSlot in RTXPTMaterialData.hpp.
-static const uint kSamplerBaseColor = 0;
+static const uint kSamplerBaseColor         = 0;
 static const uint kSamplerMetallicRoughness = 1;
-static const uint kSamplerNormal = 2;
-static const uint kSamplerEmissive = 3;
-static const uint kSamplerTransmission = 4;
-static const uint kSamplerThickness = 5;
+static const uint kSamplerNormal            = 2;
+static const uint kSamplerEmissive          = 3;
+static const uint kSamplerTransmission      = 4;
+static const uint kSamplerThickness         = 5;
+
+// Keep in sync with SetMaterialSamplerIndex in RTXPTMaterialData.hpp.
+static const uint kMaterialSamplerBits = 8;
+static const uint kMaterialSamplerMask = (1u << kMaterialSamplerBits) - 1u;
+static const uint kSamplerWordBits     = 32;
+static const uint kSamplersPerWord     = kSamplerWordBits / kMaterialSamplerBits;
 
 uint MaterialSamplerIndex(MaterialPTData material, uint slot)
 {
-    const uint indicesPerWord = 4;
-    const uint bitsPerIndex = 8;
-    return (material.samplerIndices[slot / indicesPerWord] >> ((slot % indicesPerWord) * bitsPerIndex)) & 0xffu;
+    const uint shift = (slot % kSamplersPerWord) * kMaterialSamplerBits;
+    return (material.samplerIndices[slot / kSamplersPerWord] >> shift) & kMaterialSamplerMask;
 }
 
 // Mirrors the kMaterialFlag_* constants in RTXPTMaterials.hpp.

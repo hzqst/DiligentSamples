@@ -69,9 +69,10 @@ float3 computeTriangleRadiance(MaterialPTData material, float2 uv0, float2 uv1, 
         float alpha = 1.0;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
         {
-            const float2 uv = TransformMaterialUV(material.baseColorUV, (uv0 + uv1 + uv2) / 3.0);
+            const float2 uv           = TransformMaterialUV(material.baseColorUV, (uv0 + uv1 + uv2) / 3.0);
+            const uint   samplerIndex = MaterialSamplerIndex(material, kSamplerBaseColor);
             alpha = t_BindlessTextures[NonUniformResourceIndex(material.baseColorTextureIndex)]
-                .SampleLevel(s_MaterialSamplers[NonUniformResourceIndex(MaterialSamplerIndex(material, kSamplerBaseColor))], float3(uv, material.baseColorTextureSlice), 0.0).a;
+                .SampleLevel(s_MaterialSamplers[NonUniformResourceIndex(samplerIndex)], float3(uv, material.baseColorTextureSlice), 0.0).a;
         }
         radiance *= MaterialCoverage(material, alpha);
     }
@@ -117,9 +118,10 @@ float3 computeTriangleRadiance(MaterialPTData material, float2 uv0, float2 uv1, 
         // spans twice the median, whereas their sum is just the negated short edge.
         const float2 longGradient  = (longEdge1 - longEdge2) / 3.0;
         const float2 centerUV      = (uv0 + uv1 + uv2) / 3.0;
+        const uint   samplerIndex  = MaterialSamplerIndex(material, kSamplerEmissive);
 
         const float3 emissiveMask = t_BindlessTextures[NonUniformResourceIndex(material.emissiveTextureIndex)]
-            .SampleGrad(s_MaterialSamplers[NonUniformResourceIndex(MaterialSamplerIndex(material, kSamplerEmissive))], float3(centerUV, material.emissiveTextureSlice), shortGradient, longGradient).rgb;
+            .SampleGrad(s_MaterialSamplers[NonUniformResourceIndex(samplerIndex)], float3(centerUV, material.emissiveTextureSlice), shortGradient, longGradient).rgb;
         radiance *= emissiveMask;
     }
     return max(0.0, radiance);

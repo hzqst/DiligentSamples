@@ -53,6 +53,7 @@ constexpr Uint32    kViewWidth            = 8;
 constexpr Uint32    kViewHeight           = 8;
 constexpr Uint32    kViewFrames           = 4;
 constexpr Uint32    kMaterialTextureCount = 256;
+constexpr Uint32    kMaterialSamplerCount = 1;
 
 void Require(bool Condition, const std::string& Message)
 {
@@ -487,7 +488,7 @@ struct EmissiveFixture
     RefCntAutoPtr<ITexture>     Placeholder, EmissiveTexture;
     std::vector<IDeviceObject*> Textures;
     RefCntAutoPtr<ISampler>     Sampler;
-    IDeviceObject*              Samplers[1] = {};
+    IDeviceObject*              Samplers[kMaterialSamplerCount] = {};
 
     EmissiveFixture(const GPU& Gpu, Uint32 InstanceCount, float Offset, Uint32 TextureCount = kMaterialTextureCount, bool Textured = false) :
         Count{InstanceCount}
@@ -558,7 +559,7 @@ struct EmissiveFixture
         Bindings.pEmissiveTriangleBuffer                       = Output;
         Bindings.pMaterialTextures                             = Textures.data();
         Bindings.pMaterialSamplers                             = Samplers;
-        Bindings.MaterialSamplerCount                          = 1;
+        Bindings.MaterialSamplerCount                          = kMaterialSamplerCount;
         Bindings.MaterialTextureCount                          = static_cast<Uint32>(Textures.size());
         return Bindings;
     }
@@ -580,7 +581,7 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     CI.pStateCache      = Cache;
     CI.IndexValueType   = VT_UINT32;
     CI.ComputeSupported = true;
-    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, "requires a non-empty bindless material texture table");
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, "requires non-empty material texture and sampler tables");
     ViewFixture                   View{Gpu, 1};
     RTXPTRayTracingPass           Rays;
     RTXPTRayTracingPassCreateInfo RaysCI;
@@ -589,14 +590,14 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     RaysCI.pFrameConstants     = View.Constants;
     RaysCI.IndexValueType      = VT_UINT32;
     RaysCI.RayTracingSupported = RaysCI.StandaloneRTShadersSupported = true;
-    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, "requires a non-empty bindless material texture table");
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, "requires non-empty material texture and sampler tables");
 
     constexpr std::array<Uint32, 3> Capacities{{kMaterialTextureCount, 1024, 4096}};
     std::vector<Uint8>              Expected;
     for (Uint32 Capacity : Capacities)
     {
         CI.MaterialTextureCount = Capacity;
-        CI.MaterialSamplerCount = 1;
+        CI.MaterialSamplerCount = kMaterialSamplerCount;
         Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize bindless emissive pass");
         EmissiveFixture Plain{Gpu, kPrimaryCount, kPrimaryOffset, Capacity};
         EmissiveFixture Textured{Gpu, kPrimaryCount, kPrimaryOffset, Capacity, true};
@@ -745,7 +746,7 @@ try
             CI.pStateCache          = Cache;
             CI.IndexValueType       = VT_UINT32;
             CI.MaterialTextureCount = kMaterialTextureCount;
-            CI.MaterialSamplerCount = 1;
+            CI.MaterialSamplerCount = kMaterialSamplerCount;
             CI.ComputeSupported     = true;
             Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize emissive pass");
         };

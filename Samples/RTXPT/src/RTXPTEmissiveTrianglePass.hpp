@@ -58,8 +58,8 @@ struct RTXPTEmissiveTrianglePassCreateInfo
     IRenderStateCache*   pStateCache    = nullptr;
     IPipelineStateCache* pPSOCache      = nullptr;
     VALUE_TYPE           IndexValueType = VT_UNDEFINED;
-    // The nonzero size of the bindless material-texture table the pipeline is compiled for. Bind requires a
-    // table of exactly this size, including placeholder entries for materials without textures.
+    // The nonzero sizes of the bindless material texture and sampler tables the pipeline is compiled for. Bind
+    // requires tables of exactly these sizes, including placeholder and default entries of unused slots.
     Uint32 MaterialTextureCount = 0;
     Uint32 MaterialSamplerCount = 0;
     bool   ComputeSupported     = false;

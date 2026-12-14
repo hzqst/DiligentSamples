@@ -102,11 +102,11 @@ struct RTXPTSceneFrame
     IBuffer*              pSubInstanceTransformBuffer = nullptr;
     IBuffer*              pMaterialBuffer             = nullptr;
     IDeviceObject* const* ppMaterialTextures          = nullptr;
-    IDeviceObject* const* ppMaterialSamplers          = nullptr;
-    Uint32                MaterialSamplerCount        = 0; // Table capacity, including default-filled entries.
     // The size of the bindless table; unused entries hold a placeholder texture.
-    Uint32             MaterialTextureCount = 0;
-    const RTXPTLights* pLights              = nullptr;
+    Uint32                MaterialTextureCount = 0;
+    IDeviceObject* const* ppMaterialSamplers   = nullptr;
+    Uint32                MaterialSamplerCount = 0; // Table capacity, including default-filled entries.
+    const RTXPTLights*    pLights              = nullptr;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;

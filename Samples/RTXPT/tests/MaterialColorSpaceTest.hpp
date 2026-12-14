@@ -2,6 +2,20 @@
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
 constexpr Uint32 ColorSamplesPerMaterial = 13;
+// Sampler table indices of the color sampling shader. Only the address mode along U differs.
+constexpr Uint32 ColorWrapSampler  = 0;
+constexpr Uint32 ColorClampSampler = 1;
+constexpr Uint32 ColorSamplerCount = 2;
+
+// Replaces the sampler of one texture usage, as SetMaterialSamplerIndex does on the CPU.
+static const char* const ColorSamplerIndexSetter = R"(
+void SetSamplerIndex(inout MaterialPTData m, uint slot, uint index)
+{
+    const uint word  = slot / kSamplersPerWord;
+    const uint shift = (slot % kSamplersPerWord) * kMaterialSamplerBits;
+    m.samplerIndices[word] = (m.samplerIndices[word] & ~(kMaterialSamplerMask << shift)) | (index << shift);
+}
+)";
 
 static bool IsFinite(const float4& Value)
 {
@@ -13,12 +27,16 @@ static std::vector<float4> SampleColorMaterials(IRenderDevice* Device, IDeviceCo
     const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
     RefCntAutoPtr<IShaderSourceInputStreamFactory> Streams;
     Factory->CreateDefaultShaderSourceStreamFactory(ShaderRoot.c_str(), &Streams);
-    const std::string Prefix = "#define NON_PATH_TRACING_PASS 1\n#define MATERIAL_SAMPLER_COUNT 2\n#define MATERIAL_TEXTURE_COUNT " +
-        std::to_string(Materials.GetTextureCount()) + "\n#define COLOR_SAMPLES_PER_MATERIAL " + std::to_string(ColorSamplesPerMaterial) + "\n";
+    const std::string Prefix = "#define NON_PATH_TRACING_PASS 1\n#define MATERIAL_TEXTURE_COUNT " + std::to_string(Materials.GetTextureCount()) +
+        "\n#define MATERIAL_SAMPLER_COUNT " + std::to_string(ColorSamplerCount) +
+        "\n#define WRAP_SAMPLER " + std::to_string(ColorWrapSampler) +
+        "\n#define CLAMP_SAMPLER " + std::to_string(ColorClampSampler) +
+        "\n#define COLOR_SAMPLES_PER_MATERIAL " + std::to_string(ColorSamplesPerMaterial) + "\n";
     const std::string Source = Prefix + (Triangle ? R"(
 #define main UnusedTriangleBuild
 #include "PathTracer/EmissiveTriangleBuild.hlsl"
 #undef main
+)" + std::string{ColorSamplerIndexSetter} + R"(
 RWStructuredBuffer<float4> Output;
 [numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID)
 {
@@ -26,19 +44,20 @@ RWStructuredBuffer<float4> Output;
     // The short edge has no horizontal extent. Only the median can filter the black/white columns.
     Output[id.x] = float4(computeTriangleRadiance(m, float2(0.25,0.25), float2(0.25,0.31), float2(3.25,0.25)), 1);
     // Clamp the emissive slot only, using a small footprint centered on a wrapped black column.
-    m.samplerIndices.x = 1u << 24;
+    SetSamplerIndex(m, kSamplerEmissive, CLAMP_SAMPLER);
     Output[id.x].w = computeTriangleRadiance(m, float2(1.25,0.25), float2(1.25,0.31), float2(1.25,0.25)).r;
 }
 )" :
                                                     R"(
 #include "PathTracer/BSDFs/MaterialBridge.hlsli"
+)" + std::string{ColorSamplerIndexSetter} + R"(
 RWStructuredBuffer<float4> Output;
 [numthreads(2,1,1)] void main(uint3 id : SV_GroupID, uint lane : SV_GroupIndex)
 {
     MaterialPTData m = Bridge::getMaterial(id.x);
     const uint offset = id.x * COLOR_SAMPLES_PER_MATERIAL;
     // Adjacent lanes sample the same view beyond U=1. Wrap sees the left column, clamp the right.
-    m.samplerIndices.x = lane;
+    SetSamplerIndex(m, kSamplerBaseColor, lane == 0 ? WRAP_SAMPLER : CLAMP_SAMPLER);
     Output[offset + 10 + lane] = Bridge::getBaseColor(m, float2(1.25,0.25), MakeLevelZeroFootprint());
     if (lane != 0)
         return;
@@ -78,10 +97,12 @@ RWStructuredBuffer<float4> Output;
     m.thicknessFactor = 1;
     m.thicknessTextureIndex = m.transmissionTextureIndex;
     const float2 outside = float2(1.25, 0.25);
-    m.samplerIndices.y = 1u;
-    float2 a = float2(Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
-    m.samplerIndices.y = 1u << 8;
-    Output[offset + 12] = float4(a, Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
+    SetSamplerIndex(m, kSamplerTransmission, CLAMP_SAMPLER);
+    SetSamplerIndex(m, kSamplerThickness, WRAP_SAMPLER);
+    const float2 transmissionClamped = float2(Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
+    SetSamplerIndex(m, kSamplerTransmission, WRAP_SAMPLER);
+    SetSamplerIndex(m, kSamplerThickness, CLAMP_SAMPLER);
+    Output[offset + 12] = float4(transmissionClamped, Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
 }
 )");
     ShaderCreateInfo  ShaderCI;
@@ -127,10 +148,12 @@ RWStructuredBuffer<float4> Output;
     Device->CreateSampler(Sampler, &Wrap);
     Sampler.AddressU = TEXTURE_ADDRESS_CLAMP;
     Device->CreateSampler(Sampler, &Clamp);
-    IDeviceObject* Samplers[] = {Wrap, Clamp};
-    auto*          Variable   = SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "s_MaterialSamplers");
+    IDeviceObject* Samplers[ColorSamplerCount] = {};
+    Samplers[ColorWrapSampler]                 = Wrap;
+    Samplers[ColorClampSampler]                = Clamp;
+    auto* Variable                             = SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "s_MaterialSamplers");
     Require(Wrap && Clamp && Variable, "sampler array binding");
-    Variable->SetArray(Samplers, 0, 2);
+    Variable->SetArray(Samplers, 0, ColorSamplerCount);
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_PTMaterialData")->Set(Materials.GetMaterialBuffer()->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_BindlessTextures")->SetArray(Materials.GetTextureBindings(), 0, Materials.GetTextureCount());
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Output")->Set(Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));

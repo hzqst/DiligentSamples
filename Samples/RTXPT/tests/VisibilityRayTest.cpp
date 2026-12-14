@@ -35,6 +35,11 @@ void Require(bool Value, const char* Text)
 {
     if (!Value) throw std::runtime_error{Text};
 }
+// Sampler table indices of the coverage test. Only the address mode along U differs.
+constexpr Uint32 kWrapSampler  = 0;
+constexpr Uint32 kClampSampler = 1;
+constexpr Uint32 kSamplerCount = 2;
+
 Uint64 LocalVideoMemoryUsage(const GraphicsAdapterInfo& RenderAdapter)
 {
     // DXGI reports this process's local-segment usage, including driver allocation
@@ -397,7 +402,7 @@ RWStructuredBuffer<uint4> u_Hits;
     auto        Compile            = [&](SHADER_TYPE Stage, const char* Entry, const char* File = nullptr) {
         ShaderMacroHelper Macros;
         Macros.Add("MATERIAL_TEXTURE_COUNT", 1);
-        Macros.Add("MATERIAL_SAMPLER_COUNT", 2);
+        Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(kSamplerCount));
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", 1);
         Macros.Add("USE_DX_HIT_OBJECT_EXTENSION", UseHitObject ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", Use16Bit ? 1 : 0);
@@ -437,7 +442,10 @@ RWStructuredBuffer<uint4> u_Hits;
     Sampler.AddressU = TEXTURE_ADDRESS_CLAMP;
     Device->CreateSampler(Sampler, &Clamp);
     Require(Wrap && Clamp, "Visibility sampler creation failed");
-    IDeviceObject*                Samplers[] = {Wrap, Clamp};
+    IDeviceObject* Samplers[kSamplerCount] = {};
+    Samplers[kWrapSampler]                 = Wrap;
+    Samplers[kClampSampler]                = Clamp;
+
     RefCntAutoPtr<IPipelineState> PSO;
     Device->CreateRayTracingPipelineState(PCI, &PSO);
     Require(PSO != nullptr, "RT pipeline creation failed");
@@ -465,7 +473,7 @@ RWStructuredBuffer<uint4> u_Hits;
         Set("t_IndexBuffer", IndexView);
         Set("t_BindlessTextures", Texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
         if (auto* Variable = SRB->GetVariableByName(Stage, "s_MaterialSamplers"))
-            Variable->SetArray(Samplers, 0, 2);
+            Variable->SetArray(Samplers, 0, kSamplerCount);
         Set("u_Results", Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
         Set("u_Hits", Hits->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
     }
@@ -521,20 +529,23 @@ RWStructuredBuffer<uint4> u_Hits;
     };
     UploadMaterials();
     Context->TraceRays(Trace);
-    const auto   Coverage           = Read(Context, Device, Output);
-    const Uint32 ExpectedCoverage[] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0};
-    for (Uint32 N = 0; N < std::size(ExpectedCoverage); ++N)
-        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
-            Require(ExpectedCoverage[N] == Coverage[N * 4 + Channel], "Material coverage differs across ray paths");
-    // Both triangles clamp to the last, opaque texel. Wrap would keep the original mixed result.
+    const auto RequireCoverage = [&](const Uint32* pExpected, Uint32 RayCount, const char* Text) {
+        const auto Coverage = Read(Context, Device, Output);
+        for (Uint32 N = 0; N < RayCount; ++N)
+            for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+                Require(pExpected[N] == Coverage[N * 4 + Channel], Text);
+    };
+    Uint32 ExpectedCoverage[] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0};
+    RequireCoverage(ExpectedCoverage, static_cast<Uint32>(std::size(ExpectedCoverage)), "Material coverage differs across ray paths");
+    // Both triangles clamp to the last, opaque texel. The ray through material 5 that the
+    // wrapped, mixed texel let pass is now occluded.
+    constexpr Uint32 kClampedRay = 10;
     Materials[5].baseColorUV.U.z += 1.0f;
-    Materials[5].samplerIndices[0] = 1;
+    SetMaterialSamplerIndex(Materials[5], RTXPTSamplerSlot::BaseColor, kClampSampler);
     UploadMaterials();
     Context->TraceRays(Trace);
-    const auto Clamped = Read(Context, Device, Output);
-    for (Uint32 N = 0; N < std::size(ExpectedCoverage); ++N)
-        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
-            Require((N == 10 ? 0u : ExpectedCoverage[N]) == Clamped[N * 4 + Channel], "Clamp coverage differs across ray paths");
+    ExpectedCoverage[kClampedRay] = 0;
+    RequireCoverage(ExpectedCoverage, static_cast<Uint32>(std::size(ExpectedCoverage)), "Clamp coverage differs across ray paths");
     Materials = OriginalMaterials;
     UploadMaterials();
     // Differential coverage uses the production GPU descriptor shader. CPU and GPU

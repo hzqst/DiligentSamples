@@ -1605,10 +1605,9 @@ bool RTXPTSample::PrepareSceneFrame()
 
 bool RTXPTSample::BindSceneFrame()
 {
-    const RTXPTSceneFrame& Frame = m_SceneFrames.GetFrame();
-    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr ||
-        Frame.MaterialTextureCount != m_RayTracingPass.GetStats().MaterialTextureCount ||
-        Frame.MaterialSamplerCount != m_RayTracingPass.GetStats().MaterialSamplerCount)
+    const RTXPTSceneFrame& Frame       = m_SceneFrames.GetFrame();
+    const bool             TablesMatch = m_RayTracingPass.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.MaterialSamplerCount);
+    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr || !TablesMatch)
         return false;
 
     RTXPTRayTracingBindings Bindings;
