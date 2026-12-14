@@ -1114,6 +1114,10 @@ struct RTXPTSceneFrameBuilder::Impl
                 // Skinned instances read their own skinned vertices.
                 const Uint32 VertexBase = Geometry.IsDeformable() ? SkinnedInstances[Handle].Vertices.OutputBase : pGeometry->VertexBase;
                 Row.Flags               = Geometry.IsDeformable() ? kSubInstanceFlag_Skinned : 0u;
+                if (pState->ViewModel)
+                    Row.Flags |= kSubInstanceFlag_ViewModel;
+                if (pState->MirroredVertices)
+                    Row.Flags |= kSubInstanceFlag_MirroredVertices;
                 if (Previous)
                 {
                     Row.Flags |= Geometry.IsDeformable() ? kSubInstanceFlag_PreviousSkinnedSurface : kSubInstanceFlag_PreviousRigidSurface;

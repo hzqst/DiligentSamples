@@ -445,7 +445,7 @@ rename tables below. GPU storage now follows upstream's 32-byte
 |---|---|---|
 | `RTXPTPowerHeuristic(PdfA, PdfB)` | `PowerHeuristic(nf, fPdf, ng, gPdf)` = RTXPT-fork | call with `(1, pdfA, 1, pdfB)` |
 | (R1/G1 new) | `ComputeNewScatterFireflyFilterK` / `FireflyFilter` / `FireflyFilterShort` / `Average` = RTXPT-fork | runtime-gated by `fireflyFilterThreshold==0` instead of RTXPT's compile-time `RTXPT_FIREFLY_FILTER`; uses `acos`/`sqrt` not `FastACos`/`FastSqrt` |
-| `RTXPTTraceVisibility(Origin, Dir, TMax)` | `PathTracer::TraceVisibilityRay(origin, dir, tMax)` (style) | |
+| `RTXPTTraceVisibility(Origin, Dir, TMax)` | `PathTracer::TraceVisibilityRay(origin, dir, tMax, instanceMask)` (style) | Diligent-local `instanceMask`: `GetInstanceMask(seesViewModels)` picks the camera or world inclusion mask, so rays leaving a view-model surface see view models and the others do not |
 | `RTXPTSampleAnalyticNEE(...)` | `PathTracer::SampleAnalyticNEE(...)` (style) | |
 | `RTXPTSampleEnvNEE(...)` | `PathTracer::SampleEnvironmentNEE(...)` (style) | |
 | `LightSampler::ComputeLightVsBSDF_MIS_ForBSDF` | `ComputeLightVsBSDFMISForBSDF` | Shared balance/approximate MIS for emissive hits and environment misses, including FILL. |

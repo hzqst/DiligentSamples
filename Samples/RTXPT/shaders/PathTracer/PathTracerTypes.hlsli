@@ -139,6 +139,8 @@ namespace PathTracer
         uint    neeTriangleLightIndex;
         uint    neeAnalyticLightIndex;
         float   emissiveLightPdf;
+        // The surface of a view model (kSubInstanceFlagViewModel), whose rays see view models.
+        bool    viewModel;
 
         static SurfaceData make(ShadingData shadingData,
                                 ActiveBSDF bsdf,
@@ -150,7 +152,8 @@ namespace PathTracer
 #endif
                                 uint neeTriangleLightIndex,
                                 uint neeAnalyticLightIndex,
-                                float emissiveLightPdf)
+                                float emissiveLightPdf,
+                                bool viewModel)
         {
             SurfaceData ret;
             ret.shadingData           = shadingData;
@@ -164,6 +167,7 @@ namespace PathTracer
             ret.neeTriangleLightIndex = neeTriangleLightIndex;
             ret.neeAnalyticLightIndex = neeAnalyticLightIndex;
             ret.emissiveLightPdf      = emissiveLightPdf;
+            ret.viewModel             = viewModel;
             return ret;
         }
     };

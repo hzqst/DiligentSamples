@@ -349,7 +349,7 @@ RWStructuredBuffer<uint4> u_Hits;
     ray.TMin = row == 4 ? 1.1 : 0;
     ray.TMax = row == 2 ? 3 : row == 3 ? 0.5 : 1.5;
     if (row == 5) ray.Origin.y = 100;
-    bool visible = Bridge::traceVisibilityRay(ray);
+    bool visible = Bridge::traceVisibilityRay(ray, g_Const.ptConsts.worldInstanceInclusionMask);
     PathPayload shadow = (PathPayload)0;
     TraceRay(t_SceneBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFF, 1, 2, 0, ray, shadow);
     PathPayload primary = (PathPayload)0;
@@ -369,7 +369,7 @@ RWStructuredBuffer<uint4> u_Hits;
             asuint(identity.CommittedRayT()));
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> query;
-    Bridge::traceScatterRay(ray, query);
+    Bridge::traceScatterRay(ray, g_Const.ptConsts.cameraInstanceInclusionMask, query);
     uint scatterMiss = 1;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
@@ -542,14 +542,15 @@ RWStructuredBuffer<uint4> u_Hits;
         Values.insert(Values.end(), HitValues.begin(), HitValues.end());
         return Values;
     };
-    // A view's rays hit only the instances sharing a bit with its inclusion mask: when every instance lacks the view's
-    // bit, its visibility rays are unoccluded and its scatter rays miss, while the reference rays, with every bit, hit
-    // as before.
+    // A view's rays hit only the instances sharing a bit with their inclusion mask: when every instance lacks the view's
+    // bit, its visibility rays (the world mask) are unoccluded and its scatter rays (the camera mask) miss, while the
+    // reference rays, with every bit, hit as before.
     constexpr Uint8 kViewBit = 1;
     for (auto& Instance : Instances)
         Instance.Mask = kRTXPTDefaultInstanceMask & ~kViewBit;
     Context->BuildTLAS(BuildTLAS);
-    Constants.ptConsts.instanceInclusionMask = kViewBit;
+    Constants.ptConsts.cameraInstanceInclusionMask = kViewBit;
+    Constants.ptConsts.worldInstanceInclusionMask  = kViewBit;
     Context->UpdateBuffer(ConstantBuffer, 0, sizeof(Constants), &Constants, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     const auto Masked = TraceAndRead();
     for (Uint32 N = 0; N < 48; ++N)
@@ -565,7 +566,8 @@ RWStructuredBuffer<uint4> u_Hits;
             }
         }
     }
-    Constants.ptConsts.instanceInclusionMask = kRTXPTDefaultInstanceMask;
+    Constants.ptConsts.cameraInstanceInclusionMask = kRTXPTDefaultInstanceMask;
+    Constants.ptConsts.worldInstanceInclusionMask  = kRTXPTDefaultInstanceMask;
     Context->UpdateBuffer(ConstantBuffer, 0, sizeof(Constants), &Constants, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
     std::array<float4x4, 33>             Transforms;

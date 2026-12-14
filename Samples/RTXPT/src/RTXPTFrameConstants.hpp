@@ -81,8 +81,17 @@ static_assert(offsetof(PathTracerViewData, ViewportSizeInv) == 336, "PathTracerV
 static_assert(offsetof(PathTracerViewData, ClipToWindowBias) == 360, "PathTracerViewData ClipToWindowBias offset must match PathTracer/PathTracerShared.h");
 
 // The instance mask of an instance every view's rays hit, and the inclusion mask of a view whose rays hit every
-// instance (see RTXPTInstanceDesc::Mask and PathTracerConstants::instanceInclusionMask).
+// instance (see RTXPTInstanceDesc::Mask and RTXPTViewInstanceMasks).
 constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
+
+// The TLAS inclusion masks of a view's rays: a ray hits an instance only where the instance's mask shares a bit with
+// the ray's. Camera is the mask of the rays leaving the camera or a view model (RTXPTInstanceDesc::ViewModel), and
+// World the mask of the rays leaving any other surface. Neither may be zero.
+struct RTXPTViewInstanceMasks
+{
+    Uint8 Camera = kRTXPTDefaultInstanceMask;
+    Uint8 World  = kRTXPTDefaultInstanceMask;
+};
 
 // The light sampling techniques of PathTracerConstants::NEEType and RTXPTLightsBakerSettings::ImportanceSamplingType.
 constexpr Uint32 kNEETypeUniform   = 0;
@@ -141,10 +150,10 @@ struct PathTracerConstants
     Uint32 analyticLightCount  = 0;
     Uint32 NEEMISType          = 0;
 
-    Uint32 nestedDielectricsQuality = 1;
-    Uint32 superResolutionActive    = 0;
-    Uint32 instanceInclusionMask    = kRTXPTDefaultInstanceMask;
-    Uint32 _paddingR6_2             = 0;
+    Uint32 nestedDielectricsQuality    = 1;
+    Uint32 superResolutionActive       = 0;
+    Uint32 cameraInstanceInclusionMask = kRTXPTDefaultInstanceMask;
+    Uint32 worldInstanceInclusionMask  = kRTXPTDefaultInstanceMask;
 
     PathTracerCameraData camera     = {};
     PathTracerCameraData prevCamera = {};
@@ -159,7 +168,8 @@ static_assert(offsetof(PathTracerConstants, genericTSLineStride) == 104, "PathTr
 static_assert(offsetof(PathTracerConstants, sampleIndex) == 128, "PathTracerConstants sampleIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, environmentIntensity) == 140, "PathTracerConstants environmentIntensity offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, nestedDielectricsQuality) == 160, "PathTracerConstants nestedDielectricsQuality offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(PathTracerConstants, instanceInclusionMask) == 168, "PathTracerConstants instanceInclusionMask offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, cameraInstanceInclusionMask) == 168, "PathTracerConstants cameraInstanceInclusionMask offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, worldInstanceInclusionMask) == 172, "PathTracerConstants worldInstanceInclusionMask offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, camera) == 176, "PathTracerConstants camera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConstants prevCamera offset must match PathTracer/PathTracerShared.h");
 

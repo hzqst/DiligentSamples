@@ -49,5 +49,9 @@ constexpr Uint32 kSubInstanceFlag_PreviousMaterial = 0x10u;
 // The previous surface has the current transform and pose: the surface did not move since the previous frame.
 constexpr Uint32 kSubInstanceFlag_UnchangedSurface = 0x20u;
 constexpr Uint32 kSubInstanceFlag_Directions       = 0x40u;
+// The surface of a view model (RTXPTInstanceDesc::ViewModel).
+constexpr Uint32 kSubInstanceFlag_ViewModel = 0x80u;
+// The vertices are mirrored (RTXPTInstanceDesc::MirroredVertices).
+constexpr Uint32 kSubInstanceFlag_MirroredVertices = 0x100u;
 
 } // namespace Diligent

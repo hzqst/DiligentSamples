@@ -31,6 +31,7 @@ namespace PathTracer
         newPath.SetDir(lobe.dir);
         newPath.SetThp(newPath.GetThp() * lobe.thp);
         newPath.SetOrigin(shadingData.computeNewRayOrigin(lobe.transmission == 0));
+        newPath.setFlag(PathFlags::seesViewModels, surfaceData.viewModel);
         newPath.stableBranchID = DenoisingLayersAdvanceBranchID(oldPath.stableBranchID, deltaLobeIndex);
         newPath.setScatterDelta();
         const bool supportedReflection = oldPath.getVertexIndex() == 1 && lobe.transmission == 0 &&

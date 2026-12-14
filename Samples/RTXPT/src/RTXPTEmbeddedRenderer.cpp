@@ -656,7 +656,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
     return RTXPTErrorCode::Ok;
 }
 
-RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* BackgroundColor, Uint8 InstanceInclusionMask)
+RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* BackgroundColor, const RTXPTViewInstanceMasks& InstanceMasks)
 {
     auto& R = *m_Impl;
     if (R.PendingFrame)
@@ -675,7 +675,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         return RTXPTErrorCode::InvalidArgument;
     if (BackgroundColor && !IsValidRTXPTBackgroundColor(*BackgroundColor))
         return RTXPTErrorCode::InvalidArgument;
-    if (InstanceInclusionMask == 0)
+    if (InstanceMasks.Camera == 0 || InstanceMasks.World == 0)
         return RTXPTErrorCode::InvalidArgument;
     const float4 FrameBackgroundColor = BackgroundColor ? float4{*BackgroundColor, 1.0f} : float4{0, 0, 0, 0};
     const auto   ToneParameters       = MakeRTXPTToneMappingParameters(Display);
@@ -741,7 +741,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.analyticLightCount               = Frame.pLights->GetStats().LightCount;
     PT.NEEType                          = R.Lighting.ImportanceSamplingType;
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
-    PT.instanceInclusionMask            = InstanceInclusionMask;
+    PT.cameraInstanceInclusionMask      = InstanceMasks.Camera;
+    PT.worldInstanceInclusionMask       = InstanceMasks.World;
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;

@@ -146,7 +146,9 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
 
     const float4x4 transform = t_SubInstanceTransforms[subInstanceIndex];
-    const bool     flipped   = transformDeterminant(transform) < 0.0;
+    // Mirrored vertices reverse the winding of the front faces, as a transform that flips handedness does.
+    const bool mirroredVertices = HasMirroredVertices(subInstance);
+    const bool flipped          = (transformDeterminant(transform) < 0.0) != mirroredVertices;
 
     [loop]
     for (uint localPrimitiveIndex = 0u; localPrimitiveIndex < triangleCount; ++localPrimitiveIndex)
@@ -161,8 +163,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         const float3 p2 = transformPosition(transform, v2.position);
 
         // Match RTXPT-fork PrepareLights.hlsl: keep the emitter normal (cross(edge1, edge2)) aligned with the
-        // geometric front face by swapping edges when the transform flips handedness, so the one-sided NEE/MIS
-        // test agrees with the closest-hit geometric normal for mirrored instances.
+        // geometric front face by swapping edges when the transform or the vertices flip handedness, so the one-sided
+        // NEE/MIS test agrees with the closest-hit geometric normal for mirrored instances.
         float3 edge1;
         float3 edge2;
         if (!flipped)
