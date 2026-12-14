@@ -147,7 +147,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const float4x4 transform = t_SubInstanceTransforms[subInstanceIndex];
     // Mirrored vertices reverse the winding of the front faces, as a transform that flips handedness does.
-    const bool mirroredVertices = (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+    const bool mirroredVertices = HasMirroredVertices(subInstance);
     const bool flipped          = (transformDeterminant(transform) < 0.0) != mirroredVertices;
 
     [loop]

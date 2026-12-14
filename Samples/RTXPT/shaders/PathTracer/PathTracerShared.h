@@ -262,6 +262,18 @@ struct SubInstanceData
     uint               _padding4;
 };
 
+// Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.
+bool HasMirroredVertices(SubInstanceData subInstance)
+{
+    return (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+}
+
+// Whether subInstance is a surface of a view model.
+bool IsViewModelSubInstance(SubInstanceData subInstance)
+{
+    return (subInstance.Flags & kSubInstanceFlagViewModel) != 0u;
+}
+
 struct MaterialUVTransform
 {
     float4 U;

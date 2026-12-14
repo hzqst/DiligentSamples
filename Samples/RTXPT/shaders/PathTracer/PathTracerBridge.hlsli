@@ -170,10 +170,12 @@ namespace Bridge
     // collapse (e.g. degenerate triangles or missing data).
     float3 computeGeometricNormal(GeometryVertexData v0, GeometryVertexData v1, GeometryVertexData v2)
     {
-        const float3 objFaceNormal   = cross(v1.position - v0.position, v2.position - v0.position);
-        const float3 worldFaceNormal = transformNormalToWorld(objFaceNormal);
-        const float  len             = length(worldFaceNormal);
-        return len > 1e-6 ? worldFaceNormal / len : float3(0.0, 1.0, 0.0);
+        // Normalized before the transform, so that the scale of the instance does not decide which triangles collapse.
+        const float3 objFaceNormal = cross(v1.position - v0.position, v2.position - v0.position);
+        const float  objLen        = length(objFaceNormal);
+        if (objLen <= 1e-6)
+            return float3(0.0, 1.0, 0.0);
+        return normalize(transformNormalToWorld(objFaceNormal / objLen));
     }
 
     // World-space hit position using ObjectToWorld3x4().

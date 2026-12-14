@@ -71,7 +71,7 @@ namespace PathTracer
         const MaterialTextureFootprint footprint = ApplyTextureLODBias(coneFootprint, g_Const.ptConsts.texLODBias);
 
         // The normal on the side of the front faces: mirrored vertices wind them the other way round.
-        const bool   mirrored        = (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+        const bool   mirrored        = HasMirroredVertices(subInstance);
         const float3 windingNormal   = Bridge::computeGeometricNormal(V0, V1, V2);
         const float3 geometricNormal = mirrored ? -windingNormal : windingNormal;
         frontFacing                  = dot(-rayDir, geometricNormal) >= 0.0;
@@ -262,7 +262,7 @@ namespace PathTracer
                                  neeTriangleLightIndex,
                                  0xFFFFFFFFu,
                                  emissiveLightPdf,
-                                 (subInstance.Flags & kSubInstanceFlagViewModel) != 0u);
+                                 IsViewModelSubInstance(subInstance));
     }
 
     inline void HandleHit(inout PathState path,

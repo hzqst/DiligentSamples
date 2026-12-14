@@ -43,7 +43,7 @@ namespace PathTracer
     // The TLAS instance mask of the rays leaving a vertex: the rays leaving the camera or a view model see view models
     // (PathFlags::seesViewModels), the others do not, so a view model shows in its own reflections and shadows but not
     // in those of the rest of the scene.
-    uint GetInstanceMask(bool seesViewModels)
+    inline uint GetInstanceMask(bool seesViewModels)
     {
         return seesViewModels ? g_Const.ptConsts.cameraInstanceInclusionMask : g_Const.ptConsts.worldInstanceInclusionMask;
     }

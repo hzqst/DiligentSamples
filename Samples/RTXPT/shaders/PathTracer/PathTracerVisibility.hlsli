@@ -25,7 +25,7 @@ namespace Bridge
         if (cull)
         {
             // Mirrored vertices wind their front faces the other way round.
-            const bool mirrored    = (subInstance.Flags & kSubInstanceFlagMirroredVertices) != 0u;
+            const bool mirrored    = HasMirroredVertices(subInstance);
             const bool backWinding = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
             const bool backFacing  = backWinding != mirrored;
             if (backFacing)
