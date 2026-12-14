@@ -3,6 +3,7 @@
 
 #include "../Config.h"
 #include "../PathTracerShared.h"
+#include "../MaterialTextureFootprint.hlsli"
 #include "../Scene/Material/HomogeneousVolumeData.hlsli"
 
 #ifndef RTXPT_ENABLE_MATERIAL_PSD_BRIDGE
@@ -23,84 +24,108 @@ namespace Bridge
         return t_PTMaterialData[materialID];
     }
 
-    // Ray tracing shaders cannot derive LOD, so we sample the most detailed level. Slice is 0 for the
-    // non-atlas bistro load; it is carried so an atlas path can be added later without touching call sites.
-    float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv)
+    float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv, MaterialTextureFootprint footprint)
     {
-        return t_BindlessTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(s_MaterialSampler, float3(uv, slice), 0.0);
+        const float2 safeUV = all(isfinite(uv)) ? uv : float2(0.0, 0.0);
+        const float3 coord  = float3(safeUV, slice);
+#if RTXPT_ENABLE_RAY_CONE_TEXTURE_LOD
+        // Each array view supplies its own dimensions and mip range. The slice is not a derivative.
+        const float4 gradients = float4(footprint.dx, footprint.dy);
+        if (all(isfinite(gradients)) && any(gradients != 0.0))
+            return t_BindlessTextures[NonUniformResourceIndex(textureIndex)].SampleGrad(s_MaterialSampler, coord, footprint.dx, footprint.dy);
+#endif
+        return t_BindlessTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(s_MaterialSampler, coord, 0.0);
     }
 
-    float4 getBaseColor(MaterialPTData material, float2 uv)
+    float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv, MaterialTextureFootprint footprint, MaterialUVTransform transform)
+    {
+        footprint.dx = TransformMaterialGradient(transform, footprint.dx);
+        footprint.dy = TransformMaterialGradient(transform, footprint.dy);
+        return sampleMaterialTexture(textureIndex, slice, TransformMaterialUV(transform, uv), footprint);
+    }
+
+    float4 getBaseColor(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float4 color = material.baseColorFactor;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            color *= sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, TransformMaterialUV(material.baseColorUV, uv));
+            color *= sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, footprint, material.baseColorUV);
         return color;
     }
 
-    float3 getEmission(MaterialPTData material, float2 uv)
+    float3 getEmission(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float3 emission = material.emissiveFactor;
         if ((material.flags & kMaterialFlagHasEmissiveTexture) != 0u)
-            emission *= sampleMaterialTexture(material.emissiveTextureIndex, material.emissiveTextureSlice, TransformMaterialUV(material.emissiveUV, uv)).rgb;
+            emission *= sampleMaterialTexture(material.emissiveTextureIndex, material.emissiveTextureSlice, uv, footprint, material.emissiveUV).rgb;
         return emission;
     }
 
+    // MASK and stochastic BLEND share mip-zero coverage in inline, any-hit and shadow rays.
+    // Ordinary color mips do not preserve the coverage of an alpha cutoff.
     float getCoverage(MaterialPTData material, float2 uv)
     {
         float alpha = 1.0;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, TransformMaterialUV(material.baseColorUV, uv)).a;
+            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, MakeLevelZeroFootprint(), material.baseColorUV).a;
         return MaterialCoverage(material, alpha);
     }
 
     // glTF metallic-roughness packing: roughness in .g, metallic in .b, each scaled by the material factor.
-    float2 getMetallicRoughness(MaterialPTData material, float2 uv)
+    float2 getMetallicRoughness(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float metallic  = material.metallicFactor;
         float roughness = material.roughnessFactor;
         if ((material.flags & kMaterialFlagHasMetallicRoughnessTexture) != 0u)
         {
-            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, material.metallicRoughnessTextureSlice, TransformMaterialUV(material.metallicRoughnessUV, uv));
+            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, material.metallicRoughnessTextureSlice, uv, footprint, material.metallicRoughnessUV);
             roughness *= mr.g;
             metallic  *= mr.b;
         }
         return float2(metallic, roughness);
     }
 
+    static const float3 kNeutralTangentNormal = float3(0.0, 0.0, 1.0);
+
     // Tangent-space normal unpacked to [-1, 1] with NormalScale applied to xy. Returns (0,0,1) when there is no
     // normal map, which the caller treats as "no perturbation".
-    float3 getTangentNormal(MaterialPTData material, float2 uv)
+    float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
-            return float3(0.0, 0.0, 1.0);
+            return kNeutralTangentNormal;
 
-        float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, TransformMaterialUV(material.normalUV, uv)).xyz * 2.0 - 1.0;
+        float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, uv, footprint, material.normalUV).xyz * 2.0 - 1.0;
+        // Opposing normals can cancel in a mip. Both 127 and 128 encode zero within half
+        // an RGBA8 step per channel. Reject that residual before applying normalScale.
+        const float normalStep = 2.0 / 255.0;
+        if (dot(n, n) <= normalStep * normalStep)
+            return kNeutralTangentNormal;
         n.xy *= material.normalScale;
-        return normalize(n);
+        const float minScaledLengthSq = 1e-8;
+        const float lenSq             = dot(n, n);
+        return isfinite(lenSq) && lenSq > minScaledLengthSq ? n * rsqrt(lenSq) : kNeutralTangentNormal;
     }
 
-    float getTransmission(MaterialPTData material, float2 uv)
+    float getTransmission(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float transmission = material.transmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
-    float getDiffuseTransmission(MaterialPTData material, float2 uv)
+    float getDiffuseTransmission(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float transmission = material.diffuseTransmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
-    float getThickness(MaterialPTData material, float2 uv)
+    float getThickness(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float thickness = material.thicknessFactor;
         if ((material.flags & kMaterialFlagHasThicknessTexture) != 0u)
-            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, material.thicknessTextureSlice, uv).g;
+            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, material.thicknessTextureSlice, uv, footprint, material.thicknessUV).g;
         return max(thickness, 0.0);
     }
 
@@ -181,8 +206,5 @@ namespace Bridge
 #endif
     }
 } // namespace Bridge
-
-// The runtime applies each slot's affine transform to TEXCOORD_0. All slots still share the
-// immutable wrap sampler and sample mip zero at ray hits. The array slice is independent of UVs.
 
 #endif // __MATERIAL_BRIDGE_HLSLI__

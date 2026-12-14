@@ -243,6 +243,9 @@ struct RayCone
 
     static RayCone make(float width, float spreadAngle)
     {
+        // Long paths and the miss distance can exceed the finite range of the packed payload.
+        width = isfinite(width) ? clamp(width, 0.0, HLF_MAX) : 0.0;
+        spreadAngle = isfinite(spreadAngle) ? clamp(spreadAngle, 0.0, HLF_MAX) : 0.0;
         RayCone cone;
         cone.widthSpreadAngleFP16 = (f32tof16(width) << 16) | f32tof16(spreadAngle);
         return cone;
@@ -250,6 +253,7 @@ struct RayCone
 
     float getWidth() { return f16tof32(widthSpreadAngleFP16 >> 16); }
     float getSpreadAngle() { return f16tof32(widthSpreadAngleFP16 & 0xffff); }
+    float widthAt(float distance) { return getWidth() + getSpreadAngle() * distance; }
 };
 
 uint Pack_R11G11B10_FLOAT(float3 rgb)

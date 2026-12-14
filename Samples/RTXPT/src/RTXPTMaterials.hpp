@@ -111,7 +111,7 @@ public:
     const std::vector<MaterialPTData>& GetMaterialData() const { return m_MaterialData; }
 
 private:
-    bool AppendTextureViews(IRenderDevice* pDevice, IDeviceContext* pContext, const GLTF::Model& Model, std::vector<Uint32>& TextureRemap, std::vector<Uint32>& ColorTextureRemap);
+    bool AppendTextureViews(IRenderDevice* pDevice, IDeviceContext* pContext, const RTXPTModelAsset& Asset, std::vector<Uint32>& TextureRemap, std::vector<Uint32>& ColorTextureRemap);
     bool CreateMaterialBuffer(IRenderDevice* pDevice, const std::vector<MaterialPTData>& MaterialData);
 
     RefCntAutoPtr<IBuffer>                   m_MaterialBuffer;

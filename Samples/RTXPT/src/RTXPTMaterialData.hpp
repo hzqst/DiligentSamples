@@ -68,10 +68,13 @@ struct MaterialPTData
     RTXPTMaterialUVTransform metallicRoughnessUV; // offset 176
     RTXPTMaterialUVTransform normalUV;            // offset 208
     RTXPTMaterialUVTransform emissiveUV;          // offset 240
+    RTXPTMaterialUVTransform transmissionUV;      // offset 272
+    RTXPTMaterialUVTransform thicknessUV;         // offset 304
 };
 static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
-                  sizeof(MaterialPTData) == 272,
+                  offsetof(MaterialPTData, transmissionUV) == 272 && offsetof(MaterialPTData, thicknessUV) == 304 &&
+                  sizeof(MaterialPTData) == 336,
               "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,
               "MaterialPTData baseColorFactor offset must match PathTracer/PathTracerShared.h");

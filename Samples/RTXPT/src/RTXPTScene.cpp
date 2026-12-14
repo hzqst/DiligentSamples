@@ -351,21 +351,45 @@ bool BuildRTXPTStaticGeometryBuffers(IRenderDevice*          pDevice,
     return true;
 }
 
-std::vector<std::string> LoadRTXPTMaterialNames(const std::string& ModelPath, size_t MaterialCount, const RTXPTFileSource& FileSource)
+// The generic loader maps both non-mipmapped and nearest-mip filters to point mip filtering.
+// Record the glTF textures whose minification filter has no mip component.
+void LoadRTXPTTextureBaseLevelFlags(const nlohmann::json& ModelJson, RTXPTModelAsset& Asset)
 {
-    std::vector<std::string> MaterialNames(MaterialCount);
-    for (size_t MatIdx = 0; MatIdx < MaterialNames.size(); ++MatIdx)
-        MaterialNames[MatIdx] = "material_" + std::to_string(MatIdx);
+    const auto Textures    = ModelJson.find("textures");
+    const auto Samplers    = ModelJson.find("samplers");
+    const bool HasTextures = Textures != ModelJson.end() && Textures->is_array();
+    const bool HasSamplers = Samplers != ModelJson.end() && Samplers->is_array();
+    if (!HasTextures || !HasSamplers)
+        return;
 
-    RTXPTJsonLoadResult ModelJson;
-    if (!LoadRTXPTGLTFJsonFile(ModelPath, ModelJson, FileSource) || !ModelJson.Json.is_object())
-        return MaterialNames;
+    // glTF sampler minFilter values without a mip component.
+    constexpr int GLTFFilterNearest = 9728;
+    constexpr int GLTFFilterLinear  = 9729;
+    Asset.TextureBaseLevelOnly.resize(Textures->size());
+    for (size_t i = 0; i < Textures->size(); ++i)
+    {
+        const auto& Texture      = (*Textures)[i];
+        const auto  SamplerIndex = Texture.find("sampler");
+        const bool  ValidSampler = SamplerIndex != Texture.end() && SamplerIndex->is_number_unsigned() && SamplerIndex->get<Uint64>() < Samplers->size();
+        if (!ValidSampler)
+            continue;
 
-    const auto MaterialsIt = ModelJson.Json.find("materials");
-    if (MaterialsIt == ModelJson.Json.end() || !MaterialsIt->is_array())
-        return MaterialNames;
+        const auto& Sampler           = (*Samplers)[SamplerIndex->get<size_t>()];
+        const auto  Filter            = Sampler.find("minFilter");
+        const bool  HasFilter         = Filter != Sampler.end();
+        Asset.TextureBaseLevelOnly[i] = HasFilter && (*Filter == GLTFFilterNearest || *Filter == GLTFFilterLinear);
+    }
+}
 
-    const size_t Count = std::min(MaterialNames.size(), MaterialsIt->size());
+// Replaces the default names with the non-empty names authored in the glTF/GLB.
+void LoadRTXPTMaterialNames(const nlohmann::json& ModelJson, RTXPTModelAsset& Asset)
+{
+    const auto MaterialsIt = ModelJson.find("materials");
+    if (MaterialsIt == ModelJson.end() || !MaterialsIt->is_array())
+        return;
+
+    auto&        MaterialNames = Asset.MaterialNames;
+    const size_t Count         = std::min(MaterialNames.size(), MaterialsIt->size());
     for (size_t MatIdx = 0; MatIdx < Count; ++MatIdx)
     {
         const nlohmann::json& MaterialJson = (*MaterialsIt)[MatIdx];
@@ -376,8 +400,22 @@ std::vector<std::string> LoadRTXPTMaterialNames(const std::string& ModelPath, si
         if (!MaterialName.empty())
             MaterialNames[MatIdx] = MaterialName;
     }
+}
 
-    return MaterialNames;
+// Reads the glTF/GLB JSON once for the material names and sampler filters the generic loader drops.
+void LoadRTXPTMaterialMetadata(RTXPTModelAsset& Asset, const RTXPTFileSource& FileSource)
+{
+    auto& MaterialNames = Asset.MaterialNames;
+    MaterialNames.resize(Asset.Model->Materials.size());
+    for (size_t MatIdx = 0; MatIdx < MaterialNames.size(); ++MatIdx)
+        MaterialNames[MatIdx] = "material_" + std::to_string(MatIdx);
+
+    RTXPTJsonLoadResult ModelJson;
+    if (!LoadRTXPTGLTFJsonFile(Asset.ResolvedPath, ModelJson, FileSource) || !ModelJson.Json.is_object())
+        return;
+
+    LoadRTXPTTextureBaseLevelFlags(ModelJson.Json, Asset);
+    LoadRTXPTMaterialNames(ModelJson.Json, Asset);
 }
 
 void AppendSceneCameras(const nlohmann::json& Node, const float4x4& ParentTransform, std::vector<RTXPTSceneCamera>& Cameras)
@@ -900,7 +938,7 @@ bool RTXPTScene::LoadScene(IRenderDevice*               pDevice,
         if (Asset.SceneIndex >= Asset.Model->Scenes.size())
             Asset.SceneIndex = 0;
         Asset.Model->ComputeTransforms(Asset.SceneIndex, Asset.StaticTransforms);
-        Asset.MaterialNames = LoadRTXPTMaterialNames(Asset.ResolvedPath, Asset.Model->Materials.size(), m_FileSource);
+        LoadRTXPTMaterialMetadata(Asset, m_FileSource);
         NewData.ModelAssets.emplace_back(std::move(Asset));
     }
 

@@ -93,6 +93,7 @@ set(SHADERS
     shaders/PathTracer/Utils/MicroRng.hlsli
     shaders/PathTracer/Config.h
     shaders/PathTracer/PathTracerHelpers.hlsli
+    shaders/PathTracer/MaterialTextureFootprint.hlsli
     shaders/PathTracer/PathTracerShared.h
     shaders/PathTracer/PathTracerBridge.hlsli
     shaders/PathTracer/PathTracerCamera.hlsli

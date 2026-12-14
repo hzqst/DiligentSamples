@@ -15,6 +15,7 @@ namespace PathTracer
     }
 
     inline SurfaceData LoadCurrentSurfaceData(BuiltInTriangleIntersectionAttributes Attributes,
+                                              float coneWidth,
                                               out float3 surfaceEmission)
     {
         const float3 rayDir = WorldRayDirection();
@@ -54,6 +55,20 @@ namespace PathTracer
         Bridge::getTriangleVertices(subInstance, PrimitiveIndex(), V0, V1, V2);
 
         const float2 texCoord = Bridge::interpolateTexCoord(V0, V1, V2, Attributes.barycentrics);
+        const float3x3 objectToWorld = (float3x3)ObjectToWorld3x4();
+        const float3   worldEdge1    = mul(objectToWorld, V1.position - V0.position);
+        const float3   worldEdge2    = mul(objectToWorld, V2.position - V0.position);
+        const float2   uvEdge1       = V1.texCoord0 - V0.texCoord0;
+        const float2   uvEdge2       = V2.texCoord0 - V0.texCoord0;
+        const MaterialTextureFootprint coneFootprint = ComputeMaterialFootprint(
+            coneWidth,
+            rayDir,
+            worldEdge1,
+            worldEdge2,
+            uvEdge1,
+            uvEdge2);
+        // The bias only selects the texture level. The physical cone keeps propagating unbiased.
+        const MaterialTextureFootprint footprint = ApplyTextureLODBias(coneFootprint, g_Const.ptConsts.texLODBias);
 
         const float3 geometricNormal = Bridge::computeGeometricNormal(V0, V1, V2);
         frontFacing                  = dot(-rayDir, geometricNormal) >= 0.0;
@@ -93,7 +108,7 @@ namespace PathTracer
             worldNormal = vertexNormal;
 
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
-            Bridge::getTangentNormal(material, texCoord);
+            Bridge::getTangentNormal(material, texCoord, footprint);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
             const float4 worldTangent = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
@@ -115,20 +130,20 @@ namespace PathTracer
         tangent                   = worldTangent.xyz;
         tangentSign               = worldTangent.w;
 
-        const float2 metalRough = Bridge::getMetallicRoughness(material, texCoord);
+        const float2 metalRough = Bridge::getMetallicRoughness(material, texCoord, footprint);
         metallic                = metalRough.x;
         roughness               = metalRough.y;
-        const float4 baseColorWithAlpha = Bridge::getBaseColor(material, texCoord);
+        const float4 baseColorWithAlpha = Bridge::getBaseColor(material, texCoord, footprint);
         baseColor                       = baseColorWithAlpha.rgb;
-        transmissionFactor              = Bridge::getTransmission(material, texCoord);
-        diffuseTransmissionFactor       = Bridge::getDiffuseTransmission(material, texCoord);
+        transmissionFactor              = Bridge::getTransmission(material, texCoord, footprint);
+        diffuseTransmissionFactor       = Bridge::getDiffuseTransmission(material, texCoord, footprint);
         thinSurface                     = Bridge::isThinSurface(material);
         shadowNoLFadeout                = Bridge::loadShadowNoLFadeout(materialID);
         // RTXPT-fork single-sided emissives: only front-facing hits emit (PathTracerBridgeDonut.hlsli), keeping the
         // BSDF-hit emission consistent with the one-sided NEE TriangleLight. A two-sided emitter has a directed light
         // per side, so both faces emit. In working units, as NEE.
         const bool emits = frontFacing || HasTwoSidedEmission(material.flags);
-        surfaceEmission = emits ? Bridge::getEmission(material, texCoord) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
+        surfaceEmission = emits ? Bridge::getEmission(material, texCoord, footprint) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
         // Only the sides NEE can sample carry an emissive light pdf, keeping BSDF/NEE MIS consistent.
         if (!UseApproximateLightMIS() && emits && (material.flags & kMaterialFlagEmissiveAreaLight) != 0u)
         {
@@ -250,11 +265,12 @@ namespace PathTracer
                           BuiltInTriangleIntersectionAttributes Attributes,
                           const WorkingContext workingContext)
     {
-        float3 surfaceEmission;
-        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, surfaceEmission);
         const float3 rayOrigin    = WorldRayOrigin();
         const float3 rayDir       = WorldRayDirection();
         const float  rayTCurrent  = RayTCurrent();
+        float3 surfaceEmission;
+        // The path is still at the ray origin. UpdatePathTravelled commits this segment once below.
+        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(rayTCurrent), surfaceEmission);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);

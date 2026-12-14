@@ -113,7 +113,9 @@ float3 computeTriangleRadiance(MaterialPTData material, float2 uv0, float2 uv1, 
         }
 
         const float2 shortGradient = shortEdge * (2.0 / 3.0);
-        const float2 longGradient  = (longEdge1 + longEdge2) / 3.0;
+        // The other directed edges run to and from the opposite vertex. Their difference
+        // spans twice the median, whereas their sum is just the negated short edge.
+        const float2 longGradient  = (longEdge1 - longEdge2) / 3.0;
         const float2 centerUV      = (uv0 + uv1 + uv2) / 3.0;
 
         const float3 emissiveMask = t_BindlessTextures[NonUniformResourceIndex(material.emissiveTextureIndex)]

@@ -8,11 +8,6 @@ static const float kSpecularRoughnessThreshold = 0.25;
 
 namespace PathTracer
 {
-    inline void UpdatePathTravelledLengthOnly(inout PathState path, const float rayTCurrent)
-    {
-        path.SetSceneLength(min(path.GetSceneLength() + rayTCurrent, kMaxRayTravel));
-    }
-
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS || defined(__INTELLISENSE__)
     // The host passes the previous view unchanged when the camera did not move.
     inline bool DenoisingLayersCameraUnchanged()

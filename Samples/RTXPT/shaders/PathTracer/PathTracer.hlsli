@@ -810,15 +810,13 @@ namespace PathTracer
         return true;
     }
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
+    // FILL restores the distance before the replayed segment. The stable prefix contains only
+    // delta bounces, so it has the original camera spread throughout.
     inline void UpdatePathTravelledLengthOnly(inout PathState path, const float rayTCurrent)
     {
-        const float rayConeSpreadAngle = path.rayCone.getSpreadAngle();
-        path.rayCone = RayCone::make(path.rayCone.getWidth() + rayConeSpreadAngle * rayTCurrent,
-                                     rayConeSpreadAngle);
+        path.rayCone = RayCone::make(path.rayCone.widthAt(rayTCurrent), path.rayCone.getSpreadAngle());
         path.SetSceneLength(min(path.GetSceneLength() + rayTCurrent, kMaxRayTravel));
     }
-#endif
 
     inline void UpdatePathTravelled(inout PathState path,
                                     const float3 rayOrigin,

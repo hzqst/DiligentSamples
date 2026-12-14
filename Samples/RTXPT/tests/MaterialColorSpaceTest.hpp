@@ -1,7 +1,12 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 6;
+constexpr Uint32 ColorSamplesPerMaterial = 10;
+
+static bool IsFinite(const float4& Value)
+{
+    return std::isfinite(Value.x) && std::isfinite(Value.y) && std::isfinite(Value.z) && std::isfinite(Value.w);
+}
 
 static std::vector<float4> SampleColorMaterials(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory, const RTXPTMaterials& Materials, bool Triangle)
 {
@@ -18,7 +23,8 @@ RWStructuredBuffer<float4> Output;
 [numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID)
 {
     MaterialPTData m = t_PTMaterialData[id.x];
-    Output[id.x] = float4(computeTriangleRadiance(m, float2(0,0), float2(4,0), float2(0,4)), 1);
+    // The short edge has no horizontal extent. Only the median can filter the black/white columns.
+    Output[id.x] = float4(computeTriangleRadiance(m, float2(0.25,0.25), float2(0.25,0.31), float2(3.25,0.25)), 1);
 }
 )" :
                                                     R"(
@@ -28,12 +34,37 @@ RWStructuredBuffer<float4> Output;
 {
     MaterialPTData m = Bridge::getMaterial(id.x);
     const uint offset = id.x * COLOR_SAMPLES_PER_MATERIAL;
-    Output[offset + 0] = Bridge::getBaseColor(m, float2(0.5,0.5));
-    Output[offset + 1] = float4(Bridge::getEmission(m, float2(0.5,0.5)), 1);
+    const MaterialTextureFootprint footprint = MakeLevelZeroFootprint();
+    Output[offset + 0] = Bridge::getBaseColor(m, float2(0.5,0.5), footprint);
+    Output[offset + 1] = float4(Bridge::getEmission(m, float2(0.5,0.5), footprint), 1);
     Output[offset + 2] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 0);
     Output[offset + 3] = t_BindlessTextures[NonUniformResourceIndex(m.baseColorTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 1);
     Output[offset + 4] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 1);
-    Output[offset + 5] = float4(Bridge::getMetallicRoughness(m, float2(0.5,0.5)), 0, 1);
+    Output[offset + 5] = float4(Bridge::getMetallicRoughness(m, float2(0.5,0.5), footprint), 0, 1);
+
+    // At the first texel center the unfiltered pattern is black. A full repeat on either axis
+    // selects mip one and its neutral normal must not become an invalid normalized vector.
+    const float2 uv = float2(0.25,0.25);
+    const float3 dir = float3(0,0,-1);
+    const float3 e1 = float3(1,0,0);
+    const float3 e2 = float3(0,1,0);
+    const MaterialTextureFootprint full = ComputeMaterialFootprint(2, dir, e1, e2, e1.xy, e2.xy);
+    m.flags |= kMaterialFlagHasNormalTexture;
+    m.normalTextureIndex = m.metallicRoughnessTextureIndex;
+    Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full), Bridge::getBaseColor(m, uv, full).r);
+    const MaterialTextureFootprint collapsed = ComputeMaterialFootprint(2, dir, e1, e1, e1.xy, e2.xy);
+    Output[offset + 7] = Bridge::getBaseColor(m, uv, collapsed);
+    const MaterialTextureFootprint grazing = ComputeMaterialFootprint(1, e1, e1, e2, e1.xy, e2.xy);
+    Output[offset + 8] = float4(grazing.dx, grazing.dy);
+
+    // A bias of -3 moves the full-repeat footprint below level zero, back to the black texel. Half a repeat
+    // of transmission offset moves the same texel center onto the white column at level zero.
+    const MaterialTextureFootprint biased = ApplyTextureLODBias(full, -3.0);
+    m.flags |= kMaterialFlagHasTransmissionTexture;
+    m.transmissionFactor = 1;
+    m.transmissionTextureIndex = m.metallicRoughnessTextureIndex;
+    m.transmissionUV.U.z = 0.5;
+    Output[offset + 9] = float4(Bridge::getBaseColor(m, uv, biased).r, Bridge::getTransmission(m, uv, footprint), 0, 1);
 }
 )");
     ShaderCreateInfo  ShaderCI;
@@ -108,9 +139,10 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
     Model["textures"]                 = {{{"source", 0}}, {{"source", 1}}};
     Model["materials"]                = nlohmann::json::array();
     constexpr Uint32 FixtureMaterials = 4;
+    constexpr Uint32 PatternMaterial  = 1; // The only material that samples the black/white pattern.
     for (Uint32 i = 0; i < FixtureMaterials; ++i)
     {
-        const Uint32 Texture = i == 1 ? 1 : 0;
+        const Uint32 Texture = i == PatternMaterial ? 1 : 0;
         Model["materials"].push_back({{"name", "color" + std::to_string(i)},
                                       {"pbrMetallicRoughness", {{"baseColorTexture", {{"index", Texture}}}, {"metallicRoughnessTexture", {{"index", Texture}}}, {"baseColorFactor", {0.5, 0.25, 0.125, 0.5}}, {"metallicFactor", 0.75}, {"roughnessFactor", 0.25}}},
                                       {"emissiveTexture", {{"index", Texture}}},
@@ -142,8 +174,8 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
     };
     for (Uint32 i = 0; i < FixtureMaterials; ++i)
     {
-        const float Color = i == 1 ? 0.5f : i == 3 ? EncodedGray : LinearGray;
-        const float Data  = i == 1 ? 0.5f : EncodedGray;
+        const float Color = i == PatternMaterial ? 0.5f : i == 3 ? EncodedGray : LinearGray;
+        const float Data  = i == PatternMaterial ? 0.5f : EncodedGray;
         const auto* S     = &Samples[i * ColorSamplesPerMaterial];
         Near(Color * 0.5f, S[0].x, "base color " + std::to_string(i));
         Near(Color * 0.25f, S[0].y, "base color green");
@@ -159,6 +191,23 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
         Near(Color, S[3].x, "color mip");
         Near(EncodedGray, S[3].w, "color mip alpha");
         Near(Data, S[4].x, "data mip");
+        if (i == PatternMaterial)
+        {
+            Near(1.0f, S[6].z, "neutral normal at the filtered mip");
+            Near(0.25f, S[6].w, "filtered color at a black texel");
+            Near(0.0f, S[7].x, "collapsed triangle falls back to level zero");
+            // At grazing incidence the short axis keeps the cone width and the long axis stretches by
+            // 1 / minIncidentCosine. Keep in sync with ComputeMaterialFootprint in MaterialTextureFootprint.hlsli.
+            constexpr float GrazingStretch          = 1e4f;
+            constexpr float GrazingRelativeAccuracy = 1e-3f;
+            Require(IsFinite(S[8]), "finite grazing gradients");
+            Near(0.0f, S[8].x, "grazing short axis has no U extent");
+            Near(1.0f, S[8].y, "grazing short axis keeps the cone width");
+            Require(std::abs(GrazingStretch - S[8].z) < GrazingStretch * GrazingRelativeAccuracy, "grazing long axis stretches by the incidence limit");
+            Near(0.0f, S[8].w, "grazing long axis has no V extent");
+            Near(0.0f, S[9].x, "negative LOD bias returns to level zero");
+            Near(1.0f, S[9].y, "transmission applies its UV transform");
+        }
         // External material factors are independently authored and covered by the file-source test.
         if (i < 2)
         {
