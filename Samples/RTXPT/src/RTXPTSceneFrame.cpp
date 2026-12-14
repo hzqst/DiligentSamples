@@ -673,6 +673,15 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
+    // Grows the material rows to Capacity, and drops the buffer of the smaller table. The rows are backed before the
+    // allocator exposes them, so a throwing growth leaves no row without data.
+    void GrowMaterialRows(Uint32 Capacity)
+    {
+        MaterialData.resize(Capacity);
+        MaterialRows.Grow(Capacity);
+        MaterialBuffer.Release();
+    }
+
     RTXPTErrorCode MakeMaterialResident(const std::shared_ptr<const RTXPTMaterialAsset>& pAsset, const MaterialResidency*& pResidency, bool& BindingsChanged)
     {
         auto It = Materials.find(pAsset->AssetId);
@@ -686,10 +695,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Residency.Asset = pAsset;
         if (!MaterialRows.Allocate(1, Residency.Row))
         {
-            const Uint32 Capacity = NextCapacity(MaterialRows.GetCapacity(), MaterialRows.GetCapacity() + 1u, kMinMaterialRows);
-            MaterialData.resize(Capacity); // Before the allocator exposes the rows it backs.
-            MaterialRows.Grow(Capacity);
-            MaterialBuffer.Release();
+            GrowMaterialRows(NextCapacity(MaterialRows.GetCapacity(), MaterialRows.GetCapacity() + 1u, kMinMaterialRows));
             MaterialRows.Allocate(1, Residency.Row);
         }
 
@@ -1121,10 +1127,7 @@ struct RTXPTSceneFrameBuilder::Impl
     bool UploadMaterials(IDeviceContext* pContext, bool& BindingsChanged)
     {
         if (MaterialData.empty())
-        {
-            MaterialRows.Grow(kMinMaterialRows);
-            MaterialData.resize(kMinMaterialRows);
-        }
+            GrowMaterialRows(kMinMaterialRows);
         if (!MaterialBuffer)
         {
             BufferDesc Desc = MakeBufferDesc("RTXPT scene material buffer", MaterialData.size() * sizeof(MaterialPTData), BIND_SHADER_RESOURCE,
