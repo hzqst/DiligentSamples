@@ -11,6 +11,11 @@ struct MaterialTextureFootprint
     float2 dy;
 };
 
+MaterialTextureFootprint MakeLevelZeroFootprint()
+{
+    return (MaterialTextureFootprint)0;
+}
+
 float2 TransformMaterialGradient(MaterialUVTransform transform, float2 gradient)
 {
     return float2(dot(transform.U.xy, gradient), dot(transform.V.xy, gradient));
@@ -22,26 +27,28 @@ float2 TransformMaterialGradient(MaterialUVTransform transform, float2 gradient)
 MaterialTextureFootprint ComputeMaterialFootprint(float coneWidth, float3 rayDir,
                                                  float3 e1, float3 e2, float2 uv1, float2 uv2)
 {
-    MaterialTextureFootprint result = (MaterialTextureFootprint)0;
+    MaterialTextureFootprint result = MakeLevelZeroFootprint();
 #if RTXPT_ENABLE_RAY_CONE_TEXTURE_LOD
     const float minSinAngleSq = 1e-12;
     const float minIncidentCosine = 1e-4;
-    const float3 g = cross(e1, e2);
-    const float areaSq = dot(g, g);
+    const float3 scaledNormal = cross(e1, e2);
+    const float areaSq = dot(scaledNormal, scaledNormal);
     const float edgeProduct = dot(e1, e1) * dot(e2, e2);
-    if (!(coneWidth > 0.0 && areaSq > minSinAngleSq * edgeProduct) || !isfinite(areaSq))
+    // Comparisons with NaN are false, so a NaN width or area also falls back to level zero.
+    const bool validFootprint = coneWidth > 0.0 && areaSq > minSinAngleSq * edgeProduct && isfinite(areaSq);
+    if (!validFootprint)
         return result;
 
-    const float3 n = g * rsqrt(areaSq);
-    const float3 side = cross(n, rayDir);
+    const float3 normal = scaledNormal * rsqrt(areaSq);
+    const float3 side = cross(normal, rayDir);
     const float3 tangent = dot(side, side) > minSinAngleSq ? normalize(side) : normalize(e1);
     const float3 dx = tangent * coneWidth;
-    const float3 dy = cross(tangent, n) * (coneWidth / max(abs(dot(n, rayDir)), minIncidentCosine));
+    const float3 dy = cross(tangent, normal) * (coneWidth / max(abs(dot(normal, rayDir)), minIncidentCosine));
 
-    const float3 b1 = cross(e2, g) / areaSq;
-    const float3 b2 = cross(g, e1) / areaSq;
-    result.dx = uv1 * dot(b1, dx) + uv2 * dot(b2, dx);
-    result.dy = uv1 * dot(b1, dy) + uv2 * dot(b2, dy);
+    const float3 dualEdge1 = cross(e2, scaledNormal) / areaSq;
+    const float3 dualEdge2 = cross(scaledNormal, e1) / areaSq;
+    result.dx = uv1 * dot(dualEdge1, dx) + uv2 * dot(dualEdge2, dx);
+    result.dy = uv1 * dot(dualEdge1, dy) + uv2 * dot(dualEdge2, dy);
 #endif
     return result;
 }

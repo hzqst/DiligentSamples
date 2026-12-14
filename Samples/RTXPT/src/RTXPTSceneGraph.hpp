@@ -40,7 +40,7 @@ struct RTXPTModelAsset
     Uint32                       IndexCount       = 0;
     GLTF::ModelTransforms        StaticTransforms;
     std::vector<std::string>     MaterialNames;
-    std::vector<bool>            BaseLevelOnly; // Indexed by glTF texture, not by source image.
+    std::vector<bool>            TextureBaseLevelOnly; // Indexed by glTF texture, not by source image.
     std::vector<Uint32>          MaterialRemap;
     std::vector<Uint32>          TextureRemap;
 };

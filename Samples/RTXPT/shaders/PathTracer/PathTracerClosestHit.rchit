@@ -56,10 +56,17 @@ namespace PathTracer
 
         const float2 texCoord = Bridge::interpolateTexCoord(V0, V1, V2, Attributes.barycentrics);
         const float3x3 objectToWorld = (float3x3)ObjectToWorld3x4();
+        const float3   worldEdge1    = mul(objectToWorld, V1.position - V0.position);
+        const float3   worldEdge2    = mul(objectToWorld, V2.position - V0.position);
+        const float2   uvEdge1       = V1.texCoord0 - V0.texCoord0;
+        const float2   uvEdge2       = V2.texCoord0 - V0.texCoord0;
         const MaterialTextureFootprint footprint = ComputeMaterialFootprint(
-            coneWidth, rayDir,
-            mul(objectToWorld, V1.position - V0.position), mul(objectToWorld, V2.position - V0.position),
-            V1.texCoord0 - V0.texCoord0, V2.texCoord0 - V0.texCoord0);
+            coneWidth,
+            rayDir,
+            worldEdge1,
+            worldEdge2,
+            uvEdge1,
+            uvEdge2);
 
         const float3 geometricNormal = Bridge::computeGeometricNormal(V0, V1, V2);
         frontFacing                  = dot(-rayDir, geometricNormal) >= 0.0;
@@ -256,12 +263,12 @@ namespace PathTracer
                           BuiltInTriangleIntersectionAttributes Attributes,
                           const WorkingContext workingContext)
     {
-        float3 surfaceEmission;
-        // The path is still at the ray origin. UpdatePathTravelled commits this segment once below.
-        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(RayTCurrent()), surfaceEmission);
         const float3 rayOrigin    = WorldRayOrigin();
         const float3 rayDir       = WorldRayDirection();
         const float  rayTCurrent  = RayTCurrent();
+        float3 surfaceEmission;
+        // The path is still at the ray origin. UpdatePathTravelled commits this segment once below.
+        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(rayTCurrent), surfaceEmission);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);

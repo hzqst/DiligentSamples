@@ -3,6 +3,11 @@
 
 constexpr Uint32 ColorSamplesPerMaterial = 9;
 
+static bool IsFinite(const float4& Value)
+{
+    return std::isfinite(Value.x) && std::isfinite(Value.y) && std::isfinite(Value.z) && std::isfinite(Value.w);
+}
+
 static std::vector<float4> SampleColorMaterials(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory, const RTXPTMaterials& Materials, bool Triangle)
 {
     const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
@@ -29,7 +34,7 @@ RWStructuredBuffer<float4> Output;
 {
     MaterialPTData m = Bridge::getMaterial(id.x);
     const uint offset = id.x * COLOR_SAMPLES_PER_MATERIAL;
-    const MaterialTextureFootprint footprint = (MaterialTextureFootprint)0;
+    const MaterialTextureFootprint footprint = MakeLevelZeroFootprint();
     Output[offset + 0] = Bridge::getBaseColor(m, float2(0.5,0.5), footprint);
     Output[offset + 1] = float4(Bridge::getEmission(m, float2(0.5,0.5), footprint), 1);
     Output[offset + 2] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 0);
@@ -125,9 +130,10 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
     Model["textures"]                 = {{{"source", 0}}, {{"source", 1}}};
     Model["materials"]                = nlohmann::json::array();
     constexpr Uint32 FixtureMaterials = 4;
+    constexpr Uint32 PatternMaterial  = 1; // The only material that samples the black/white pattern.
     for (Uint32 i = 0; i < FixtureMaterials; ++i)
     {
-        const Uint32 Texture = i == 1 ? 1 : 0;
+        const Uint32 Texture = i == PatternMaterial ? 1 : 0;
         Model["materials"].push_back({{"name", "color" + std::to_string(i)},
                                       {"pbrMetallicRoughness", {{"baseColorTexture", {{"index", Texture}}}, {"metallicRoughnessTexture", {{"index", Texture}}}, {"baseColorFactor", {0.5, 0.25, 0.125, 0.5}}, {"metallicFactor", 0.75}, {"roughnessFactor", 0.25}}},
                                       {"emissiveTexture", {{"index", Texture}}},
@@ -159,8 +165,8 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
     };
     for (Uint32 i = 0; i < FixtureMaterials; ++i)
     {
-        const float Color = i == 1 ? 0.5f : i == 3 ? EncodedGray : LinearGray;
-        const float Data  = i == 1 ? 0.5f : EncodedGray;
+        const float Color = i == PatternMaterial ? 0.5f : i == 3 ? EncodedGray : LinearGray;
+        const float Data  = i == PatternMaterial ? 0.5f : EncodedGray;
         const auto* S     = &Samples[i * ColorSamplesPerMaterial];
         Near(Color * 0.5f, S[0].x, "base color " + std::to_string(i));
         Near(Color * 0.25f, S[0].y, "base color green");
@@ -176,12 +182,12 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
         Near(Color, S[3].x, "color mip");
         Near(EncodedGray, S[3].w, "color mip alpha");
         Near(Data, S[4].x, "data mip");
-        if (i == 1)
+        if (i == PatternMaterial)
         {
             Near(1.0f, S[6].z, "neutral normal at the filtered mip");
             Near(0.25f, S[6].w, "filtered color at a black texel");
             Near(0.0f, S[7].x, "collapsed triangle falls back to level zero");
-            Require(std::isfinite(S[8].x) && std::isfinite(S[8].y) && std::isfinite(S[8].z) && std::isfinite(S[8].w), "finite grazing gradients");
+            Require(IsFinite(S[8]), "finite grazing gradients");
         }
         // External material factors are independently authored and covered by the file-source test.
         if (i < 2)

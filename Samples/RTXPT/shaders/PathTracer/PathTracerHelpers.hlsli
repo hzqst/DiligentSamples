@@ -244,9 +244,8 @@ struct RayCone
     static RayCone make(float width, float spreadAngle)
     {
         // Long paths and the miss distance can exceed the finite range of the packed payload.
-        const float maxHalf = 65504.0;
-        width = isfinite(width) ? clamp(width, 0.0, maxHalf) : 0.0;
-        spreadAngle = isfinite(spreadAngle) ? clamp(spreadAngle, 0.0, maxHalf) : 0.0;
+        width = isfinite(width) ? clamp(width, 0.0, HLF_MAX) : 0.0;
+        spreadAngle = isfinite(spreadAngle) ? clamp(spreadAngle, 0.0, HLF_MAX) : 0.0;
         RayCone cone;
         cone.widthSpreadAngleFP16 = (f32tof16(width) << 16) | f32tof16(spreadAngle);
         return cone;

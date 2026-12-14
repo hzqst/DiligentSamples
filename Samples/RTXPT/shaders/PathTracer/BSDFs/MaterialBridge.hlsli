@@ -26,7 +26,8 @@ namespace Bridge
 
     float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv, MaterialTextureFootprint footprint)
     {
-        const float3 coord = float3(all(isfinite(uv)) ? uv : float2(0.0, 0.0), slice);
+        const float2 safeUV = all(isfinite(uv)) ? uv : float2(0.0, 0.0);
+        const float3 coord  = float3(safeUV, slice);
 #if RTXPT_ENABLE_RAY_CONE_TEXTURE_LOD
         // Each array view supplies its own dimensions and mip range. The slice is not a derivative.
         const float4 gradients = float4(footprint.dx, footprint.dy);
@@ -65,7 +66,7 @@ namespace Bridge
     {
         float alpha = 1.0;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, (MaterialTextureFootprint)0, material.baseColorUV).a;
+            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, MakeLevelZeroFootprint(), material.baseColorUV).a;
         return MaterialCoverage(material, alpha);
     }
 
@@ -83,22 +84,25 @@ namespace Bridge
         return float2(metallic, roughness);
     }
 
+    static const float3 kNeutralTangentNormal = float3(0.0, 0.0, 1.0);
+
     // Tangent-space normal unpacked to [-1, 1] with NormalScale applied to xy. Returns (0,0,1) when there is no
     // normal map, which the caller treats as "no perturbation".
     float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
-            return float3(0.0, 0.0, 1.0);
+            return kNeutralTangentNormal;
 
         float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, uv, footprint, material.normalUV).xyz * 2.0 - 1.0;
         // Opposing normals can cancel in a mip. Both 127 and 128 encode zero within half
         // an RGBA8 step per channel. Reject that residual before applying normalScale.
         const float normalStep = 2.0 / 255.0;
         if (dot(n, n) <= normalStep * normalStep)
-            return float3(0.0, 0.0, 1.0);
+            return kNeutralTangentNormal;
         n.xy *= material.normalScale;
-        const float lenSq = dot(n, n);
-        return isfinite(lenSq) && lenSq > 1e-8 ? n * rsqrt(lenSq) : float3(0.0, 0.0, 1.0);
+        const float minScaledLengthSq = 1e-8;
+        const float lenSq             = dot(n, n);
+        return isfinite(lenSq) && lenSq > minScaledLengthSq ? n * rsqrt(lenSq) : kNeutralTangentNormal;
     }
 
     float getTransmission(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)

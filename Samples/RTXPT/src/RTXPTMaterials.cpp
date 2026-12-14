@@ -49,6 +49,9 @@ namespace
 {
 
 constexpr Uint32 InvalidTextureIndex = ~Uint32{0};
+// Texture view mip counts. Zero selects every level from the most detailed one.
+constexpr Uint32 AllMipLevels     = 0;
+constexpr Uint32 BaseMipLevelOnly = 1;
 
 bool HasNonZeroEmission(const float3& Emission)
 {
@@ -65,7 +68,10 @@ bool RTXPTMaterialHasTransmission(const GLTF::Material&         Material,
     return GltfTransmission || ExtensionTransmission;
 }
 
-RefCntAutoPtr<ITextureView> CreateMaterialTextureView(ITexture* pTexture, TEXTURE_FORMAT Format = TEX_FORMAT_UNKNOWN, TEXTURE_VIEW_FLAGS Flags = TEXTURE_VIEW_FLAG_NONE, Uint32 MipLevels = 0)
+RefCntAutoPtr<ITextureView> CreateMaterialTextureView(ITexture*          pTexture,
+                                                      TEXTURE_FORMAT     Format    = TEX_FORMAT_UNKNOWN,
+                                                      TEXTURE_VIEW_FLAGS Flags     = TEXTURE_VIEW_FLAG_NONE,
+                                                      Uint32             MipLevels = AllMipLevels)
 {
     if (pTexture == nullptr)
         return {};
@@ -86,7 +92,12 @@ RefCntAutoPtr<ITextureView> CreateMaterialTextureView(ITexture* pTexture, TEXTUR
 // texture: data slots (and other renderers using the model) still need its linear mip chain. Copy mip 0
 // to a color resource and generate through an sRGB view, which filters RGB in linear light and alpha
 // as linear coverage. Compressed mip chains are authored offline and are preserved verbatim.
-RefCntAutoPtr<ITextureView> CreateGLTFMaterialTextureView(IRenderDevice* pDevice, IDeviceContext* pContext, ITexture* pTexture, bool SRGB, bool BaseLevelOnly = false)
+// MipLevels limits the view to the leading levels; BaseMipLevelOnly serves non-mipmapped samplers.
+RefCntAutoPtr<ITextureView> CreateGLTFMaterialTextureView(IRenderDevice*  pDevice,
+                                                          IDeviceContext* pContext,
+                                                          ITexture*       pTexture,
+                                                          bool            SRGB,
+                                                          Uint32          MipLevels = AllMipLevels)
 {
     if (!pTexture)
         return {};
@@ -100,16 +111,17 @@ RefCntAutoPtr<ITextureView> CreateGLTFMaterialTextureView(IRenderDevice* pDevice
         return {};
     }
 
-    const bool Compressed     = GetTextureFormatAttribs(SourceDesc.Format).ComponentType == COMPONENT_TYPE_COMPRESSED;
-    const bool RegenerateMips = !BaseLevelOnly && SRGB != IsSRGBFormat(SourceDesc.Format) && !Compressed && SourceDesc.MipLevels > 1;
-    const bool CompatibleView = SourceDesc.Format == ViewFormat || GetTextureFormatAttribs(SourceDesc.Format).IsTypeless;
+    const Uint32 ViewMipLevels  = MipLevels == AllMipLevels ? SourceDesc.MipLevels : MipLevels;
+    const bool   Compressed     = GetTextureFormatAttribs(SourceDesc.Format).ComponentType == COMPONENT_TYPE_COMPRESSED;
+    const bool   RegenerateMips = SRGB != IsSRGBFormat(SourceDesc.Format) && !Compressed && ViewMipLevels > 1;
+    const bool   CompatibleView = SourceDesc.Format == ViewFormat || GetTextureFormatAttribs(SourceDesc.Format).IsTypeless;
     if (CompatibleView && !RegenerateMips)
-        return CreateMaterialTextureView(pTexture, ViewFormat, TEXTURE_VIEW_FLAG_NONE, BaseLevelOnly ? 1 : 0);
+        return CreateMaterialTextureView(pTexture, ViewFormat, TEXTURE_VIEW_FLAG_NONE, MipLevels);
 
     TextureDesc Desc          = SourceDesc;
     Desc.Name                 = SRGB ? "RTXPT glTF color texture" : "RTXPT glTF data texture";
     Desc.Format               = ViewFormat;
-    Desc.MipLevels            = BaseLevelOnly ? 1 : SourceDesc.MipLevels;
+    Desc.MipLevels            = ViewMipLevels;
     Desc.Usage                = USAGE_DEFAULT;
     Desc.CPUAccessFlags       = CPU_ACCESS_NONE;
     Desc.BindFlags            = BIND_SHADER_RESOURCE;
@@ -143,7 +155,7 @@ RefCntAutoPtr<ITextureView> CreateGLTFMaterialTextureView(IRenderDevice* pDevice
 }
 
 // glTF uses a row-vector UV product. The shader takes the dot product with each output row.
-RTXPTMaterialUVTransform GetMaterialUV(const GLTF::Material& Material, Uint32 Attribute)
+RTXPTMaterialUVTransform GetMaterialUVTransform(const GLTF::Material& Material, Uint32 Attribute)
 {
     const auto& Attribs = Material.GetTextureAttrib(Attribute).ShaderAttribs;
     const auto& Matrix  = Attribs.UVScaleAndRotation;
@@ -167,7 +179,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         Data.flags |= kMaterialFlag_HasBaseColorTexture;
         Data.baseColorTextureIndex = static_cast<Uint32>(BaseColorTextureId);
         Data.baseColorTextureSlice = Material.GetTextureAttrib(GLTF::DefaultBaseColorTextureAttribId).ShaderAttribs.TextureSlice;
-        Data.baseColorUV           = GetMaterialUV(Material, GLTF::DefaultBaseColorTextureAttribId);
+        Data.baseColorUV           = GetMaterialUVTransform(Material, GLTF::DefaultBaseColorTextureAttribId);
     }
 
     const int EmissiveTextureId = Material.GetTextureId(GLTF::DefaultEmissiveTextureAttribId);
@@ -176,7 +188,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         Data.flags |= kMaterialFlag_HasEmissiveTexture;
         Data.emissiveTextureIndex = static_cast<Uint32>(EmissiveTextureId);
         Data.emissiveTextureSlice = Material.GetTextureAttrib(GLTF::DefaultEmissiveTextureAttribId).ShaderAttribs.TextureSlice;
-        Data.emissiveUV           = GetMaterialUV(Material, GLTF::DefaultEmissiveTextureAttribId);
+        Data.emissiveUV           = GetMaterialUVTransform(Material, GLTF::DefaultEmissiveTextureAttribId);
     }
 
     const int MetallicRoughnessTextureId = Material.GetTextureId(GLTF::DefaultMetallicRoughnessTextureAttribId);
@@ -185,7 +197,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         Data.flags |= kMaterialFlag_HasMetallicRoughnessTexture;
         Data.metallicRoughnessTextureIndex = static_cast<Uint32>(MetallicRoughnessTextureId);
         Data.metallicRoughnessTextureSlice = Material.GetTextureAttrib(GLTF::DefaultMetallicRoughnessTextureAttribId).ShaderAttribs.TextureSlice;
-        Data.metallicRoughnessUV           = GetMaterialUV(Material, GLTF::DefaultMetallicRoughnessTextureAttribId);
+        Data.metallicRoughnessUV           = GetMaterialUVTransform(Material, GLTF::DefaultMetallicRoughnessTextureAttribId);
     }
 
     const int NormalTextureId = Material.GetTextureId(GLTF::DefaultNormalTextureAttribId);
@@ -194,7 +206,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         Data.flags |= kMaterialFlag_HasNormalTexture;
         Data.normalTextureIndex = static_cast<Uint32>(NormalTextureId);
         Data.normalTextureSlice = Material.GetTextureAttrib(GLTF::DefaultNormalTextureAttribId).ShaderAttribs.TextureSlice;
-        Data.normalUV           = GetMaterialUV(Material, GLTF::DefaultNormalTextureAttribId);
+        Data.normalUV           = GetMaterialUVTransform(Material, GLTF::DefaultNormalTextureAttribId);
     }
 
     Data.ior = 1.5f;
@@ -490,8 +502,9 @@ bool RTXPTMaterials::AppendTextureViews(IRenderDevice* pDevice, IDeviceContext* 
     for (Uint32 i = 0; i < ModelTextureCount; ++i)
     {
         const auto Append = [&](bool SRGB, std::vector<Uint32>& Remap) {
-            const bool BaseLevelOnly = i < Asset.BaseLevelOnly.size() && Asset.BaseLevelOnly[i];
-            auto       pSRV          = CreateGLTFMaterialTextureView(pDevice, pContext, Model.GetTexture(i), SRGB, BaseLevelOnly);
+            const bool   BaseLevelOnly = i < Asset.TextureBaseLevelOnly.size() && Asset.TextureBaseLevelOnly[i];
+            const Uint32 MipLevels     = BaseLevelOnly ? BaseMipLevelOnly : AllMipLevels;
+            auto         pSRV          = CreateGLTFMaterialTextureView(pDevice, pContext, Model.GetTexture(i), SRGB, MipLevels);
             if (!pSRV)
                 return false;
             Remap[i] = static_cast<Uint32>(m_TextureBindings.size());
