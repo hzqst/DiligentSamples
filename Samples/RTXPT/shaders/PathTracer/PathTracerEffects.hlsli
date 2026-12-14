@@ -36,6 +36,13 @@ namespace PathTracer
     // A texel with less alpha emits nothing (RTXPTSceneEffectDesc).
     static const float kEffectAlphaCutoff = 0.001;
 
+    // Moves color toward the curve 4x^3 - 5.2x^2 + 2.2x by blendShift, from 0 to 1 (RTXPTSceneEffectDesc::BlendShift).
+    float3 ApplyEffectBlendShift(const float3 color, const float blendShift)
+    {
+        const float3 shifted = color * (2.2 + color * (4.0 * color - 5.2));
+        return lerp(color, shifted, blendShift);
+    }
+
     // The radiance, in working units, that effect emits at uv of its texture.
     float3 EvalEffectEmission(const EffectData effect, const float2 uv)
     {
@@ -46,9 +53,8 @@ namespace PathTracer
                                                   material.baseColorTextureSlice, saturate(uv), MakeLevelZeroFootprint(), material.baseColorUV);
         if (texel.a < kEffectAlphaCutoff)
             return float3(0.0, 0.0, 0.0);
-        const float3 color   = effect.color * pow(max(texel.rgb, 0.0), effect.textureGamma);
-        const float3 shifted = color * (2.2 + color * (4.0 * color - 5.2));
-        return lerp(color, shifted, effect.blendShift) * (effect.emissionScale * g_Const.ptConsts.radianceScale);
+        const float3 color = effect.color * pow(max(texel.rgb, 0.0), effect.textureGamma);
+        return ApplyEffectBlendShift(color, effect.blendShift) * (effect.emissionScale * g_Const.ptConsts.radianceScale);
     }
 
     // The radiance of the effects the view sees along ray from ray.TMin to hitT, times thp. Every effect the segment

@@ -60,18 +60,21 @@ struct RTXPTSceneFrameStats
     // Builds of the effect TLAS, which a Prepare skips when the effects did not change.
     Uint64 EffectTLASBuildCount = 0;
 
-    Uint32 InstanceCount                 = 0;
-    Uint32 SubInstanceCount              = 0;
-    Uint32 ResidentGeometryCount         = 0;
-    Uint32 ResidentMaterialCount         = 0;
-    Uint32 BLASCount                     = 0;
-    Uint32 SkinnedInstanceCount          = 0;
-    Uint32 TextureCount                  = 0;
-    Uint32 TextureCapacity               = 0;
-    Uint32 SamplerCount                  = 0; // Includes the permanent default sampler.
-    Uint32 SamplerCapacity               = 0;
-    Uint32 EmissiveTriangleCount         = 0;
+    Uint32 InstanceCount         = 0;
+    Uint32 SubInstanceCount      = 0;
+    Uint32 ResidentGeometryCount = 0;
+    Uint32 ResidentMaterialCount = 0;
+    Uint32 BLASCount             = 0;
+    Uint32 SkinnedInstanceCount  = 0;
+    Uint32 TextureCount          = 0;
+    Uint32 TextureCapacity       = 0;
+    Uint32 SamplerCount          = 0; // Includes the permanent default sampler.
+    Uint32 SamplerCapacity       = 0;
+    Uint32 EmissiveTriangleCount = 0;
+    // The effects traced, and those left out because their materials did not fit in the bindless table. Views that
+    // see an effect left out do not reset their history when it shows again.
     Uint32 EffectCount                   = 0;
+    Uint32 DroppedEffectCount            = 0;
     Uint32 ValidPreviousRigidInstances   = 0;
     Uint32 ValidPreviousSkinnedInstances = 0;
     Uint32 InvalidHistoryInstances       = 0;
@@ -117,6 +120,7 @@ struct RTXPTSceneFrame
     // The effects of the snapshot (RTXPTSceneSnapshot::Effects) on a device that supports them
     // (IsRTXPTEffectsSupported), null on another one: the TLAS of one instance per effect, its mask the effect's and its
     // instance ID the index of its record (RTXPTEffectData) in pEffectBuffer, and EffectMask, the union of the masks.
+    // Effects whose materials do not fit in the bindless table are left out (RTXPTSceneFrameStats::DroppedEffectCount).
     // Both objects are bound even without effects. The TLAS binds no hit groups: only inline rays trace it.
     ITopLevelAS* pEffectTLAS   = nullptr;
     IBuffer*     pEffectBuffer = nullptr;

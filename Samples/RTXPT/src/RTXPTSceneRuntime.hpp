@@ -384,6 +384,10 @@ struct RTXPTMaterialAsset
 // The number of view bits of an effect mask (RTXPTSceneEffectDesc::Mask).
 constexpr Uint32 kRTXPTEffectMaskBitCount = 8;
 
+// The most effects a scene holds (RTXPTSceneRuntime::SetEffects). It bounds the effect TLAS and its records, far below
+// the effects the 24-bit instance ID of the TLAS could index.
+constexpr Uint32 kRTXPTMaxSceneEffects = 1u << 16;
+
 // An emitter that views see in front of the scene without being part of it (see RTXPTSceneRuntime::SetEffects): the
 // two-sided parallelogram Origin + u * Right + v * Up, for u and v from 0 to 1, showing the base color texture of
 // Material at texture coordinates (u, 1 - v). A texel whose alpha is below 0.001 shows nothing; another one emits, in
@@ -501,7 +505,8 @@ public:
     RTXPTSceneResult SetLights(const RTXPTSceneLight* pLights, Uint32 LightCount);
     // Replaces the effects (see RTXPTSceneEffectDesc). It is not a content change: only the revisions of the mask bits
     // whose effects change advance (RTXPTSceneSnapshot::EffectRevisions), and the views that see those effects follow
-    // them (see RTXPTEmbeddedView::Render). The materials of the effects stay resident while they are shown.
+    // them (see RTXPTEmbeddedView::Render). The materials of the effects stay resident while they are shown. At most
+    // kRTXPTMaxSceneEffects.
     RTXPTSceneResult SetEffects(const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount);
     RTXPTSceneResult CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot);
     void             CancelUpdate();

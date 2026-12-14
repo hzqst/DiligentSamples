@@ -29,8 +29,6 @@ constexpr Uint32 kMaxJoints           = 1u << 16;
 constexpr Uint32 kMaxMaterialTextures = 64;
 constexpr Uint32 kMaxInstances        = 1u << 22;
 constexpr Uint32 kMaxLights           = 1u << 20;
-// The effect TLAS carries the index of an effect in the 24-bit instance ID of its instance.
-constexpr Uint32 kMaxEffects = 1u << 16;
 // The smallest blend shift and the largest (RTXPTSceneEffectDesc::BlendShift).
 constexpr float kMinEffectBlendShift = 0.0f;
 constexpr float kMaxEffectBlendShift = 1.0f;
@@ -958,12 +956,13 @@ bool IsRTXPTSceneEffectValid(const RTXPTSceneEffectDesc& Desc)
     const auto IsFinite3 = [](const float3& Vector) {
         return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z);
     };
-    const float3 Normal = cross(Desc.Right, Desc.Up);
-    return IsFinite3(Desc.Origin) && IsFinite3(Desc.Right) && IsFinite3(Desc.Up) && IsFinite3(Normal) && dot(Normal, Normal) > 0.0f &&
-        IsFinite3(Desc.Color) && Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f &&
-        IsFinite(Desc.TextureGamma) && Desc.TextureGamma > 0.0f &&
-        IsFinite(Desc.BlendShift) && Desc.BlendShift >= kMinEffectBlendShift && Desc.BlendShift <= kMaxEffectBlendShift &&
-        IsFinite(Desc.EmissionScale) && Desc.EmissionScale >= 0.0f;
+    const float3 Normal           = cross(Desc.Right, Desc.Up);
+    const bool   bSpansArea       = IsFinite3(Desc.Origin) && IsFinite3(Desc.Right) && IsFinite3(Desc.Up) && IsFinite3(Normal) && dot(Normal, Normal) > 0.0f;
+    const bool   bColorValid      = IsFinite3(Desc.Color) && Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
+    const bool   bGammaValid      = IsFinite(Desc.TextureGamma) && Desc.TextureGamma > 0.0f;
+    const bool   bBlendShiftValid = IsFinite(Desc.BlendShift) && Desc.BlendShift >= kMinEffectBlendShift && Desc.BlendShift <= kMaxEffectBlendShift;
+    const bool   bEmissionValid   = IsFinite(Desc.EmissionScale) && Desc.EmissionScale >= 0.0f;
+    return bSpansArea && bColorValid && bGammaValid && bBlendShiftValid && bEmissionValid;
 }
 
 static bool IsSameEffect(const RTXPTSceneEffect& Effect, const RTXPTSceneEffectDesc& Desc, const RTXPTMaterialAsset* pMaterial)
@@ -1000,7 +999,7 @@ RTXPTSceneResult RTXPTSceneRuntime::SetEffects(const RTXPTSceneEffectDesc* pEffe
         return RTXPTSceneResult::InvalidState;
     if (EffectCount > 0 && pEffects == nullptr)
         return RTXPTSceneResult::InvalidArgument;
-    if (EffectCount > kMaxEffects)
+    if (EffectCount > kRTXPTMaxSceneEffects)
         return RTXPTSceneResult::LimitExceeded;
     for (Uint32 i = 0; i < EffectCount; ++i)
     {

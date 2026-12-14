@@ -48,6 +48,7 @@ constexpr Uint32 kMinMaterialRows         = 256;
 constexpr Uint32 kMinTLASInstances        = 64;
 constexpr Uint32 kMinSubInstances         = 256;
 constexpr Uint32 kMinEffects              = 16;
+constexpr Uint32 kEffectHitGroupIndex     = 0;   // The effect TLAS binds no hit groups: only inline rays trace it.
 constexpr Uint64 kBLASRetainPrepares      = 120; // Unused BLASes survive this many prepares, so toggled instances reuse them.
 constexpr Uint32 kTextureTableSizes[]     = {256, 1024, 4096};
 constexpr Uint32 kMinSamplerTableSize     = 8;
@@ -390,13 +391,15 @@ struct RTXPTSceneFrameBuilder::Impl
     RefCntAutoPtr<IBottomLevelAS>                   PlaceholderBLAS;
     RefCntAutoPtr<IBuffer>                          PlaceholderVertices;
 
-    // A TLAS and the instance and scratch buffers it is built with, grown as the instances need.
+    // A TLAS and the instance and scratch buffers it is built with, grown as the instances need, and how its instances
+    // select their hit groups.
     struct TLASStorage
     {
         const char*                Name           = nullptr;
         const char*                InstanceName   = nullptr;
         const char*                ScratchName    = nullptr;
         Uint32                     HitGroupStride = 0;
+        HIT_GROUP_BINDING_MODE     BindingMode    = HIT_GROUP_BINDING_MODE_PER_GEOMETRY;
         RefCntAutoPtr<ITopLevelAS> TLAS;
         RefCntAutoPtr<IBuffer>     InstanceBuffer;
         RefCntAutoPtr<IBuffer>     Scratch;
@@ -409,19 +412,21 @@ struct RTXPTSceneFrameBuilder::Impl
         }
     };
 
-    TLASStorage            SceneTLAS{"RTXPT scene TLAS", "RTXPT TLAS instance buffer", "RTXPT TLAS scratch buffer", kHitGroupStride};
+    TLASStorage            SceneTLAS;
     RefCntAutoPtr<IBuffer> BLASScratch;
 
     // The effects of the prepared snapshots (RTXPTSceneFrame::pEffectTLAS), on devices with inline ray tracing: the
-    // unit quad every effect instance shares, the TLAS and records of the effects last built and their mask. Effect
-    // rays trace inline, without hit groups.
+    // unit quad every effect instance shares, the TLAS and records of the effects last built, their mask and the
+    // number of their effects left out (RTXPTSceneFrameStats::DroppedEffectCount). Effect rays trace inline, without
+    // hit groups.
     bool                                                 EffectsSupported = false;
     RefCntAutoPtr<IBottomLevelAS>                        EffectQuadBLAS;
     RefCntAutoPtr<IBuffer>                               EffectQuadVertices;
-    TLASStorage                                          EffectTLAS{"RTXPT effect TLAS", "RTXPT effect TLAS instance buffer", "RTXPT effect TLAS scratch buffer", 0};
+    TLASStorage                                          EffectTLAS;
     UploadBuffer<RTXPTEffectData>                        EffectRecords;
     std::shared_ptr<const std::vector<RTXPTSceneEffect>> BuiltEffects;
-    Uint8                                                BuiltEffectMask = 0;
+    Uint8                                                BuiltEffectMask         = 0;
+    Uint32                                               BuiltDroppedEffectCount = 0;
 
     RTXPTLights                        Lights;
     RTXPTEmissiveTrianglePass          EmissivePass;
@@ -1107,8 +1112,7 @@ struct RTXPTSceneFrameBuilder::Impl
         return true;
     }
 
-    // Builds the TLAS of Storage from Instances, creating a larger one when they do not fit. A TLAS without hit group
-    // stride binds no hit groups: only inline rays trace it.
+    // Builds the TLAS of Storage from Instances, creating a larger one when they do not fit.
     bool BuildTLAS(IDeviceContext* pContext, TLASStorage& Storage, const std::vector<TLASBuildInstanceData>& Instances, bool& BindingsChanged)
     {
         const Uint32 Count = static_cast<Uint32>(Instances.size());
@@ -1148,7 +1152,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Attribs.pInstanceBuffer              = Storage.InstanceBuffer;
         Attribs.InstanceBufferTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
         Attribs.HitGroupStride               = Storage.HitGroupStride;
-        Attribs.BindingMode                  = Storage.HitGroupStride != 0 ? HIT_GROUP_BINDING_MODE_PER_GEOMETRY : HIT_GROUP_BINDING_MODE_USER_DEFINED;
+        Attribs.BindingMode                  = Storage.BindingMode;
         Attribs.pScratchBuffer               = Storage.Scratch;
         Attribs.ScratchBufferTransitionMode  = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
         Attribs.Update                       = false;
@@ -1205,20 +1209,22 @@ struct RTXPTSceneFrameBuilder::Impl
         return true;
     }
 
-    // Builds the effect TLAS and records of the effects of Snapshot when they changed, making their materials resident.
-    // Without effects the TLAS holds one instance that no ray sees, as it stays bound.
-    RTXPTErrorCode PrepareEffects(IDeviceContext* pContext, const RTXPTSceneSnapshot& Snapshot, bool& BindingsChanged)
+    // Makes the materials of Effects resident, and appends to Records the record of each effect whose material is, to
+    // Traced its description and to EffectMask its mask. An effect whose material cannot become resident, as the
+    // bindless table is full, is left out rather than failing the scene.
+    void MakeEffectsResident(const std::vector<RTXPTSceneEffect>&      Effects,
+                             std::vector<RTXPTEffectData>&             Records,
+                             std::vector<const RTXPTSceneEffectDesc*>& Traced,
+                             Uint8&                                    EffectMask,
+                             bool&                                     BindingsChanged)
     {
-        const std::vector<RTXPTSceneEffect>& Effects = *Snapshot.Effects;
-        std::vector<RTXPTEffectData>         Records;
         Records.reserve(Effects.size());
-        Uint8 EffectMask = 0;
+        Traced.reserve(Effects.size());
         for (const RTXPTSceneEffect& Effect : Effects)
         {
-            const MaterialResidency* pMaterial    = nullptr;
-            const RTXPTErrorCode     MaterialCode = MakeMaterialResident(Effect.Material, pMaterial, BindingsChanged);
-            if (MaterialCode != RTXPTErrorCode::Ok)
-                return MaterialCode;
+            const MaterialResidency* pMaterial = nullptr;
+            if (MakeMaterialResident(Effect.Material, pMaterial, BindingsChanged) != RTXPTErrorCode::Ok)
+                continue;
             RTXPTEffectData Record;
             Record.Color         = Effect.Desc.Color;
             Record.MaterialID    = pMaterial->Row;
@@ -1226,47 +1232,76 @@ struct RTXPTSceneFrameBuilder::Impl
             Record.BlendShift    = Effect.Desc.BlendShift;
             Record.EmissionScale = Effect.Desc.EmissionScale;
             Records.push_back(Record);
+            Traced.push_back(&Effect.Desc);
             EffectMask |= Effect.Desc.Mask;
         }
-        if (EffectTLAS.TLAS && Snapshot.Effects == BuiltEffects)
-            return RTXPTErrorCode::Ok;
-        if (!BuildEffectQuadBLAS(pContext) || !EffectRecords.Upload(Device, pContext, Records, BindingsChanged))
-            return RTXPTErrorCode::SceneTablesFailed;
+    }
 
-        std::vector<TLASBuildInstanceData> Instances;
-        std::vector<std::string>           InstanceNames;
-        Instances.reserve(std::max<size_t>(Effects.size(), 1u));
-        InstanceNames.reserve(Instances.capacity());
-        for (Uint32 i = 0; i < Effects.size(); ++i)
+    // The instances of the effect TLAS: the instance of each effect of Traced, its instance ID the index of the effect's
+    // record, or without effects one instance that no ray sees, as the TLAS stays bound. Names holds their names.
+    void MakeEffectInstances(const std::vector<const RTXPTSceneEffectDesc*>& Traced,
+                             std::vector<TLASBuildInstanceData>&             Instances,
+                             std::vector<std::string>&                       Names) const
+    {
+        static constexpr char PlaceholderName[] = "placeholder";
+
+        Instances.reserve(std::max<size_t>(Traced.size(), 1u));
+        Names.reserve(Instances.capacity());
+        for (size_t i = 0; i < Traced.size(); ++i)
         {
-            const RTXPTSceneEffectDesc& Desc = Effects[i].Desc;
+            const RTXPTSceneEffectDesc& Desc = *Traced[i];
             // The quad spans Right and Up from Origin; its z axis only needs to keep the transform invertible.
             const float3   Normal = normalize(cross(Desc.Right, Desc.Up));
             const float4x4 Transform{float4{Desc.Right, 0}, float4{Desc.Up, 0}, float4{Normal, 0}, float4{Desc.Origin, 1}};
-            InstanceNames.push_back(std::to_string(i));
+            Names.push_back(std::to_string(i));
             TLASBuildInstanceData Instance;
-            Instance.pBLAS     = EffectQuadBLAS;
-            Instance.Transform = ToInstanceMatrix(Transform);
-            Instance.CustomId  = i;
-            Instance.Flags     = RAYTRACING_INSTANCE_TRIANGLE_FACING_CULL_DISABLE | RAYTRACING_INSTANCE_FORCE_NO_OPAQUE;
-            Instance.Mask      = Desc.Mask;
+            Instance.pBLAS                       = EffectQuadBLAS;
+            Instance.Transform                   = ToInstanceMatrix(Transform);
+            Instance.CustomId                    = static_cast<Uint32>(i);
+            Instance.Flags                       = RAYTRACING_INSTANCE_TRIANGLE_FACING_CULL_DISABLE | RAYTRACING_INSTANCE_FORCE_NO_OPAQUE;
+            Instance.Mask                        = Desc.Mask;
+            Instance.ContributionToHitGroupIndex = kEffectHitGroupIndex;
             Instances.push_back(Instance);
         }
         if (Instances.empty())
         {
-            InstanceNames.push_back("placeholder");
+            Names.push_back(PlaceholderName);
             TLASBuildInstanceData Instance;
-            Instance.pBLAS = EffectQuadBLAS;
-            Instance.Mask  = 0;
+            Instance.pBLAS                       = EffectQuadBLAS;
+            Instance.Mask                        = 0;
+            Instance.ContributionToHitGroupIndex = kEffectHitGroupIndex;
             Instances.push_back(Instance);
         }
         for (size_t i = 0; i < Instances.size(); ++i)
-            Instances[i].InstanceName = InstanceNames[i].c_str();
+            Instances[i].InstanceName = Names[i].c_str();
+    }
+
+    // Builds the effect TLAS and records of the effects of Snapshot, making their materials resident, unless they are
+    // the effects last built and none of them was left out.
+    RTXPTErrorCode PrepareEffects(IDeviceContext* pContext, const RTXPTSceneSnapshot& Snapshot, bool& BindingsChanged)
+    {
+        std::vector<RTXPTEffectData>             Records;
+        std::vector<const RTXPTSceneEffectDesc*> Traced;
+        Uint8                                    EffectMask = 0;
+        MakeEffectsResident(*Snapshot.Effects, Records, Traced, EffectMask, BindingsChanged);
+        const Uint32 DroppedEffectCount = static_cast<Uint32>(Snapshot.Effects->size() - Traced.size());
+        // Effects left out may fit now, so the TLAS is rebuilt until all of them are traced.
+        if (EffectTLAS.TLAS && Snapshot.Effects == BuiltEffects && DroppedEffectCount == 0 && BuiltDroppedEffectCount == 0)
+            return RTXPTErrorCode::Ok;
+
+        // The records change before the TLAS: until both are rebuilt they describe no built effects.
+        BuiltEffects.reset();
+        if (!BuildEffectQuadBLAS(pContext) || !EffectRecords.Upload(Device, pContext, Records, BindingsChanged))
+            return RTXPTErrorCode::SceneTablesFailed;
+        std::vector<TLASBuildInstanceData> Instances;
+        std::vector<std::string>           InstanceNames;
+        MakeEffectInstances(Traced, Instances, InstanceNames);
         if (!BuildTLAS(pContext, EffectTLAS, Instances, BindingsChanged))
             return RTXPTErrorCode::SceneTablesFailed;
         ++Stats.EffectTLASBuildCount;
-        BuiltEffects    = Snapshot.Effects;
-        BuiltEffectMask = EffectMask;
+        BuiltEffects            = Snapshot.Effects;
+        BuiltEffectMask         = EffectMask;
+        BuiltDroppedEffectCount = DroppedEffectCount;
         return RTXPTErrorCode::Ok;
     }
 
@@ -1619,7 +1654,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Stats.SamplerCapacity               = static_cast<Uint32>(SamplerTable.size());
         Stats.SamplerCount                  = CountUsedSamplerSlots();
         Stats.EmissiveTriangleCount         = EmissiveTriangles;
-        Stats.EffectCount                   = EffectsSupported ? static_cast<Uint32>(Snapshot->Effects->size()) : 0u;
+        Stats.EffectCount                   = EffectsSupported ? static_cast<Uint32>(Snapshot->Effects->size()) - BuiltDroppedEffectCount : 0u;
+        Stats.DroppedEffectCount            = BuiltDroppedEffectCount;
         Stats.ValidPreviousRigidInstances   = ValidPreviousRigidInstances;
         Stats.ValidPreviousSkinnedInstances = ValidPreviousSkinnedInstances;
         Stats.InvalidHistoryInstances       = Frame.InvalidHistoryInstances;
@@ -1722,7 +1758,8 @@ struct RTXPTSceneFrameBuilder::Impl
         EffectTLAS.Release();
         EffectRecords.Clear();
         BuiltEffects.reset();
-        BuiltEffectMask = 0;
+        BuiltEffectMask         = 0;
+        BuiltDroppedEffectCount = 0;
         Lights.Reset();
         EmissivePass.Reset();
         EmissivePassTextureCount = 0;
@@ -1787,6 +1824,16 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
     I.SubInstances.Minimum          = kMinSubInstances;
     I.SubInstanceTransforms.Name    = "RTXPT sub-instance transform buffer";
     I.SubInstanceTransforms.Minimum = kMinSubInstances;
+    I.SceneTLAS.Name                = "RTXPT scene TLAS";
+    I.SceneTLAS.InstanceName        = "RTXPT TLAS instance buffer";
+    I.SceneTLAS.ScratchName         = "RTXPT TLAS scratch buffer";
+    I.SceneTLAS.HitGroupStride      = kHitGroupStride;
+    I.SceneTLAS.BindingMode         = HIT_GROUP_BINDING_MODE_PER_GEOMETRY;
+    I.EffectTLAS.Name               = "RTXPT effect TLAS";
+    I.EffectTLAS.InstanceName       = "RTXPT effect TLAS instance buffer";
+    I.EffectTLAS.ScratchName        = "RTXPT effect TLAS scratch buffer";
+    I.EffectTLAS.HitGroupStride     = 0;
+    I.EffectTLAS.BindingMode        = HIT_GROUP_BINDING_MODE_USER_DEFINED;
     I.EffectRecords.Name            = "RTXPT effect buffer";
     I.EffectRecords.Minimum         = kMinEffects;
     I.EffectsSupported              = IsRTXPTEffectsSupported(pDevice);

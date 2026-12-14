@@ -30,6 +30,7 @@
 #include "RTXPTPipelineStateCache.hpp"
 #include "DebugUtilities.hpp"
 #include "RTXPTFrameConstants.hpp"
+#include "RTXPTSceneFrame.hpp"
 
 #include "GraphicsTypesX.hpp"
 #include "MapHelper.hpp"
@@ -244,8 +245,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         DeviceInfo.MaxShaderVersion.HLSL >= ShaderVersion{6, 9};
     const bool UseHitObject     = CreateInfo.EnableHitObject && SupportsHitObject;
     const bool UseThreadReorder = UseHitObject && CreateInfo.EnableThreadReorder;
-    const bool UseEffects       = CreateInfo.EnableEffects &&
-        (pDevice->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING) != 0;
+    const bool UseEffects       = CreateInfo.EnableEffects && IsRTXPTEffectsSupported(pDevice);
     LOG_INFO_MESSAGE("RTXPT scatter rays: ", UseHitObject ? (UseThreadReorder ? "HitObject + reorder" : "HitObject") : "TraceRay");
 
     m_IndexValueType      = CreateInfo.IndexValueType;
@@ -690,8 +690,8 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
             pTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
             return true;
         };
-        // Ray generation samples materials in the hit object variants and for the effects, where it reflects the
-        // textures.
+        // Ray generation samples the material textures when it declares them: in the hit object variants, and in the
+        // variants that trace effects.
         const bool RayGenSamplesMaterials = pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures") != nullptr;
         if (!BindMaterialTextures(SHADER_TYPE_RAY_CLOSEST_HIT))
             return false;
