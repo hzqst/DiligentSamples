@@ -351,19 +351,41 @@ bool BuildRTXPTStaticGeometryBuffers(IRenderDevice*          pDevice,
     return true;
 }
 
-std::vector<std::string> LoadRTXPTMaterialNames(const std::string& ModelPath, size_t MaterialCount, const RTXPTFileSource& FileSource)
+// The generic loader maps both non-mipmapped and nearest-mip filters to point mip filtering.
+// Preserve the original distinction while reading the material names from the same glTF/GLB.
+void LoadRTXPTMaterialMetadata(RTXPTModelAsset& Asset, const RTXPTFileSource& FileSource)
 {
-    std::vector<std::string> MaterialNames(MaterialCount);
+    auto& MaterialNames = Asset.MaterialNames;
+    MaterialNames.resize(Asset.Model->Materials.size());
     for (size_t MatIdx = 0; MatIdx < MaterialNames.size(); ++MatIdx)
         MaterialNames[MatIdx] = "material_" + std::to_string(MatIdx);
 
     RTXPTJsonLoadResult ModelJson;
-    if (!LoadRTXPTGLTFJsonFile(ModelPath, ModelJson, FileSource) || !ModelJson.Json.is_object())
-        return MaterialNames;
+    if (!LoadRTXPTGLTFJsonFile(Asset.ResolvedPath, ModelJson, FileSource) || !ModelJson.Json.is_object())
+        return;
+
+    const auto Textures = ModelJson.Json.find("textures");
+    const auto Samplers = ModelJson.Json.find("samplers");
+    if (Textures != ModelJson.Json.end() && Textures->is_array() && Samplers != ModelJson.Json.end() && Samplers->is_array())
+    {
+        constexpr int Nearest = 9728;
+        constexpr int Linear  = 9729;
+        Asset.BaseLevelOnly.resize(Textures->size());
+        for (size_t i = 0; i < Textures->size(); ++i)
+        {
+            const auto& Texture = (*Textures)[i];
+            const auto  Index   = Texture.find("sampler");
+            if (Index == Texture.end() || !Index->is_number_unsigned() || Index->get<Uint64>() >= Samplers->size())
+                continue;
+            const auto& Sampler    = (*Samplers)[Index->get<size_t>()];
+            const auto  Filter     = Sampler.find("minFilter");
+            Asset.BaseLevelOnly[i] = Filter != Sampler.end() && (*Filter == Nearest || *Filter == Linear);
+        }
+    }
 
     const auto MaterialsIt = ModelJson.Json.find("materials");
     if (MaterialsIt == ModelJson.Json.end() || !MaterialsIt->is_array())
-        return MaterialNames;
+        return;
 
     const size_t Count = std::min(MaterialNames.size(), MaterialsIt->size());
     for (size_t MatIdx = 0; MatIdx < Count; ++MatIdx)
@@ -376,8 +398,6 @@ std::vector<std::string> LoadRTXPTMaterialNames(const std::string& ModelPath, si
         if (!MaterialName.empty())
             MaterialNames[MatIdx] = MaterialName;
     }
-
-    return MaterialNames;
 }
 
 void AppendSceneCameras(const nlohmann::json& Node, const float4x4& ParentTransform, std::vector<RTXPTSceneCamera>& Cameras)
@@ -900,7 +920,7 @@ bool RTXPTScene::LoadScene(IRenderDevice*               pDevice,
         if (Asset.SceneIndex >= Asset.Model->Scenes.size())
             Asset.SceneIndex = 0;
         Asset.Model->ComputeTransforms(Asset.SceneIndex, Asset.StaticTransforms);
-        Asset.MaterialNames = LoadRTXPTMaterialNames(Asset.ResolvedPath, Asset.Model->Materials.size(), m_FileSource);
+        LoadRTXPTMaterialMetadata(Asset, m_FileSource);
         NewData.ModelAssets.emplace_back(std::move(Asset));
     }
 
