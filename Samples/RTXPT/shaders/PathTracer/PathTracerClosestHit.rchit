@@ -122,8 +122,17 @@ namespace PathTracer
             if (lenSq > 1e-8)
                 worldNormal = mappedNormal * rsqrt(lenSq);
         }
-        if (dot(worldNormal, faceNormal) < 0.0)
+        // A supplied tangent frame still uses the original vertex orientation. Apply its
+        // side change once, independently of how far the normal map perturbed the normal.
+        if (hasVertexTangent && flipNormal)
             worldNormal = -worldNormal;
+
+        // Preserve the tangential component across the horizon. A small positive component
+        // keeps normalization defined even for a mapped normal opposite to the face.
+        const float minFaceCosine = 1e-4;
+        const float faceCosine = dot(worldNormal, faceNormal);
+        if (faceCosine < minFaceCosine)
+            worldNormal = normalize(worldNormal + (minFaceCosine - faceCosine) * faceNormal);
 
         // Reproject the tangent after perturbation. Flipping N changes the sign needed to recover B.
         const float3 projected = vertexTangent.xyz - worldNormal * dot(vertexTangent.xyz, worldNormal);
