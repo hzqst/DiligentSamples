@@ -81,8 +81,8 @@ struct PathTracerConstants
     uint resetAccumulation;
 
     float denoisingLayersSplitStopThreshold;
-    float radianceScale; // Working units of the traced radiance per scene unit; the outputs divide by it.
-    uint  _padding4;
+    float radianceScale;       // Working units of the traced radiance per scene unit; the outputs divide by it.
+    uint  effectInclusionMask; // The effects the view's camera sees (RTXPTViewInstanceMasks::Effects); 0 for none.
     float denoisingLayersSuppressPrimaryIndirectSpecularK;
 
     float denoiserRadianceClampK;
@@ -260,6 +260,18 @@ struct SubInstanceData
     uint               _padding2;
     uint               _padding3;
     uint               _padding4;
+};
+
+// Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at
+// the instance ID of its instance in the effect TLAS; the effect shows the base color texture of material materialID.
+struct EffectData
+{
+    float3 color;
+    uint   materialID;
+    float  textureGamma;
+    float  blendShift;
+    float  emissionScale;
+    uint   _padding0;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.

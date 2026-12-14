@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RTXPTAutoExposure.hpp"
+#include "RTXPTComputePass.hpp"
 #include "RTXPTDenoisingGuidesBaker.hpp"
 #include "RTXPTFrameConstants.hpp"
 #include "RTXPTLightsBaker.hpp"
@@ -109,6 +110,10 @@ struct RTXPTRealtimePipelineCreateInfo
     bool   TemporalSuperResolution       = true;
     Uint32 DisplayWidth                  = 0;
     Uint32 DisplayHeight                 = 0;
+    //The ray pass traces effects (RTXPTRayTracingPassCreateInfo::EnableEffects): the pipeline keeps the render-size
+    //radiance of the effects its camera rays see and adds it to the HDR after denoising, super resolution and
+    //reconstruction, before display post processing.
+    bool Effects = false;
 };
 
 //The temporal state the host determined for one frame. Raw ignores the denoiser part.
@@ -170,18 +175,21 @@ private:
     RTXPTRealtimeSettings         m_NrdSettings;
     RTXPTViewPostProcess          m_PostProcess;
     RTXPTSuperResolutionInputPass m_SuperResolutionInputs;
-    RefCntAutoPtr<IBuffer>        m_Constants;
-    RefCntAutoPtr<IBuffer>        m_PixelList;
-    RefCntAutoPtr<ITexture>       m_ReconstructionExposure;
-    RefCntAutoPtr<ITexture>       m_ReconstructionExposureRead;
-    RTXPTRealtimeStats            m_Stats;
-    RTXPTRealtimeDenoiser         m_Denoiser                      = RTXPTRealtimeDenoiser::None;
-    RTXPTRealtimeReconstructor    m_Reconstructor                 = RTXPTRealtimeReconstructor::None;
-    TEXTURE_FORMAT                m_DisplayFormat                 = TEX_FORMAT_UNKNOWN;
-    float                         m_ReconstructionExposureValue   = 0;
-    bool                          m_ReconstructionDisplayExposure = true;
-    bool                          m_SuperResolution               = false;
-    bool                          m_SunShadowDenoising            = false;
-    bool                          m_Ready                         = false;
+    //The radiance of the effects of the camera rays (RTXPTRealtimePipelineCreateInfo::Effects) and its composite.
+    RefCntAutoPtr<ITexture>    m_EffectRadiance;
+    RTXPTComputePass           m_EffectComposite;
+    RefCntAutoPtr<IBuffer>     m_Constants;
+    RefCntAutoPtr<IBuffer>     m_PixelList;
+    RefCntAutoPtr<ITexture>    m_ReconstructionExposure;
+    RefCntAutoPtr<ITexture>    m_ReconstructionExposureRead;
+    RTXPTRealtimeStats         m_Stats;
+    RTXPTRealtimeDenoiser      m_Denoiser                      = RTXPTRealtimeDenoiser::None;
+    RTXPTRealtimeReconstructor m_Reconstructor                 = RTXPTRealtimeReconstructor::None;
+    TEXTURE_FORMAT             m_DisplayFormat                 = TEX_FORMAT_UNKNOWN;
+    float                      m_ReconstructionExposureValue   = 0;
+    bool                       m_ReconstructionDisplayExposure = true;
+    bool                       m_SuperResolution               = false;
+    bool                       m_SunShadowDenoising            = false;
+    bool                       m_Ready                         = false;
 };
 } // namespace Diligent

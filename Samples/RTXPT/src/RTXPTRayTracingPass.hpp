@@ -83,6 +83,10 @@ struct RTXPTRayTracingDispatch
     // The sun shadow denoiser inputs of RTXPTRenderTargets, required by the realtime variants.
     ITextureView* pSunDirectLightingUAV = nullptr;
     ITextureView* pSunHitDistanceUAV    = nullptr;
+    // The render-size RGBA16F target where BuildDenoisingLayers writes the radiance of the effects its camera rays see,
+    // in working units (ptConsts.radianceScale), when ptConsts.effectInclusionMask is not zero; required by that variant
+    // of a pass compiled with effects.
+    ITextureView* pEffectRadianceUAV = nullptr;
 };
 
 // How the pass compiles its pipelines. The scene, lighting and environment resources are bound later with Bind.
@@ -112,6 +116,9 @@ struct RTXPTRayTracingPassCreateInfo
     bool   EnableHitObject              = false;
     bool   EnableThreadReorder          = false;
     bool   EnableSharc                  = false;
+    // Compiles the effects the camera rays see (RTXPTSceneEffectDesc) into the Reference and BuildDenoisingLayers
+    // variants, on a device with inline ray tracing (IsRTXPTEffectsSupported); Bind then requires their TLAS and records.
+    bool EnableEffects = false;
 };
 
 // The scene, lighting and environment resources of the pass. Changing any object creates new resource bindings, so
@@ -145,6 +152,9 @@ struct RTXPTRayTracingBindings
     ITextureView*           pEnvironmentRadianceMapSRV    = nullptr;
     ISampler*               pEnvironmentSampler           = nullptr;
     ISampler*               pEnvironmentImportanceSampler = nullptr;
+    // The effect TLAS and records of the scene frame (RTXPTSceneFrame::pEffectTLAS), for a pass compiled with effects.
+    ITopLevelAS* pEffectTLAS   = nullptr;
+    IBuffer*     pEffectBuffer = nullptr;
 };
 
 struct RTXPTRayTracingVariantStats
@@ -170,6 +180,7 @@ struct RTXPTRayTracingPassStats
     bool   MaterialTexturesBound    = false;
     bool   AnyHitEnabled            = false;
     bool   InlineVisibilityEnabled  = false;
+    bool   EffectsEnabled           = false;
     Uint32 MaterialTextureCount     = 0;
     Uint32 MaterialSamplerCount     = 0;
     Uint32 TraceCount               = 0;
@@ -240,6 +251,7 @@ private:
     bool                                                                        m_UseAnyHitTextures   = false;
     bool                                                                        m_UseHitObject        = false;
     bool                                                                        m_UseInlineVisibility = false;
+    bool                                                                        m_UseEffects          = false;
     RTXPTRayTracingPassStats                                                    m_Stats;
 };
 

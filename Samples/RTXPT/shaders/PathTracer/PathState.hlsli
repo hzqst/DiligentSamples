@@ -30,6 +30,8 @@ enum class PathFlags
     seesViewModels                  = (1 << 7),
     restirGICollectSecondarySurface = (1 << 8),
     enableThreadReorder             = (1 << 9),
+    // The path is the camera ray, continued only through delta transmission (glass) and rejected dielectric
+    // boundaries: its next ray sees the effects (PathTracerEffects.hlsli).
     deltaTransmissionPath           = (1 << 11),
     deltaOnlyPath                   = (1 << 12),
     deltaTreeExplorer               = (1 << 13),

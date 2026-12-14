@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <utility>
@@ -28,6 +29,9 @@ constexpr Uint32 kMaxJoints           = 1u << 16;
 constexpr Uint32 kMaxMaterialTextures = 64;
 constexpr Uint32 kMaxInstances        = 1u << 22;
 constexpr Uint32 kMaxLights           = 1u << 20;
+// The smallest blend shift and the largest (RTXPTSceneEffectDesc::BlendShift).
+constexpr float kMinEffectBlendShift = 0.0f;
+constexpr float kMaxEffectBlendShift = 1.0f;
 
 bool IsFinite(float Value)
 {
@@ -239,6 +243,8 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::BloomFailed: return "the Bloom pass failed";
         case RTXPTErrorCode::AutoExposureSetupFailed: return "the auto exposure pipelines or textures could not be created";
         case RTXPTErrorCode::AutoExposureFailed: return "the auto exposure meter failed";
+        case RTXPTErrorCode::EffectsSetupFailed: return "the effect radiance target or composite could not be created";
+        case RTXPTErrorCode::EffectsFailed: return "the effects could not be added to the HDR";
     }
     return "unknown error";
 }
@@ -265,6 +271,8 @@ struct RTXPTSceneRuntime::Impl
         std::shared_ptr<const std::vector<RTXPTSceneLight>>         Lights;
         Uint64                                                      LightRevision = 0;
         Uint32                                                      LiveCount     = 0;
+        std::shared_ptr<const std::vector<RTXPTSceneEffect>>        Effects;
+        std::array<Uint64, kRTXPTEffectMaskBitCount>                EffectRevisions = {};
     };
 
     RTXPTSlotTable<const RTXPTGeometryAsset> Geometries;
@@ -503,10 +511,12 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
 RTXPTSceneRuntime::RTXPTSceneRuntime() :
     m_Impl{std::make_unique<Impl>()}
 {
-    auto pSnapshot           = std::make_shared<RTXPTSceneSnapshot>();
-    pSnapshot->Lights        = std::make_shared<const std::vector<RTXPTSceneLight>>();
-    m_Impl->Committed.Lights = pSnapshot->Lights;
-    m_Impl->Snapshot         = std::move(pSnapshot);
+    auto pSnapshot            = std::make_shared<RTXPTSceneSnapshot>();
+    pSnapshot->Lights         = std::make_shared<const std::vector<RTXPTSceneLight>>();
+    pSnapshot->Effects        = std::make_shared<const std::vector<RTXPTSceneEffect>>();
+    m_Impl->Committed.Lights  = pSnapshot->Lights;
+    m_Impl->Committed.Effects = pSnapshot->Effects;
+    m_Impl->Snapshot          = std::move(pSnapshot);
 }
 
 RTXPTSceneRuntime::~RTXPTSceneRuntime() = default;
@@ -941,6 +951,99 @@ RTXPTSceneResult RTXPTSceneRuntime::SetLights(const RTXPTSceneLight* pLights, Ui
     });
 }
 
+bool IsRTXPTSceneEffectValid(const RTXPTSceneEffectDesc& Desc)
+{
+    const auto IsFinite3 = [](const float3& Vector) {
+        return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z);
+    };
+    const float3 Normal           = cross(Desc.Right, Desc.Up);
+    const bool   bSpansArea       = IsFinite3(Desc.Origin) && IsFinite3(Desc.Right) && IsFinite3(Desc.Up) && IsFinite3(Normal) && dot(Normal, Normal) > 0.0f;
+    const bool   bColorValid      = IsFinite3(Desc.Color) && Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
+    const bool   bGammaValid      = IsFinite(Desc.TextureGamma) && Desc.TextureGamma > 0.0f;
+    const bool   bBlendShiftValid = IsFinite(Desc.BlendShift) && Desc.BlendShift >= kMinEffectBlendShift && Desc.BlendShift <= kMaxEffectBlendShift;
+    const bool   bEmissionValid   = IsFinite(Desc.EmissionScale) && Desc.EmissionScale >= 0.0f;
+    return bSpansArea && bColorValid && bGammaValid && bBlendShiftValid && bEmissionValid;
+}
+
+static bool IsSameEffect(const RTXPTSceneEffect& Effect, const RTXPTSceneEffectDesc& Desc, const RTXPTMaterialAsset* pMaterial)
+{
+    const RTXPTSceneEffectDesc& Current = Effect.Desc;
+    return Effect.Material.get() == pMaterial && Current.Origin == Desc.Origin && Current.Right == Desc.Right && Current.Up == Desc.Up &&
+        Current.Mask == Desc.Mask && Current.Color == Desc.Color && Current.TextureGamma == Desc.TextureGamma &&
+        Current.BlendShift == Desc.BlendShift && Current.EmissionScale == Desc.EmissionScale;
+}
+
+// Whether the effects of Current and New that have mask bit Bit are the same, in the same order.
+static bool HaveSameEffects(const std::vector<RTXPTSceneEffect>& Current, const std::vector<RTXPTSceneEffect>& New, Uint32 Bit)
+{
+    const Uint8 Mask   = static_cast<Uint8>(1u << Bit);
+    const auto  HasBit = [Mask](const RTXPTSceneEffect& Effect) {
+        return (Effect.Desc.Mask & Mask) != 0;
+    };
+    auto CurrentIt = std::find_if(Current.begin(), Current.end(), HasBit);
+    auto NewIt     = std::find_if(New.begin(), New.end(), HasBit);
+    while (CurrentIt != Current.end() && NewIt != New.end())
+    {
+        if (!IsSameEffect(*CurrentIt, NewIt->Desc, NewIt->Material.get()))
+            return false;
+        CurrentIt = std::find_if(std::next(CurrentIt), Current.end(), HasBit);
+        NewIt     = std::find_if(std::next(NewIt), New.end(), HasBit);
+    }
+    return CurrentIt == Current.end() && NewIt == New.end();
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetEffects(const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    if (EffectCount > 0 && pEffects == nullptr)
+        return RTXPTSceneResult::InvalidArgument;
+    if (EffectCount > kRTXPTMaxSceneEffects)
+        return RTXPTSceneResult::LimitExceeded;
+    for (Uint32 i = 0; i < EffectCount; ++i)
+    {
+        if (!IsRTXPTSceneEffectValid(pEffects[i]))
+            return RTXPTSceneResult::InvalidArgument;
+        if (I.Materials.Find(pEffects[i].Material) == nullptr)
+            return RTXPTSceneResult::InvalidHandle;
+    }
+
+    const std::vector<RTXPTSceneEffect>& Current = *I.Pending.Effects;
+    bool                                 bSame   = Current.size() == EffectCount;
+    for (Uint32 i = 0; bSame && i < EffectCount; ++i)
+        bSame = IsSameEffect(Current[i], pEffects[i], I.Materials.Find(pEffects[i].Material)->get());
+    if (bSame)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pNew = std::make_shared<std::vector<RTXPTSceneEffect>>();
+        pNew->reserve(EffectCount);
+        for (Uint32 i = 0; i < EffectCount; ++i)
+            pNew->push_back({pEffects[i], *I.Materials.Find(pEffects[i].Material)});
+        // A bit whose effects did not change keeps its revision, so the views that see only it keep their history.
+        for (Uint32 Bit = 0; Bit < kRTXPTEffectMaskBitCount; ++Bit)
+        {
+            if (!HaveSameEffects(Current, *pNew, Bit))
+                I.Pending.EffectRevisions[Bit] = I.NewRevision();
+        }
+        I.Pending.Effects = std::move(pNew);
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+Uint64 RTXPTSceneSnapshot::GetEffectRevision(Uint8 Mask) const
+{
+    // Revisions come from one growing counter, so the latest of the bits changes whenever one of them does.
+    Uint64 Revision = 0;
+    for (Uint32 Bit = 0; Bit < kRTXPTEffectMaskBitCount; ++Bit)
+    {
+        if ((Mask & (1u << Bit)) != 0)
+            Revision = std::max(Revision, EffectRevisions[Bit]);
+    }
+    return Revision;
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot)
 {
     Impl& I = *m_Impl;
@@ -953,7 +1056,9 @@ RTXPTSceneResult RTXPTSceneRuntime::CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot
         pSnapshot->SnapshotId      = I.NextSnapshotId;
         pSnapshot->ContentRevision = I.bContentChanged ? I.NextRevision : I.ContentRevision;
         pSnapshot->LightRevision   = I.Pending.LightRevision;
+        pSnapshot->EffectRevisions = I.Pending.EffectRevisions;
         pSnapshot->Lights          = I.Pending.Lights;
+        pSnapshot->Effects         = I.Pending.Effects;
         pSnapshot->Instances.reserve(I.Pending.LiveCount);
         for (const std::shared_ptr<const RTXPTSceneInstanceState>& pState : I.Pending.Instances)
         {

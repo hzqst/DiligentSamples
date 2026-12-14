@@ -30,6 +30,7 @@
 #include "RTXPTPipelineStateCache.hpp"
 #include "DebugUtilities.hpp"
 #include "RTXPTFrameConstants.hpp"
+#include "RTXPTSceneFrame.hpp"
 
 #include "GraphicsTypesX.hpp"
 #include "MapHelper.hpp"
@@ -85,12 +86,13 @@ size_t GetVariantIndex(RTXPTPathTraceVariant Variant)
 constexpr const char* kDynamicResourceNames[] = {
     "u_SubSamplingPixelList", "cbSharc", "u_SharcHash", "u_SharcAccumulation", "u_SharcResolved", "u_SharcPathState",
     "u_Output", "u_ScreenMotionVectors", "u_OutputColor", "u_Depth", "u_MotionVectors", "u_Throughput", "u_SpecularHitT",
-    "u_StableRadiance", "u_DenoisingLayersHeader", "u_DenoisingLayersBuffer", "u_SunDirectLighting", "u_SunHitDistance"};
+    "u_StableRadiance", "u_DenoisingLayersHeader", "u_DenoisingLayersBuffer", "u_SunDirectLighting", "u_SunHitDistance",
+    "u_EffectRadiance"};
 
 // None of these buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
 constexpr const char* kNoDynamicBufferNames[] = {
     "t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
-    "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer"};
+    "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer", "t_EffectData"};
 
 // HLSL declares the index buffer as Buffer<uint>, which reflection reports as a plain buffer SRV.
 constexpr char kIndexBufferName[] = "t_IndexBuffer";
@@ -243,12 +245,14 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         DeviceInfo.MaxShaderVersion.HLSL >= ShaderVersion{6, 9};
     const bool UseHitObject     = CreateInfo.EnableHitObject && SupportsHitObject;
     const bool UseThreadReorder = UseHitObject && CreateInfo.EnableThreadReorder;
+    const bool UseEffects       = CreateInfo.EnableEffects && IsRTXPTEffectsSupported(pDevice);
     LOG_INFO_MESSAGE("RTXPT scatter rays: ", UseHitObject ? (UseThreadReorder ? "HitObject + reorder" : "HitObject") : "TraceRay");
 
     m_IndexValueType      = CreateInfo.IndexValueType;
     m_UseAnyHitTextures   = UseAnyHit && (!UseHitObject || !UseInlineVisibility);
     m_UseHitObject        = UseHitObject;
     m_UseInlineVisibility = UseInlineVisibility;
+    m_UseEffects          = UseEffects;
 
     BufferDesc MiniCBDesc;
     MiniCBDesc.ImmediateContextMask = kRTXPTImmediateContextMask;
@@ -302,6 +306,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         Macros.Add("RTXPT_NEE_FULL_SAMPLE_COUNT", CreateInfo.NEEFullSamples);
         Macros.Add("RTXPT_USE_APPROXIMATE_MIS", CreateInfo.NEEMISType == 2 || (CreateInfo.NEEMISType == 1 && Variant != RTXPTPathTraceVariant::Reference) ? 1 : 0);
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", UseInlineVisibility ? 1 : 0);
+        Macros.Add("RTXPT_ENABLE_EFFECTS", UseEffects ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", CreateInfo.IndexValueType == VT_UINT16 ? 1 : 0);
         Macros.Add("MATERIAL_TEXTURE_COUNT", static_cast<int>(CreateInfo.MaterialTextureCount));
         Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(m_Stats.MaterialSamplerCount));
@@ -476,6 +481,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
 
     m_Stats.AnyHitEnabled           = UseAnyHit;
     m_Stats.InlineVisibilityEnabled = UseInlineVisibility;
+    m_Stats.EffectsEnabled          = UseEffects;
     LOG_INFO_MESSAGE("RTXPT visibility rays: ", UseInlineVisibility ? "inline RayQuery" : "TraceRay");
     m_Stats.Ready = true;
     return true;
@@ -535,7 +541,9 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pEnvironmentImportanceMapSRV == m_Bound.pEnvironmentImportanceMapSRV &&
         Bindings.pEnvironmentRadianceMapSRV == m_Bound.pEnvironmentRadianceMapSRV &&
         Bindings.pEnvironmentSampler == m_Bound.pEnvironmentSampler &&
-        Bindings.pEnvironmentImportanceSampler == m_Bound.pEnvironmentImportanceSampler;
+        Bindings.pEnvironmentImportanceSampler == m_Bound.pEnvironmentImportanceSampler &&
+        Bindings.pEffectTLAS == m_Bound.pEffectTLAS &&
+        Bindings.pEffectBuffer == m_Bound.pEffectBuffer;
 
     if (!ObjectsEqual && !CreateBindings(Bindings))
     {
@@ -626,6 +634,8 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"t_EnvironmentRadianceMap", Bindings.pEnvironmentRadianceMapSRV, false},
         {"s_EnvironmentMapSampler", Bindings.pEnvironmentSampler, false},
         {"s_EnvironmentImportanceSampler", Bindings.pEnvironmentImportanceSampler, false},
+        {"t_EffectBVH", Bindings.pEffectTLAS, false},
+        {"t_EffectData", BufferSRV(Bindings.pEffectBuffer), false},
     };
 
     bool EnvironmentReflected = false;
@@ -680,8 +690,9 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
             pTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
             return true;
         };
-        // Ray generation samples materials only in the hit object variants that reflect the textures.
-        const bool RayGenSamplesMaterials = m_UseHitObject && pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures") != nullptr;
+        // Ray generation samples the material textures when it declares them: in the hit object variants, and in the
+        // variants that trace effects.
+        const bool RayGenSamplesMaterials = pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures") != nullptr;
         if (!BindMaterialTextures(SHADER_TYPE_RAY_CLOSEST_HIT))
             return false;
         if (m_UseAnyHitTextures && !BindMaterialTextures(SHADER_TYPE_RAY_ANY_HIT))
@@ -744,6 +755,7 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
     const bool StableRadianceRequired      = BuildDenoisingLayersVariant;
     const bool DenoisingLayersRequired     = RealtimeVariant;
     const bool SunShadowInputsRequired     = RealtimeVariant;
+    const bool EffectRadianceRequired      = BuildDenoisingLayersVariant && m_UseEffects;
 
     if (DispatchInfo.Width == 0 || DispatchInfo.Height == 0)
         return false;
@@ -844,6 +856,7 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
     // The variables exist only where the shaders use them; the denoised modes alone write them.
     const bool SunDirectLightingBound = SetDynamicForStages("u_SunDirectLighting", DispatchInfo.pSunDirectLightingUAV, false);
     const bool SunHitDistanceBound    = SetDynamicForStages("u_SunHitDistance", DispatchInfo.pSunHitDistanceUAV, false);
+    const bool EffectRadianceBound    = SetDynamicForStages("u_EffectRadiance", DispatchInfo.pEffectRadianceUAV, EffectRadianceRequired);
 
     if (!OutputBound ||
         !DepthBound ||
@@ -854,7 +867,8 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
         !DenoisingLayersHeaderBound ||
         !DenoisingLayersBufferBound ||
         !SunDirectLightingBound ||
-        !SunHitDistanceBound)
+        !SunHitDistanceBound ||
+        !EffectRadianceBound)
     {
         return false;
     }

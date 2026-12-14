@@ -266,7 +266,11 @@ struct RTXPTEmbeddedView::Impl
     double                   PreviousTime{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
-    Uint64           LightingRevision{}, EmissiveRevision{}, ContentRevision{}, EnvironmentRevision{};
+    Uint64 LightingRevision{}, EmissiveRevision{}, ContentRevision{}, EnvironmentRevision{};
+    //Reference only: the effect mask its accumulation saw, and the revision of those effects
+    //(RTXPTSceneSnapshot::GetEffectRevision).
+    Uint8            EffectMask{};
+    Uint64           EffectRevision{};
     bool             LightsBakerReady{};
     bool             Ready{};
     bool             OutputValid{};
@@ -360,6 +364,7 @@ struct RTXPTEmbeddedView::Impl
         RaysCI.StandaloneRTShadersSupported = true;
         RaysCI.NEECandidateSamples          = kNEECandidateSamples;
         RaysCI.NEEFullSamples               = kNEEFullSamples;
+        RaysCI.EnableEffects                = IsRTXPTEffectsSupported(Device);
         return Rays.Initialize(Device, Context, RaysCI);
     }
 
@@ -426,6 +431,8 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pEnvironmentRadianceMapSRV    = S.Environment.GetRadianceMapSRV();
         Bindings.pEnvironmentSampler           = S.Environment.GetEnvironmentSampler();
         Bindings.pEnvironmentImportanceSampler = S.Environment.GetImportanceSampler();
+        Bindings.pEffectTLAS                   = Frame.pEffectTLAS;
+        Bindings.pEffectBuffer                 = Frame.pEffectBuffer;
         return Rays.Bind(Context, Bindings);
     }
 
@@ -638,6 +645,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
         RealtimeCI.SunShadowDenoising            = CreateInfo.NativeSunShadowDenoising;
         RealtimeCI.Reconstructor                 = bReconstruction ? RTXPTRealtimeReconstructor::DLSSRR : RTXPTRealtimeReconstructor::None;
         RealtimeCI.HistoryConfidence             = CreateInfo.NativeHistoryConfidence;
+        RealtimeCI.Effects                       = IsRTXPTEffectsSupported(Device);
         RealtimeCI.ReconstructionDisplayExposure = CreateInfo.ReconstructionDisplayExposure;
         RealtimeCI.SuperResolution               = bSuperResolution;
         RealtimeCI.TemporalSuperResolution       = R.Upscaler.IsTemporal();
@@ -717,12 +725,17 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         if (BeginCode != RTXPTErrorCode::Ok)
             return BeginCode;
     }
-    //Reference accumulation restarts on any camera/projection or scene content change. The host additionally resets
-    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
+    //The effects the view sees; none on a device without them. Effects shown for a single frame would otherwise stay in
+    //the accumulation as a ghost, so Reference restarts when they change, the realtime modes, which add them after
+    //their history, never.
+    const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
+    const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
+    //Reference accumulation restarts on any camera/projection, scene content or effect change. The host additionally
+    //resets cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged ||
-            Frame.Snapshot->ContentRevision != R.ContentRevision;
+            Frame.Snapshot->ContentRevision != R.ContentRevision || EffectMask != R.EffectMask || EffectRevision != R.EffectRevision;
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
     Constants.view                      = FrameView;
@@ -746,6 +759,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
     PT.cameraInstanceInclusionMask      = InstanceMasks.Camera;
     PT.worldInstanceInclusionMask       = InstanceMasks.World;
+    PT.effectInclusionMask              = EffectMask & Frame.EffectMask;
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;
@@ -833,6 +847,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared);
+    R.EffectMask                 = EffectMask;
+    R.EffectRevision             = EffectRevision;
     R.History.LightFeedbackReset = FeedbackReset;
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();

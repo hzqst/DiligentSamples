@@ -53,6 +53,8 @@ RTXPTErrorCode RTXPTRealtimePipeline::Initialize(const RTXPTRealtimePipelineCrea
     m_Targets.Reset();
     m_Nrd.Reset();
     m_SuperResolutionInputs.Reset();
+    m_EffectRadiance.Release();
+    m_EffectComposite.Reset();
     m_PixelList.Release();
     m_ReconstructionExposure.Release();
     m_ReconstructionExposureRead.Release();
@@ -140,6 +142,29 @@ RTXPTErrorCode RTXPTRealtimePipeline::Initialize(const RTXPTRealtimePipelineCrea
     if (m_SuperResolution && CreateInfo.TemporalSuperResolution &&
         (!m_SuperResolutionInputs.Initialize(Device, Factory, Cache, m_Constants) || !m_SuperResolutionInputs.Resize(Device, Width, Height)))
         return RTXPTErrorCode::SuperResolutionInputsFailed;
+    if (CreateInfo.Effects)
+    {
+        //Build writes the effect radiance in working units, which fp16 holds as it holds the layers.
+        TextureDesc EffectDesc;
+        EffectDesc.Name                 = "RTXPT effect radiance";
+        EffectDesc.Type                 = RESOURCE_DIM_TEX_2D;
+        EffectDesc.Width                = Width;
+        EffectDesc.Height               = Height;
+        EffectDesc.Format               = TEX_FORMAT_RGBA16_FLOAT;
+        EffectDesc.Usage                = USAGE_DEFAULT;
+        EffectDesc.BindFlags            = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
+        EffectDesc.ImmediateContextMask = kRTXPTImmediateContextMask;
+        Device->CreateTexture(EffectDesc, nullptr, &m_EffectRadiance);
+        RTXPTComputePassCreateInfo CompositeCI;
+        CompositeCI.pEngineFactory   = Factory;
+        CompositeCI.pStateCache      = Cache;
+        CompositeCI.PassName         = "RTXPT effect composite";
+        CompositeCI.ShaderFilePath   = "PostProcessing/RTXPTEffectComposite.csh";
+        CompositeCI.pFrameConstants  = m_Constants;
+        CompositeCI.ComputeSupported = Device->GetDeviceInfo().Features.ComputeShaders;
+        if (!m_EffectRadiance || !m_EffectComposite.Initialize(Device, CompositeCI))
+            return RTXPTErrorCode::EffectsSetupFailed;
+    }
     if (bNative)
     {
         //The Sample's default settings of the method, the configuration of the M3.0 baseline. Layer 0 carries SIGMA
@@ -200,6 +225,9 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     PT.maxDenoisingLayerVertexDepth = std::min(PT.bounceCount, kMaxLayerVertexDepth);
     PT.genericTSLineStride          = static_cast<Uint32>(ComputeRTXPTLayerLineStride(Width));
     PT.genericTSPlaneStride         = static_cast<Uint32>(ComputeRTXPTLayerPlaneStride(Width, Height));
+    //A pipeline without the effect radiance target traces no effects.
+    if (!m_EffectRadiance)
+        PT.effectInclusionMask = 0;
     //The clamps of the traced radiance use a fixed reference, not the display exposure (RTXPTTraceClampExposure).
     RTXPTToneMappingParameters TraceClamp = ToneParameters;
     TraceClamp.ExposureCompensation       = std::log2(RTXPTTraceClampExposure);
@@ -251,6 +279,7 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     Dispatch.pDenoisingLayersBufferUAV = m_Targets.GetDenoisingLayersBufferUAV();
     Dispatch.pSunDirectLightingUAV     = m_Targets.GetSunDirectLightingUAV();
     Dispatch.pSunHitDistanceUAV        = m_Targets.GetSunHitDistanceUAV();
+    Dispatch.pEffectRadianceUAV        = m_EffectRadiance ? m_EffectRadiance->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS) : nullptr;
     {
         RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::Build};
         if (!Lights.PrepareLightBuffers(Context) || !Rays.Dispatch(Context, RTXPTPathTraceVariant::BuildDenoisingLayers, Dispatch))
@@ -318,7 +347,18 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     //Native upscalers and reconstruction may submit work or alter command state; display post processing binds all
     //of its own state. It meters the HDR of the mode before Bloom, and leaves that HDR as the frame's
     //captures publish it.
-    ITextureView* HDR      = m_SuperResolution || bReconstruction ? m_Targets.GetProcessedOutputColorSRV() : m_Targets.GetOutputColorSRV();
+    const bool bDisplayHDR = m_SuperResolution || bReconstruction;
+    //The effects of the camera rays join the HDR after it has been denoised, upscaled or reconstructed, so that no
+    //history keeps them.
+    if (PT.effectInclusionMask != 0u)
+    {
+        ITextureView* HDRUAV  = bDisplayHDR ? m_Targets.GetProcessedOutputColorUAV() : m_Targets.GetOutputColorUAV();
+        const auto&   HDRDesc = HDRUAV->GetTexture()->GetDesc();
+        if (!m_EffectComposite.Dispatch(Context, m_EffectRadiance->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), HDRUAV, HDRDesc.Width, HDRDesc.Height))
+            return RTXPTErrorCode::EffectsFailed;
+        RTXPTRayTracingPass::InsertUAVBarrier(Context, HDRUAV);
+    }
+    ITextureView* HDR      = bDisplayHDR ? m_Targets.GetProcessedOutputColorSRV() : m_Targets.GetOutputColorSRV();
     const auto    PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;

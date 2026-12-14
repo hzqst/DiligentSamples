@@ -6,6 +6,7 @@
 
 #include "Utils/StatelessSampleGenerators.hlsli"
 #include "PathTracer.hlsli"
+#include "PathTracerEffects.hlsli"
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS || defined(__INTELLISENSE__)
 float2 FirstHitFromVBuffer(inout PathState path,
@@ -85,19 +86,31 @@ void postProcessHit(inout PathState path, const PathTracer::WorkingContext worki
 #endif
 }
 
-void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::WorkingContext workingContext)
+// Traces the next segment of path, and adds to effectRadiance the radiance of the effects the segment sees in front of
+// what it hits (PathTracerEffects.hlsli).
+void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::WorkingContext workingContext, inout float3 effectRadiance)
 {
     RayDesc ray = path.getScatterRay().toRayDesc();
     ray.TMin    = tMinMax.x;
     ray.TMax    = tMinMax.y;
 
     const uint instanceMask = PathTracer::GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+#if RTXPT_TRACE_EFFECTS
+    // The segment's distance to what it hits is how far the hit or miss advances the path.
+    const bool   seesEffects       = path.isDeltaTransmissionPath();
+    const float3 effectThroughput  = path.GetThp();
+    const float  effectSceneLength = path.GetSceneLength();
+#endif
 
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> rayQuery;
     Bridge::traceScatterRay(ray, instanceMask, rayQuery);
     if (rayQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     {
+#if RTXPT_TRACE_EFFECTS
+        if (seesEffects)
+            effectRadiance += PathTracer::TraceEffects(ray, ray.TMax, effectThroughput);
+#endif
         PathTracer::HandleMiss(path, ray.Origin, ray.Direction, kMaxRayTravel, workingContext);
         return;
     }
@@ -120,6 +133,10 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
              payload);
 #endif
     path = PathPayload::unpack(payload);
+#if RTXPT_TRACE_EFFECTS
+    if (seesEffects)
+        effectRadiance += PathTracer::TraceEffects(ray, path.GetSceneLength() - effectSceneLength, effectThroughput);
+#endif
 
     tMinMax = float2(0.0, kMaxRayTravel);
 }
@@ -182,6 +199,8 @@ void main()
     uint referenceLoopIterations = 0u;
 #endif
 
+    // The radiance of the effects the pixel's camera rays see, across every branch Build explores.
+    float3 effectRadiance = float3(0.0, 0.0, 0.0);
     while (path.isActive())
     {
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
@@ -192,11 +211,22 @@ void main()
         }
 #endif
 
-        nextHit(path, tMinMax, workingContext);
+        nextHit(path, tMinMax, workingContext, effectRadiance);
         postProcessHit(path, workingContext);
     }
 
     ValidateNaNs(path, workingContext);
+#if RTXPT_TRACE_EFFECTS
+    if (!all(isfinite(effectRadiance)))
+        effectRadiance = float3(0.0, 0.0, 0.0);
+#    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+    if (g_Const.ptConsts.effectInclusionMask != 0u)
+        u_EffectRadiance[pixelPos] = float4(effectRadiance, 0.0);
+#    else
+    // The effects join the sample, and accumulate with it.
+    path.SetL(path.GetL() + float4(effectRadiance, 0.0));
+#    endif
+#endif
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
     // Light feedback runs immediately after Build. Reject a pixel whose exported primary motion
     // cannot account for every retained path; a zero vector alone must never imply valid history.
