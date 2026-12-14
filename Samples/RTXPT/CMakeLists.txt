@@ -38,6 +38,7 @@ set(INCLUDE
     src/RTXPTEnvCubeBakeConstants.hpp
     src/RTXPTEnvMapBakerPass.hpp
     src/RTXPTSubInstanceData.hpp
+    src/RTXPTEffectData.hpp
     src/RTXPTSkinnedGeometry.hpp
     src/RTXPTSceneRuntime.hpp
     src/RTXPTSceneFrame.hpp
@@ -127,6 +128,7 @@ set(SHADERS
     shaders/PathTracer/BSDFs/BxDF.hlsli
     shaders/PathTracer/BSDFs/StandardBSDFData.hlsli
     shaders/PathTracer/PathTracerSample.rgen
+    shaders/PathTracer/PathTracerEffects.hlsli
     shaders/PathTracer/PathTracerMiss.rmiss
     shaders/PathTracer/PathTracerVisibilityMiss.rmiss
     shaders/PathTracer/PathTracerClosestHit.rchit
@@ -152,6 +154,7 @@ set(SHADERS
     shaders/PostProcessing/RTXPTBloomCopy.psh
     shaders/PostProcessing/RTXPTBloomBlur.psh
     shaders/PostProcessing/RTXPTCoverageAlpha.psh
+    shaders/PostProcessing/RTXPTEffectComposite.csh
     shaders/PostProcessing/ToneMapper/ToneMappingShared.h
     shaders/PostProcessing/ToneMapper/ToneMapping.hlsl
     shaders/PostProcessing/ToneMapper/ToneMapping.ps.hlsli

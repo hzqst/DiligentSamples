@@ -160,6 +160,10 @@ enum class RTXPTErrorCode : Uint32
     // Auto exposure of an embedded view
     AutoExposureSetupFailed,
     AutoExposureFailed,
+
+    // Effects of an embedded realtime view
+    EffectsSetupFailed,
+    EffectsFailed,
 };
 
 const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code);
@@ -377,6 +381,41 @@ struct RTXPTMaterialAsset
     bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
 };
 
+// The number of view bits of an effect mask (RTXPTSceneEffectDesc::Mask).
+constexpr Uint32 kRTXPTEffectMaskBitCount = 8;
+
+// An emitter that views see in front of the scene without being part of it (see RTXPTSceneRuntime::SetEffects): the
+// two-sided parallelogram Origin + u * Right + v * Up, for u and v from 0 to 1, showing the base color texture of
+// Material at texture coordinates (u, 1 - v). A texel whose alpha is below 0.001 shows nothing; another one emits, in
+// the scene's radiance units,
+//     EmissionScale * lerp(x, 4x^3 - 5.2x^2 + 2.2x, BlendShift), x = Color * texel.rgb ^ TextureGamma
+// for each channel, alike on both sides. Mask selects the views that see it: a view sees the effects whose
+// Mask shares a bit with its effect mask (RTXPTViewInstanceMasks::Effects). Right and Up must span a parallelogram; Color
+// and EmissionScale are finite and not negative, TextureGamma finite and positive, and BlendShift from 0 to 1.
+struct RTXPTSceneEffectDesc
+{
+    float3              Origin = float3{0, 0, 0};
+    float3              Right  = float3{1, 0, 0};
+    float3              Up     = float3{0, 1, 0};
+    RTXPTMaterialHandle Material;
+    Uint8               Mask          = 0;
+    float3              Color         = float3{1, 1, 1};
+    float               TextureGamma  = 1.0f;
+    float               BlendShift    = 0.0f;
+    float               EmissionScale = 1.0f;
+};
+
+// Whether Desc describes an effect SetEffects accepts, apart from its material: Right and Up span a parallelogram and
+// every value is in its range (see RTXPTSceneEffectDesc).
+bool IsRTXPTSceneEffectValid(const RTXPTSceneEffectDesc& Desc);
+
+// The committed state of one effect: its description, with the material it shows. Immutable once published.
+struct RTXPTSceneEffect
+{
+    RTXPTSceneEffectDesc                      Desc;
+    std::shared_ptr<const RTXPTMaterialAsset> Material;
+};
+
 // The committed state of one instance. Immutable once published.
 struct RTXPTSceneInstanceState
 {
@@ -405,15 +444,24 @@ struct RTXPTSceneSnapshot
 {
     // Increments on every commit, also when nothing changed.
     Uint64 SnapshotId = 0;
-    // Changes when anything that affects the image changed: an enabled instance's existence, transform, pose or
-    // materials, enabling, or lights. Repeating equal values does not change it.
+    // Changes when anything that affects the image of the scene changed: an enabled instance's existence, transform,
+    // pose or materials, enabling, or lights. Repeating equal values does not change it. The effects do not change it:
+    // they follow EffectRevisions.
     Uint64 ContentRevision = 0;
     // Changes when the analytic lights change.
     Uint64 LightRevision = 0;
+    // Per bit of an effect mask: changes when the effects that have the bit change, in their order. Revisions only grow.
+    std::array<Uint64, kRTXPTEffectMaskBitCount> EffectRevisions = {};
 
     // The live instances, ordered by slot.
     std::vector<std::shared_ptr<const RTXPTSceneInstanceState>> Instances;
     std::shared_ptr<const std::vector<RTXPTSceneLight>>         Lights;
+    // The effects, in the order SetEffects gave them.
+    std::shared_ptr<const std::vector<RTXPTSceneEffect>> Effects;
+
+    // The latest revision of the effects that share a bit with Mask: it changes exactly when those effects change.
+    // Zero for an empty mask.
+    Uint64 GetEffectRevision(Uint8 Mask) const;
 };
 
 using RTXPTSceneSnapshotPtr = std::shared_ptr<const RTXPTSceneSnapshot>;
@@ -451,6 +499,10 @@ public:
     RTXPTSceneResult SetInstanceContinuity(RTXPTInstanceHandle Handle, RTXPTInstanceContinuity Continuity);
     RTXPTSceneResult RemoveInstance(RTXPTInstanceHandle Handle);
     RTXPTSceneResult SetLights(const RTXPTSceneLight* pLights, Uint32 LightCount);
+    // Replaces the effects (see RTXPTSceneEffectDesc). It is not a content change: only the revisions of the mask bits
+    // whose effects change advance (RTXPTSceneSnapshot::EffectRevisions), and the views that see those effects follow
+    // them (see RTXPTEmbeddedView::Render). The materials of the effects stay resident while they are shown.
+    RTXPTSceneResult SetEffects(const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount);
     RTXPTSceneResult CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot);
     void             CancelUpdate();
 

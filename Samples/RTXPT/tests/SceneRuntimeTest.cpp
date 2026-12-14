@@ -636,6 +636,88 @@ static void TestIndependentSurfaceLifetimes()
         Require((Instance->Handle.Slot == B.Slot) == (History.FindPreviousRigid(*Instance) != nullptr), "restoration invalidates A without discarding B");
 }
 
+static RTXPTSceneEffectDesc MakeEffect(const RTXPTMaterialHandle& Material, Uint8 Mask, float X = 0)
+{
+    RTXPTSceneEffectDesc Desc;
+    Desc.Origin   = float3{X, 0, 0};
+    Desc.Material = Material;
+    Desc.Mask     = Mask;
+    return Desc;
+}
+
+// Effects are set within an update, validated, and versioned per mask bit apart from the content; they keep their
+// materials resident.
+static void TestEffects()
+{
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime, 1.0f);
+    const RTXPTMaterialHandle Rough    = RegisterMaterial(Runtime, 0.5f);
+    constexpr Uint8           MainBit = 0x1, MirrorBit = 0x2;
+
+    const RTXPTSceneEffectDesc Main = MakeEffect(Material, MainBit);
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetEffects(&Main, 1), "effects outside an update");
+
+    const auto Commit = [&](const RTXPTSceneEffectDesc* pEffects, Uint32 Count, const char* Text) {
+        RTXPTSceneSnapshotPtr Snapshot;
+        RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.SetEffects(pEffects, Count), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Snapshot), Text);
+        return Snapshot;
+    };
+
+    const RTXPTSceneSnapshotPtr Empty = Commit(nullptr, 0, "no effects");
+    Require(Empty->Effects && Empty->Effects->empty() && Empty->GetEffectRevision(0xFF) == 0, "a scene starts without effects");
+
+    // Invalid effects are rejected and leave the effects as they were.
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin invalid effects");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEffects(nullptr, 1), "null effects");
+    RTXPTSceneEffectDesc Flat = Main;
+    Flat.Up                   = Flat.Right;
+    Require(!IsRTXPTSceneEffectValid(Flat), "a quad without area is invalid");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEffects(&Flat, 1), "a quad without area");
+    RTXPTSceneEffectDesc Shifted = Main;
+    Shifted.BlendShift           = 2;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEffects(&Shifted, 1), "a blend shift past 1");
+    RTXPTSceneEffectDesc Unregistered = Main;
+    Unregistered.Material             = {};
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetEffects(&Unregistered, 1), "an effect without material");
+    RTXPTSceneSnapshotPtr Rejected;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Rejected), "commit invalid effects");
+    Require(Rejected->Effects->empty(), "rejected effects are not set");
+    Require(IsRTXPTSceneEffectValid(Main), "a unit quad is valid");
+
+    const RTXPTSceneEffectDesc  Both[] = {Main, MakeEffect(Material, MirrorBit, 1)};
+    const RTXPTSceneSnapshotPtr First  = Commit(Both, 2, "two views' effects");
+    Require(First->Effects->size() == 2 && First->ContentRevision == Empty->ContentRevision, "effects are not content");
+    Require(First->GetEffectRevision(MainBit) != 0 && First->GetEffectRevision(MirrorBit) != 0, "each bit with new effects advances");
+
+    const RTXPTSceneSnapshotPtr Same = Commit(Both, 2, "the same effects");
+    Require(Same->EffectRevisions == First->EffectRevisions, "equal effects change no revision");
+
+    // Only the bit whose effects change advances.
+    const RTXPTSceneEffectDesc  Moved[] = {Main, MakeEffect(Material, MirrorBit, 2)};
+    const RTXPTSceneSnapshotPtr Second  = Commit(Moved, 2, "the mirror's effect moves");
+    Require(Second->GetEffectRevision(MainBit) == First->GetEffectRevision(MainBit), "the main view's effects keep their revision");
+    Require(Second->GetEffectRevision(MirrorBit) != First->GetEffectRevision(MirrorBit), "the mirror's effects advance");
+    Require(Second->GetEffectRevision(MainBit | MirrorBit) == Second->GetEffectRevision(MirrorBit), "a mask follows the latest of its bits");
+
+    const RTXPTSceneEffectDesc  Rougher[] = {MakeEffect(Rough, MainBit), Moved[1]};
+    const RTXPTSceneSnapshotPtr Third     = Commit(Rougher, 2, "the main effect shows another material");
+    Require(Third->GetEffectRevision(MainBit) != Second->GetEffectRevision(MainBit), "another material advances its bit");
+
+    // A released material stays with the effects that show it, but cannot be shown again.
+    RequireResult(RTXPTSceneResult::Ok, Runtime.ReleaseMaterial(Rough), "release the shown material");
+    Require((*Third->Effects)[0].Material->Data.roughnessFactor == 0.5f, "effects keep released materials");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin released material");
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetEffects(Rougher, 2), "show a released material");
+    Runtime.CancelUpdate();
+
+    const RTXPTSceneSnapshotPtr Cleared = Commit(nullptr, 0, "clear the effects");
+    Require(Cleared->Effects->empty() && Cleared->GetEffectRevision(MainBit) != Third->GetEffectRevision(MainBit) &&
+                Cleared->GetEffectRevision(MirrorBit) != Third->GetEffectRevision(MirrorBit),
+            "clearing the effects advances every bit that had some");
+}
+
 int main()
 {
     try
@@ -650,6 +732,7 @@ int main()
         TestPreparedRigidHistory();
         TestIndependentSurfaceLifetimes();
         TestSkinnedVertexHistory();
+        TestEffects();
     }
     catch (const std::exception& Error)
     {

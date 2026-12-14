@@ -82,6 +82,9 @@ struct RTXPTEmbeddedSceneCreateInfo
     float                            RadianceScale   = 1.0f;
 };
 
+//The radiance a view hands on includes the effects it sees (RTXPTViewInstanceMasks::Effects): in Reference its samples,
+//in the realtime modes the HDR of their last stage (NoisyRadiance of Raw, DenoisedRadiance of Native, UpscaledRadiance,
+//ReconstructedRadiance), none of the inputs of their denoisers, super resolution and reconstruction.
 enum class RTXPTViewOutput
 {
     Display,
@@ -307,6 +310,11 @@ public:
     //the rays leaving any other surface those that share a bit with InstanceMasks.World. A change of the masks, or of
     //the instances' masks, does not restart the history by itself: the host resets it (ResetHistory) when what the view
     //sees changes.
+    //
+    //InstanceMasks.Effects selects the effects the view sees (RTXPTSceneEffectDesc), on a device that supports them
+    //(IsRTXPTEffectsSupported). Reference adds them to its samples and restarts its accumulation when they change
+    //(RTXPTSceneSnapshot::GetEffectRevision); the realtime modes add them to their HDR after denoising, super resolution
+    //and reconstruction, so they keep no history of them and need no restart.
     RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {});
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.

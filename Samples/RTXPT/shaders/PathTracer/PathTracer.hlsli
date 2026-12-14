@@ -399,6 +399,7 @@ namespace PathTracer
         path.SetThp(float3(1.0, 1.0, 1.0));
         path.setActive();
         path.setDeltaOnlyPath(true);
+        path.setDeltaTransmissionPath(true);
         path.setFlag(PathFlags::seesViewModels);
         path.rayCone = RayCone::make(0.0, pixelConeSpreadAngle);
 
@@ -651,6 +652,7 @@ namespace PathTracer
         path.setScatterSpecular((lobe & (kBSDFLobeSpecularReflection | kBSDFLobeSpecularTransmission | kBSDFLobeDeltaReflection | kBSDFLobeDeltaTransmission)) != 0u);
         path.setScatterDelta((lobe & kBSDFLobeDelta) != 0u);
         path.setDeltaOnlyPath(path.isDeltaOnlyPath() && ((lobe & kBSDFLobeDelta) != 0u));
+        path.setDeltaTransmissionPath(path.isDeltaTransmissionPath() && ((lobe & kBSDFLobeDeltaTransmission) != 0u));
 
         if (isTransmission)
             UpdateNestedDielectricsOnScatterTransmission(surfaceData.shadingData, path, workingContext);

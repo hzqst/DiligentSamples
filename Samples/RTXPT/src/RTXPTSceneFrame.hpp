@@ -57,6 +57,8 @@ struct RTXPTSceneFrameStats
     Uint64 AssetUploadBytes           = 0;
     Uint64 EmissiveBuildCount         = 0;
     Uint64 PipelineCompileCount       = 0;
+    // Builds of the effect TLAS, which a Prepare skips when the effects did not change.
+    Uint64 EffectTLASBuildCount = 0;
 
     Uint32 InstanceCount                 = 0;
     Uint32 SubInstanceCount              = 0;
@@ -69,6 +71,7 @@ struct RTXPTSceneFrameStats
     Uint32 SamplerCount                  = 0; // Includes the permanent default sampler.
     Uint32 SamplerCapacity               = 0;
     Uint32 EmissiveTriangleCount         = 0;
+    Uint32 EffectCount                   = 0;
     Uint32 ValidPreviousRigidInstances   = 0;
     Uint32 ValidPreviousSkinnedInstances = 0;
     Uint32 InvalidHistoryInstances       = 0;
@@ -111,10 +114,24 @@ struct RTXPTSceneFrame
     IPipelineResourceSignature* pMaterialSamplerSignature = nullptr;
     IShaderResourceBinding*     pMaterialSamplerSRB       = nullptr;
     const RTXPTLights*          pLights                   = nullptr;
+    // The effects of the snapshot (RTXPTSceneSnapshot::Effects) on a device that supports them
+    // (IsRTXPTEffectsSupported), null on another one: the TLAS of one instance per effect, its mask the effect's and its
+    // instance ID the index of its record (RTXPTEffectData) in pEffectBuffer, and EffectMask, the union of the masks.
+    // Both objects are bound even without effects. The TLAS binds no hit groups: only inline rays trace it.
+    ITopLevelAS* pEffectTLAS   = nullptr;
+    IBuffer*     pEffectBuffer = nullptr;
+    Uint8        EffectMask    = 0;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;
 };
+
+// Whether the effects of a scene (RTXPTSceneEffectDesc) show on Device: their rays trace inline, from the ray
+// generation shader. On a device without inline ray tracing no view sees them.
+inline bool IsRTXPTEffectsSupported(IRenderDevice* Device)
+{
+    return (Device->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING) != 0;
+}
 
 // Prepares the GPU frames of the snapshots of one RTXPTSceneRuntime on one device. All GPU work of a builder must be
 // recorded on contexts of one queue in the order of the calls.

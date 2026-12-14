@@ -86,11 +86,14 @@ constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 
 // The TLAS inclusion masks of a view's rays: a ray hits an instance only where the instance's mask shares a bit with
 // the ray's. Camera is the mask of the rays leaving the camera or a view model (RTXPTInstanceDesc::ViewModel), and
-// World the mask of the rays leaving any other surface. Neither may be zero.
+// World the mask of the rays leaving any other surface. Neither may be zero. Effects is the mask of the effects the
+// view sees (RTXPTSceneEffectDesc::Mask), 0 for none: its camera rays, and the rays that continue them straight
+// through glass (delta transmission), see the effects in front of the first surface they hit; no other ray sees them.
 struct RTXPTViewInstanceMasks
 {
-    Uint8 Camera = kRTXPTDefaultInstanceMask;
-    Uint8 World  = kRTXPTDefaultInstanceMask;
+    Uint8 Camera  = kRTXPTDefaultInstanceMask;
+    Uint8 World   = kRTXPTDefaultInstanceMask;
+    Uint8 Effects = 0;
 };
 
 // The light sampling techniques of PathTracerConstants::NEEType and RTXPTLightsBakerSettings::ImportanceSamplingType.
@@ -122,7 +125,7 @@ struct PathTracerConstants
 
     float  denoisingLayersSplitStopThreshold               = 0.95f;
     float  radianceScale                                   = 1.0f; // Working units of the traced radiance per scene unit; the outputs divide by it.
-    Uint32 _padding4                                       = 0;
+    Uint32 effectInclusionMask                             = 0;    // The effects the view's camera sees (RTXPTViewInstanceMasks::Effects).
     float  denoisingLayersSuppressPrimaryIndirectSpecularK = 0.0f;
 
     float  denoiserRadianceClampK                 = 0.0f;
