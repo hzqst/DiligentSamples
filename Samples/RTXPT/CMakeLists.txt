@@ -23,6 +23,7 @@ set(INCLUDE
     src/RTXPTSceneGraph.hpp
     src/RTXPTMaterials.hpp
     src/RTXPTMaterialData.hpp
+    src/RTXPTMaterialSamplerSignature.hpp
     src/RTXPTLights.hpp
     src/RTXPTLightsBaker.hpp
     src/RTXPTEnvironmentLights.hpp

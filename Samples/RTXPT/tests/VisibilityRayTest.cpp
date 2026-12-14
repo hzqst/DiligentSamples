@@ -516,7 +516,7 @@ RWStructuredBuffer<uint4> u_Hits;
     Materials[1].flags             = kMaterialFlag_CullBackFaces; // Reversed by the index buffer.
     Materials[2].flags             = kMaterialFlag_CullBackFaces; // Non-indexed, facing the camera.
     Materials[3].flags             = kMaterialFlag_AlphaTested | kMaterialFlag_UseBaseColorAlpha;
-    Materials[5].baseColorUV.U.z   = 0.25f;
+    Materials[5].baseColorUV.U.z   = 1.25f; // Beyond U=1, where the wrap and clamp samplers differ.
     Materials[5].flags             = kMaterialFlag_AlphaTested | kMaterialFlag_HasBaseColorTexture;
     Materials[6].flags             = kMaterialFlag_AlphaBlend;
     Materials[6].baseColorFactor.w = 0;
@@ -537,10 +537,9 @@ RWStructuredBuffer<uint4> u_Hits;
     };
     Uint32 ExpectedCoverage[] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0};
     RequireCoverage(ExpectedCoverage, static_cast<Uint32>(std::size(ExpectedCoverage)), "Material coverage differs across ray paths");
-    // Both triangles clamp to the last, opaque texel. The ray through material 5 that the
-    // wrapped, mixed texel let pass is now occluded.
+    // Only the sampler changes. Both triangles clamp to the last, opaque texel, so the ray through
+    // material 5 that the wrapped, mixed texel let pass is now occluded.
     constexpr Uint32 kClampedRay = 10;
-    Materials[5].baseColorUV.U.z += 1.0f;
     SetMaterialSamplerIndex(Materials[5], RTXPTSamplerSlot::BaseColor, kClampSampler);
     UploadMaterials();
     Context->TraceRays(Trace);

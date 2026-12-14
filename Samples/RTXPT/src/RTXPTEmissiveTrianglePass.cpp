@@ -36,7 +36,6 @@
 #include "AsyncPrefix.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <utility>
 
 namespace Diligent
@@ -191,14 +190,19 @@ bool RTXPTEmissiveTrianglePass::Bind(const RTXPTEmissiveTriangleBindings& Bindin
         DEV_ERROR("RTXPT emissive triangle pass requires the material samplers it was compiled for");
         return false;
     }
-    RTXPTEmissiveTriangleBindings Key = Bindings;
-    Key.pMaterialTextures             = nullptr;
-    Key.pMaterialSamplers             = nullptr;
-    const bool TexturesEqual          = std::equal(m_BoundTextures.begin(), m_BoundTextures.end(),
+    // Compare resource identities without structure padding. The table sizes equal the compiled ones.
+    const bool BuffersEqual = Bindings.pMaterialBuffer == m_Bound.pMaterialBuffer &&
+        Bindings.pSubInstanceBuffer == m_Bound.pSubInstanceBuffer &&
+        Bindings.pSubInstanceTransformBuffer == m_Bound.pSubInstanceTransformBuffer &&
+        Bindings.pVertexBuffer == m_Bound.pVertexBuffer &&
+        Bindings.pSkinnedVertexBuffer == m_Bound.pSkinnedVertexBuffer &&
+        Bindings.pIndexBuffer == m_Bound.pIndexBuffer &&
+        Bindings.pEmissiveTriangleBuffer == m_Bound.pEmissiveTriangleBuffer;
+    const bool TexturesEqual = std::equal(m_BoundTextures.begin(), m_BoundTextures.end(),
                                           Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
-    const bool SamplersEqual          = std::equal(m_BoundSamplers.begin(), m_BoundSamplers.end(),
+    const bool SamplersEqual = std::equal(m_BoundSamplers.begin(), m_BoundSamplers.end(),
                                           Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
-    if (m_SRB && std::memcmp(&Key, &m_Bound, sizeof(Key)) == 0 && TexturesEqual && SamplersEqual)
+    if (m_SRB && BuffersEqual && TexturesEqual && SamplersEqual)
         return true;
 
     if (m_IndexBuffer != Bindings.pIndexBuffer)
@@ -260,8 +264,10 @@ bool RTXPTEmissiveTrianglePass::Bind(const RTXPTEmissiveTriangleBindings& Bindin
     pTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
     pSamplerVar->SetArray(Bindings.pMaterialSamplers, 0, SamplerCount);
 
-    m_SRB   = std::move(pSRB);
-    m_Bound = Key;
+    m_SRB                     = std::move(pSRB);
+    m_Bound                   = Bindings;
+    m_Bound.pMaterialTextures = nullptr;
+    m_Bound.pMaterialSamplers = nullptr;
     m_BoundTextures.assign(Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
     m_BoundSamplers.assign(Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
     return true;

@@ -18,7 +18,9 @@
 #include "DeviceContext.h"
 #include "DeviceObject.h"
 #include "EngineFactory.h"
+#include "PipelineResourceSignature.h"
 #include "RenderDevice.h"
+#include "ShaderResourceBinding.h"
 #include "TopLevelAS.h"
 #include "RTXPTLights.hpp"
 #include "RTXPTSceneRuntime.hpp"
@@ -103,10 +105,12 @@ struct RTXPTSceneFrame
     IBuffer*              pMaterialBuffer             = nullptr;
     IDeviceObject* const* ppMaterialTextures          = nullptr;
     // The size of the bindless table; unused entries hold a placeholder texture.
-    Uint32                MaterialTextureCount = 0;
-    IDeviceObject* const* ppMaterialSamplers   = nullptr;
-    Uint32                MaterialSamplerCount = 0; // Table capacity, including default-filled entries.
-    const RTXPTLights*    pLights              = nullptr;
+    Uint32 MaterialTextureCount = 0;
+    // The binding of the material sampler table that every ray tracing pass of the frame shares. The signature is
+    // replaced when the table grows, and the binding when an entry changes.
+    IPipelineResourceSignature* pMaterialSamplerSignature = nullptr;
+    IShaderResourceBinding*     pMaterialSamplerSRB       = nullptr;
+    const RTXPTLights*          pLights                   = nullptr;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;

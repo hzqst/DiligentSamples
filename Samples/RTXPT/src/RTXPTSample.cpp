@@ -1543,16 +1543,14 @@ void RTXPTSample::CreateSceneDependentPasses()
     LOG_INFO_MESSAGE("RTXPT native FP16: ", UseFp16Types ? "enabled" : "disabled",
                      "; requested: ", m_ReferenceUI.UseFp16Types ? "yes" : "no");
 
-    RTXPTRayTracingPassCreateInfo RaysCI;
-    RaysCI.pEngineFactory  = m_pEngineFactory;
-    RaysCI.pStateCache     = m_pStateCache;
-    RaysCI.pPSOCache       = m_pPSOCache;
-    RaysCI.pFrameConstants = m_FrameConstantsCB;
-    // The scene frame's bindless table is sized in steps, so it always holds textures; any-hit filtering follows the
-    // geometry flags of each material binding.
+    RTXPTRayTracingPassCreateInfo& RaysCI = m_RayTracingPassCI;
+    RaysCI                                = {};
+    RaysCI.pEngineFactory                 = m_pEngineFactory;
+    RaysCI.pStateCache                    = m_pStateCache;
+    RaysCI.pPSOCache                      = m_pPSOCache;
+    RaysCI.pFrameConstants                = m_FrameConstantsCB;
+    // Any-hit filtering follows the geometry flags of each material binding.
     RaysCI.IndexValueType               = VT_UINT32;
-    RaysCI.MaterialTextureCount         = m_SceneFrames.GetFrame().MaterialTextureCount;
-    RaysCI.MaterialSamplerCount         = m_SceneFrames.GetFrame().MaterialSamplerCount;
     RaysCI.EnableAnyHit                 = true;
     RaysCI.EnableLDSamplerForBSDF       = m_ReferenceUI.EnableLDSamplerForBSDF;
     RaysCI.RayTracingSupported          = m_FeatureCaps.RayTracing;
@@ -1565,8 +1563,7 @@ void RTXPTSample::CreateSceneDependentPasses()
     RaysCI.EnableHitObject              = m_EnableHitObject;
     RaysCI.EnableThreadReorder          = m_EnableThreadReorder;
     RaysCI.EnableSharc                  = EnableSharc;
-    const bool RTReady =
-        m_RayTracingPass.Initialize(m_pDevice, m_pImmediateContext, RaysCI) && BindSceneFrame();
+    const bool RTReady                  = InitializeRayTracingPass() && BindSceneFrame();
 
     if (!RTReady)
     {
@@ -1603,11 +1600,25 @@ bool RTXPTSample::PrepareSceneFrame()
     return BindSceneFrame();
 }
 
+// The path tracer is compiled for the material tables of the scene frame. The frame sizes its bindless texture table in
+// steps, so it always holds textures, and always has a sampler table.
+bool RTXPTSample::InitializeRayTracingPass()
+{
+    const RTXPTSceneFrame&        Frame  = m_SceneFrames.GetFrame();
+    RTXPTRayTracingPassCreateInfo RaysCI = m_RayTracingPassCI;
+    RaysCI.MaterialTextureCount          = Frame.MaterialTextureCount;
+    RaysCI.pMaterialSamplerSignature     = Frame.pMaterialSamplerSignature;
+    return m_RayTracingPass.Initialize(m_pDevice, m_pImmediateContext, RaysCI);
+}
+
 bool RTXPTSample::BindSceneFrame()
 {
-    const RTXPTSceneFrame& Frame       = m_SceneFrames.GetFrame();
-    const bool             TablesMatch = m_RayTracingPass.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.MaterialSamplerCount);
-    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr || !TablesMatch)
+    const RTXPTSceneFrame& Frame = m_SceneFrames.GetFrame();
+    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr)
+        return false;
+    // The tables grow with the scene.
+    const bool TablesMatch = m_RayTracingPass.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.pMaterialSamplerSignature);
+    if (!TablesMatch && !InitializeRayTracingPass())
         return false;
 
     RTXPTRayTracingBindings Bindings;
@@ -1621,8 +1632,7 @@ bool RTXPTSample::BindSceneFrame()
     Bindings.pIndexBuffer                  = Frame.pIndexBuffer;
     Bindings.pMaterialTextures             = Frame.ppMaterialTextures;
     Bindings.MaterialTextureCount          = Frame.MaterialTextureCount;
-    Bindings.pMaterialSamplers             = Frame.ppMaterialSamplers;
-    Bindings.MaterialSamplerCount          = Frame.MaterialSamplerCount;
+    Bindings.pMaterialSamplerSRB           = Frame.pMaterialSamplerSRB;
     Bindings.pLightBuffer                  = m_LightsBaker.GetLightBuffer();
     Bindings.pLightExBuffer                = m_LightsBaker.GetLightExBuffer();
     Bindings.pLightingControlBuffer        = m_LightsBaker.GetControlBuffer();

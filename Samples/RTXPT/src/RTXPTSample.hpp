@@ -203,6 +203,7 @@ private:
     bool                                ImportScene();
     bool                                UpdateSceneInstances();
     bool                                PrepareSceneFrame();
+    bool                                InitializeRayTracingPass();
     bool                                BindSceneFrame();
     bool                                EnsureRenderTargets();
     void                                ClearFallback(const float4& ClearColor);
@@ -263,6 +264,7 @@ private:
     Uint64                             m_SceneEmissiveRevision = 0;
     RTXPTRenderTargets                 m_RenderTargets;
     RTXPTRayTracingPass                m_RayTracingPass;
+    RTXPTRayTracingPassCreateInfo      m_RayTracingPassCI;
     SharcIntegration                   m_Sharc;
     AdaptiveSampling                   m_AdaptiveSampling;
     SharcSettings                      m_SharcSettings;

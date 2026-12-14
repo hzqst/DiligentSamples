@@ -190,7 +190,7 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::SceneBuffersFailed: return "the scene buffers could not be created";
         case RTXPTErrorCode::ArenaAllocationFailed: return "a geometry arena allocation failed";
         case RTXPTErrorCode::BindlessTableExceeded: return "material textures or samplers exceed the bindless table";
-        case RTXPTErrorCode::MaterialSamplerFailed: return "a material sampler could not be created";
+        case RTXPTErrorCode::MaterialSamplerFailed: return "a material sampler or the binding of the sampler table could not be created";
         case RTXPTErrorCode::SkinningPassFailed: return "the skinning pass could not be compiled";
         case RTXPTErrorCode::JointPaletteFailed: return "the joint palette could not be uploaded";
         case RTXPTErrorCode::SkinningBindingsFailed: return "the skinning resources could not be bound";

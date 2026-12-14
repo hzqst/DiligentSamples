@@ -354,7 +354,7 @@ struct RTXPTEmbeddedView::Impl
         RaysCI.pFrameConstants              = Constants;
         RaysCI.IndexValueType               = VT_UINT32;
         RaysCI.MaterialTextureCount         = Frame.MaterialTextureCount;
-        RaysCI.MaterialSamplerCount         = Frame.MaterialSamplerCount;
+        RaysCI.pMaterialSamplerSignature    = Frame.pMaterialSamplerSignature;
         RaysCI.EnableAnyHit                 = true;
         RaysCI.RayTracingSupported          = true;
         RaysCI.StandaloneRTShadersSupported = true;
@@ -396,7 +396,7 @@ struct RTXPTEmbeddedView::Impl
             LightsBaker.RequestProxyRebuild();
             EmissiveRevision = Frame.EmissiveRevision;
         }
-        const bool TablesChanged = !Rays.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.MaterialSamplerCount);
+        const bool TablesChanged = !Rays.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.pMaterialSamplerSignature);
         if (TablesChanged && !InitializeRays(Frame))
             return false;
 
@@ -411,8 +411,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pIndexBuffer                  = Frame.pIndexBuffer;
         Bindings.pMaterialTextures             = Frame.ppMaterialTextures;
         Bindings.MaterialTextureCount          = Frame.MaterialTextureCount;
-        Bindings.pMaterialSamplers             = Frame.ppMaterialSamplers;
-        Bindings.MaterialSamplerCount          = Frame.MaterialSamplerCount;
+        Bindings.pMaterialSamplerSRB           = Frame.pMaterialSamplerSRB;
         Bindings.pLightBuffer                  = LightsBaker.GetLightBuffer();
         Bindings.pLightExBuffer                = LightsBaker.GetLightExBuffer();
         Bindings.pLightingControlBuffer        = LightsBaker.GetControlBuffer();

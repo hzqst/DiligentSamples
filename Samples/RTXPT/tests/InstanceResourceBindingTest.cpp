@@ -29,6 +29,7 @@
 #include "RTXPTLightPacking.hpp"
 #include "RTXPTMaterialData.hpp"
 #include "RTXPTPostProcessPass.hpp"
+#include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTRayTracingPass.hpp"
 #include "RTXPTShaderSource.hpp"
 #include "RTXPTSkinnedGeometry.hpp"
@@ -581,7 +582,14 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     CI.pStateCache      = Cache;
     CI.IndexValueType   = VT_UINT32;
     CI.ComputeSupported = true;
-    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, "requires non-empty material texture and sampler tables");
+    // Each table is required on its own.
+    constexpr char kEmptyTables[] = "requires non-empty material texture and sampler tables";
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
+    CI.MaterialTextureCount = kMaterialTextureCount;
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
+    CI.MaterialTextureCount = 0;
+    CI.MaterialSamplerCount = kMaterialSamplerCount;
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
     ViewFixture                   View{Gpu, 1};
     RTXPTRayTracingPass           Rays;
     RTXPTRayTracingPassCreateInfo RaysCI;
@@ -590,7 +598,16 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     RaysCI.pFrameConstants     = View.Constants;
     RaysCI.IndexValueType      = VT_UINT32;
     RaysCI.RayTracingSupported = RaysCI.StandaloneRTShadersSupported = true;
-    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, "requires non-empty material texture and sampler tables");
+    constexpr char kMissingRayTables[]                               = "requires a non-empty material texture table and a material sampler signature";
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
+    RaysCI.MaterialTextureCount = kMaterialTextureCount;
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
+    RefCntAutoPtr<IPipelineResourceSignature> SamplerSignature;
+    CreateRTXPTMaterialSamplerSignature(Gpu.Device, kMaterialSamplerCount, &SamplerSignature);
+    Require(SamplerSignature != nullptr, "Cannot create material sampler signature");
+    RaysCI.MaterialTextureCount      = 0;
+    RaysCI.pMaterialSamplerSignature = SamplerSignature;
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
 
     constexpr std::array<Uint32, 3> Capacities{{kMaterialTextureCount, 1024, 4096}};
     std::vector<Uint8>              Expected;
@@ -609,6 +626,16 @@ void CheckMaterialTextureTables(const GPU& Gpu)
         {
             Bindings.MaterialTextureCount = Count;
             RequireRejected([&] { return Pass.Bind(Bindings); }, "requires the material textures it was compiled for");
+        }
+        constexpr char kWrongSamplers[] = "requires the material samplers it was compiled for";
+        Bindings                        = Textured.GetBindings();
+        Bindings.pMaterialSamplers      = nullptr;
+        RequireRejected([&] { return Pass.Bind(Bindings); }, kWrongSamplers);
+        Bindings = Textured.GetBindings();
+        for (Uint32 Count : {0u, kMaterialSamplerCount + 1})
+        {
+            Bindings.MaterialSamplerCount = Count;
+            RequireRejected([&] { return Pass.Bind(Bindings); }, kWrongSamplers);
         }
         Plain.Render(Gpu, Pass);
         const auto PlainOutput = Readback(Gpu, Plain.Output);

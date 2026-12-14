@@ -25,6 +25,7 @@
  */
 
 #include "RTXPTRayTracingPass.hpp"
+#include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTShaderSource.hpp"
 #include "RTXPTPipelineStateCache.hpp"
 #include "DebugUtilities.hpp"
@@ -34,6 +35,7 @@
 #include "MapHelper.hpp"
 #include "RenderStateCache.h"
 #include "ShaderMacroHelper.hpp"
+#include "StringTools.h"
 
 #include "AsyncPrefix.hpp"
 
@@ -79,12 +81,82 @@ size_t GetVariantIndex(RTXPTPathTraceVariant Variant)
     return static_cast<size_t>(Variant);
 }
 
+// Resources set per dispatch. Every other resource is mutable: Bind creates new resource bindings when one changes.
+constexpr const char* kDynamicResourceNames[] = {
+    "u_SubSamplingPixelList", "cbSharc", "u_SharcHash", "u_SharcAccumulation", "u_SharcResolved", "u_SharcPathState",
+    "u_Output", "u_ScreenMotionVectors", "u_OutputColor", "u_Depth", "u_MotionVectors", "u_Throughput", "u_SpecularHitT",
+    "u_StableRadiance", "u_DenoisingLayersHeader", "u_DenoisingLayersBuffer", "u_SunDirectLighting", "u_SunHitDistance"};
+
+// None of these buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
+constexpr const char* kNoDynamicBufferNames[] = {
+    "t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
+    "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer"};
+
+// HLSL declares the index buffer as Buffer<uint>, which reflection reports as a plain buffer SRV.
+constexpr char kIndexBufferName[] = "t_IndexBuffer";
+
+template <size_t NameCount>
+bool ContainsName(const char* const (&Names)[NameCount], const char* Name)
+{
+    return std::any_of(std::begin(Names), std::end(Names), [Name](const char* Entry) { return SafeStrEqual(Entry, Name); });
+}
+
+// Declares every resource the shaders reflect, apart from the shared material samplers, for the stages of the
+// shaders that reflect it. A variable of the signature therefore exists only in a stage whose shader uses it.
+void CreatePassSignature(IRenderDevice* pDevice, const std::vector<IShader*>& Shaders, IPipelineResourceSignature** ppSignature)
+{
+    std::vector<PipelineResourceDesc> Resources;
+    for (IShader* pShader : Shaders)
+    {
+        const SHADER_TYPE Stage = pShader->GetDesc().ShaderType;
+        for (Uint32 i = 0; i < pShader->GetResourceCount(); ++i)
+        {
+            ShaderResourceDesc Reflected;
+            pShader->GetResourceDesc(i, Reflected);
+            if (SafeStrEqual(Reflected.Name, kRTXPTMaterialSamplersName))
+                continue;
+
+            const auto Declared = std::find_if(Resources.begin(), Resources.end(), [&](const PipelineResourceDesc& Resource) {
+                return SafeStrEqual(Resource.Name, Reflected.Name);
+            });
+            if (Declared != Resources.end())
+            {
+                if (Declared->ResourceType != Reflected.Type || Declared->ArraySize != Reflected.ArraySize)
+                {
+                    LOG_ERROR_MESSAGE("RTXPT path trace stages declare different resources named ", Reflected.Name);
+                    return;
+                }
+                Declared->ShaderStages |= Stage;
+                continue;
+            }
+
+            PIPELINE_RESOURCE_FLAGS Flags = PIPELINE_RESOURCE_FLAG_NONE;
+            if (ContainsName(kNoDynamicBufferNames, Reflected.Name))
+                Flags |= PIPELINE_RESOURCE_FLAG_NO_DYNAMIC_BUFFERS;
+            if (SafeStrEqual(Reflected.Name, kIndexBufferName))
+                Flags |= PIPELINE_RESOURCE_FLAG_FORMATTED_BUFFER;
+            const SHADER_RESOURCE_VARIABLE_TYPE VarType = ContainsName(kDynamicResourceNames, Reflected.Name) ?
+                SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC :
+                SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+            Resources.emplace_back(Stage, Reflected.Name, Reflected.ArraySize, Reflected.Type, VarType, Flags);
+        }
+    }
+
+    PipelineResourceSignatureDesc Desc;
+    Desc.Name         = "RTXPT path trace resources";
+    Desc.Resources    = Resources.data();
+    Desc.NumResources = static_cast<Uint32>(Resources.size());
+    Desc.BindingIndex = 0;
+    pDevice->CreatePipelineResourceSignature(Desc, ppSignature);
+}
+
 } // namespace
 
 void RTXPTRayTracingPass::Reset()
 {
     for (VariantState& State : m_Variants)
     {
+        State.Signature.Release();
         State.PSO.Release();
         State.SRB.Release();
         State.SBT.Release();
@@ -94,10 +166,11 @@ void RTXPTRayTracingPass::Reset()
     m_FrameConstants.Release();
     m_IndexBufferView.Release();
     m_IndexBuffer.Release();
+    m_MaterialSamplerSignature.Release();
+    m_MaterialSamplerSRB.Release();
     m_Bound       = {};
     m_HasBindings = false;
     m_BoundTextures.clear();
-    m_BoundSamplers.clear();
     m_IndexValueType      = VT_UNDEFINED;
     m_UseAnyHitTextures   = false;
     m_UseHitObject        = false;
@@ -155,11 +228,12 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         return false;
     }
 
-    if (CreateInfo.MaterialTextureCount == 0 || CreateInfo.MaterialSamplerCount == 0)
+    if (CreateInfo.MaterialTextureCount == 0 || CreateInfo.pMaterialSamplerSignature == nullptr)
     {
-        LOG_ERROR_MESSAGE("RTXPT path tracer requires non-empty material texture and sampler tables");
+        LOG_ERROR_MESSAGE("RTXPT path tracer requires a non-empty material texture table and a material sampler signature");
         return false;
     }
+    m_MaterialSamplerSignature = CreateInfo.pMaterialSamplerSignature;
 
     const bool UseAnyHit           = CreateInfo.EnableAnyHit;
     const bool UseInlineVisibility = CreateInfo.EnableInlineVisibility &&
@@ -198,18 +272,8 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         return false;
     }
 
-    // Material data is read by raygen for nested dielectric media and by hit shaders for surface shading.
-    const SHADER_TYPE HitStages = (UseAnyHit && (!UseHitObject || !UseInlineVisibility) ?
-                                       (SHADER_TYPE_RAY_CLOSEST_HIT | SHADER_TYPE_RAY_ANY_HIT) :
-                                       SHADER_TYPE_RAY_CLOSEST_HIT) |
-        (UseHitObject ? SHADER_TYPE_RAY_GEN : SHADER_TYPE_UNKNOWN);
-    const SHADER_TYPE EnvStages = SHADER_TYPE_RAY_GEN | HitStages |
-        (!UseHitObject || !UseInlineVisibility ? SHADER_TYPE_RAY_MISS : SHADER_TYPE_UNKNOWN);
-    const SHADER_TYPE ConstStages   = EnvStages | HitStages;
-    const SHADER_TYPE DynamicStages = EnvStages;
-
     m_Stats.MaterialTextureCount = CreateInfo.MaterialTextureCount;
-    m_Stats.MaterialSamplerCount = CreateInfo.MaterialSamplerCount;
+    m_Stats.MaterialSamplerCount = GetRTXPTMaterialSamplerCount(CreateInfo.pMaterialSamplerSignature);
 
     auto CreateVariant = [&](RTXPTPathTraceVariant Variant) {
         VariantState& State = m_Variants[GetVariantIndex(Variant)];
@@ -240,7 +304,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", UseInlineVisibility ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", CreateInfo.IndexValueType == VT_UINT16 ? 1 : 0);
         Macros.Add("MATERIAL_TEXTURE_COUNT", static_cast<int>(CreateInfo.MaterialTextureCount));
-        Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(CreateInfo.MaterialSamplerCount));
+        Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(m_Stats.MaterialSamplerCount));
         Macros.Add("RTXPT_ENABLE_LOW_DISCREPANCY_SAMPLER_FOR_BSDF", CreateInfo.EnableLDSamplerForBSDF ? 1 : 0);
         ShaderCI.Macros = Macros;
 
@@ -345,40 +409,21 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         PSOCreateInfo.MaxPayloadSize                      = static_cast<Uint32>(sizeof(float) *
                                                            (Variant == RTXPTPathTraceVariant::BuildDenoisingLayers ? 24 : 20));
 
-        PipelineResourceLayoutDescX ResourceLayout;
-        ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-        if (Variant == RTXPTPathTraceVariant::FillDenoisingLayers || Variant == RTXPTPathTraceVariant::SharcFill)
-            ResourceLayout.AddVariable(ConstStages, "u_SubSamplingPixelList", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
-        if (SharcVariant)
-            for (const char* Name : {"cbSharc", "u_SharcHash", "u_SharcAccumulation", "u_SharcResolved", "u_SharcPathState"})
-                ResourceLayout.AddVariable(ConstStages, Name, SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
-        ResourceLayout
-            .AddVariable(SHADER_TYPE_RAY_GEN, "u_Output", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(SHADER_TYPE_RAY_GEN, "u_ScreenMotionVectors", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_OutputColor", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_Depth", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_MotionVectors", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_Throughput", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_SpecularHitT", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_StableRadiance", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_DenoisingLayersHeader", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_DenoisingLayersBuffer", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_SunDirectLighting", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-            .AddVariable(DynamicStages, "u_SunHitDistance", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
-
-        // Scene, lighting and environment resources are mutable: Bind creates new resource bindings when they change.
-        // None of their buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
-        ResourceLayout
-            .AddVariable(ConstStages, "g_Const", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE)
-            .AddVariable(ConstStages, "g_MiniConst", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
-        for (const char* Name : {"t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
-                                 "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer"})
-            ResourceLayout.AddVariable(ConstStages, Name, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, SHADER_VARIABLE_FLAG_NO_DYNAMIC_BUFFERS);
-
-        ResourceLayout.AddVariable(HitStages, "t_BindlessTextures", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
-
-        ResourceLayout.AddVariable(HitStages, "s_MaterialSamplers", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
-        PSOCreateInfo.PSODesc.ResourceLayout = ResourceLayout;
+        std::vector<IShader*> Shaders;
+        for (IShader* pShader : {pRayGen.RawPtr(), pMiss.RawPtr(), pVisibilityMiss.RawPtr(), pClosestHit.RawPtr(),
+                                 pVisibilityClosestHit.RawPtr(), pAnyHit.RawPtr(), pVisibilityAnyHit.RawPtr()})
+        {
+            if (pShader != nullptr)
+                Shaders.push_back(pShader);
+        }
+        CreatePassSignature(pDevice, Shaders, &State.Signature);
+        if (!State.Signature)
+        {
+            DEV_ERROR("Failed to create RTXPT path trace resource signature for variant: ", GetVariantName(Variant));
+            return false;
+        }
+        PSOCreateInfo.AddSignature(State.Signature);
+        PSOCreateInfo.AddSignature(CreateInfo.pMaterialSamplerSignature);
 
         PSOCreateInfo.pPSOCache = SelectRTXPTPipelineStateCache(pDevice, PSOCreateInfo, CreateInfo.pPSOCache);
         CreateInfo.pStateCache->CreateRayTracingPipelineState(PSOCreateInfo, &State.PSO);
@@ -456,22 +501,19 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         return false;
     }
 
-    if (Bindings.pMaterialSamplers == nullptr || Bindings.MaterialSamplerCount != m_Stats.MaterialSamplerCount)
+    if (Bindings.pMaterialSamplerSRB == nullptr ||
+        Bindings.pMaterialSamplerSRB->GetPipelineResourceSignature() != m_MaterialSamplerSignature)
     {
-        DEV_ERROR("RTXPT path tracer was compiled for ", m_Stats.MaterialSamplerCount, " material samplers, but ",
-                  Bindings.MaterialSamplerCount, " are bound");
+        DEV_ERROR("RTXPT path tracer requires a binding of the material sampler signature it was compiled for");
         return false;
     }
 
     const Uint32 TextureCount  = Bindings.MaterialTextureCount;
-    const Uint32 SamplerCount  = Bindings.MaterialSamplerCount;
     const bool   TexturesEqual = std::equal(m_BoundTextures.begin(), m_BoundTextures.end(),
                                           Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
-    const bool   SamplersEqual = std::equal(m_BoundSamplers.begin(), m_BoundSamplers.end(),
-                                          Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
-    // Compare resource identities without structure padding. Texture and sampler tables are compared above;
-    // TLASBuildIndex only controls the shader binding table refresh below.
-    const bool ObjectsEqual = m_HasBindings && TexturesEqual && SamplersEqual &&
+    // Compare resource identities without structure padding. The texture table is compared above; the material
+    // samplers have a binding of their own, and TLASBuildIndex only controls the shader binding table refresh below.
+    const bool ObjectsEqual = m_HasBindings && TexturesEqual &&
         Bindings.pTLAS == m_Bound.pTLAS &&
         Bindings.pMaterialBuffer == m_Bound.pMaterialBuffer &&
         Bindings.pSubInstanceBuffer == m_Bound.pSubInstanceBuffer &&
@@ -518,12 +560,12 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         ++m_Stats.SBTRefreshCount;
     }
 
-    m_Bound                   = Bindings;
-    m_Bound.pMaterialTextures = nullptr;
-    m_Bound.pMaterialSamplers = nullptr;
+    m_Bound                     = Bindings;
+    m_Bound.pMaterialTextures   = nullptr;
+    m_Bound.pMaterialSamplerSRB = nullptr;
     m_BoundTextures.assign(Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
-    m_BoundSamplers.assign(Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
-    m_HasBindings = true;
+    m_MaterialSamplerSRB = Bindings.pMaterialSamplerSRB;
+    m_HasBindings        = true;
     return true;
 }
 
@@ -593,7 +635,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
             continue;
 
         RefCntAutoPtr<IShaderResourceBinding> pSRB;
-        State.PSO->CreateShaderResourceBinding(&pSRB, true);
+        State.Signature->CreateShaderResourceBinding(&pSRB, true);
         if (!pSRB)
         {
             DEV_ERROR("Failed to create RTXPT path trace RT SRB");
@@ -626,28 +668,25 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
                 EnvironmentReflected = true;
         }
 
-        // Binds both material tables of a stage that samples materials, and fails when either is missing.
-        const auto BindMaterialTables = [&](SHADER_TYPE Stage) {
-            IShaderResourceVariable* pTexVar     = pSRB->GetVariableByName(Stage, "t_BindlessTextures");
-            IShaderResourceVariable* pSamplerVar = pSRB->GetVariableByName(Stage, "s_MaterialSamplers");
-            if (pTexVar == nullptr || pSamplerVar == nullptr)
+        // Binds the material textures of a stage that samples materials, and fails when they are missing. The material
+        // samplers belong to the shared signature.
+        const auto BindMaterialTextures = [&](SHADER_TYPE Stage) {
+            IShaderResourceVariable* pTexVar = pSRB->GetVariableByName(Stage, "t_BindlessTextures");
+            if (pTexVar == nullptr)
             {
-                UNEXPECTED("Failed to find RTXPT material texture or sampler array binding");
+                UNEXPECTED("Failed to find RTXPT material texture array binding");
                 return false;
             }
             pTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
-            pSamplerVar->SetArray(Bindings.pMaterialSamplers, 0, Bindings.MaterialSamplerCount);
             return true;
         };
-        // Ray generation samples materials only in the hit object variants that reflect either table.
-        const bool RayGenSamplesMaterials = m_UseHitObject &&
-            (pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures") != nullptr ||
-             pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "s_MaterialSamplers") != nullptr);
-        if (!BindMaterialTables(SHADER_TYPE_RAY_CLOSEST_HIT))
+        // Ray generation samples materials only in the hit object variants that reflect the textures.
+        const bool RayGenSamplesMaterials = m_UseHitObject && pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures") != nullptr;
+        if (!BindMaterialTextures(SHADER_TYPE_RAY_CLOSEST_HIT))
             return false;
-        if (m_UseAnyHitTextures && !BindMaterialTables(SHADER_TYPE_RAY_ANY_HIT))
+        if (m_UseAnyHitTextures && !BindMaterialTextures(SHADER_TYPE_RAY_ANY_HIT))
             return false;
-        if (RayGenSamplesMaterials && !BindMaterialTables(SHADER_TYPE_RAY_GEN))
+        if (RayGenSamplesMaterials && !BindMaterialTextures(SHADER_TYPE_RAY_GEN))
             return false;
         State.SRB = std::move(pSRB);
     }
@@ -833,6 +872,7 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
 
     pContext->SetPipelineState(State.PSO);
     pContext->CommitShaderResources(State.SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->CommitShaderResources(m_MaterialSamplerSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
     TraceRaysAttribs Attribs;
     Attribs.DimensionX = DispatchInfo.Width;
@@ -897,9 +937,9 @@ const RTXPTRayTracingVariantStats& RTXPTRayTracingPass::GetVariantStats(RTXPTPat
     return EmptyStats;
 }
 
-bool RTXPTRayTracingPass::MatchesMaterialTables(Uint32 TextureCount, Uint32 SamplerCount) const
+bool RTXPTRayTracingPass::MatchesMaterialTables(Uint32 TextureCount, const IPipelineResourceSignature* pSamplerSignature) const
 {
-    return m_Stats.MaterialTextureCount == TextureCount && m_Stats.MaterialSamplerCount == SamplerCount;
+    return m_Stats.MaterialTextureCount == TextureCount && m_MaterialSamplerSignature == pSamplerSignature;
 }
 
 } // namespace Diligent

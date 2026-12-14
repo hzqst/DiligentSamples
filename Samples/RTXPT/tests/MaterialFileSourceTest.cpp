@@ -370,6 +370,7 @@ try
 
     TestMaterials(Device, Context, Temp);
     TestMaterialColorSpace(Device, Context, Factory, Temp);
+    TestMaterialSamplerIndexPacking(Device, Context, Factory);
     Require(Errors == 0, "errors were reported");
     std::cout << "PASS: ReadBytes, and material textures read through the file source match the disk\n";
     return 0;

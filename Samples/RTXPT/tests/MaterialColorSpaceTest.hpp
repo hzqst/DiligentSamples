@@ -171,6 +171,99 @@ RWStructuredBuffer<float4> Output;
     return Result;
 }
 
+// Packs every usage on the CPU with SetMaterialSamplerIndex, replaces one of them, and decodes all of them on the GPU
+// with MaterialSamplerIndex. Distinct indices in both words catch a usage written to the wrong word or byte.
+static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory)
+{
+    constexpr Uint32 SlotCount = static_cast<Uint32>(RTXPTSamplerSlot::Count);
+    // The last index sets the top bit of its byte.
+    Uint32         Expected[SlotCount] = {0x11, 0x22, 0x33, 0x44, 0x55, 0xFF};
+    MaterialPTData Data{};
+    for (Uint32 Slot = 0; Slot < SlotCount; ++Slot)
+        SetMaterialSamplerIndex(Data, static_cast<RTXPTSamplerSlot>(Slot), Expected[Slot]);
+    // Replacing one usage keeps the other byte of its word.
+    constexpr auto Replaced                 = RTXPTSamplerSlot::Transmission;
+    Expected[static_cast<Uint32>(Replaced)] = 0xA5;
+    SetMaterialSamplerIndex(Data, Replaced, Expected[static_cast<Uint32>(Replaced)]);
+    // The first word holds the first four usages from the low byte up, the second word the last two.
+    Require(0x44332211u == Data.samplerIndices[0] && 0x0000FFA5u == Data.samplerIndices[1], "CPU sampler index packing");
+
+    const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
+    RefCntAutoPtr<IShaderSourceInputStreamFactory> Streams;
+    Factory->CreateDefaultShaderSourceStreamFactory(ShaderRoot.c_str(), &Streams);
+    const std::string Source = "#define SAMPLER_SLOT_COUNT " + std::to_string(SlotCount) + R"(
+#include "PathTracer/PathTracerShared.h"
+StructuredBuffer<MaterialPTData> Materials;
+RWStructuredBuffer<uint>         Output;
+[numthreads(SAMPLER_SLOT_COUNT,1,1)] void main(uint slot : SV_GroupIndex)
+{
+    Output[slot] = MaterialSamplerIndex(Materials[0], slot);
+}
+)";
+    ShaderCreateInfo  ShaderCI;
+    ShaderCI.Desc.Name                  = "material sampler index decoding";
+    ShaderCI.Desc.ShaderType            = SHADER_TYPE_COMPUTE;
+    ShaderCI.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;
+    ShaderCI.ShaderCompiler             = SHADER_COMPILER_DXC;
+    ShaderCI.HLSLVersion                = {6, 5};
+    ShaderCI.EntryPoint                 = "main";
+    ShaderCI.Source                     = Source.c_str();
+    ShaderCI.pShaderSourceStreamFactory = Streams;
+    RefCntAutoPtr<IShader> Shader;
+    Device->CreateShader(ShaderCI, &Shader);
+    Require(Shader != nullptr, "sampler index shader");
+
+    ComputePipelineStateCreateInfo CI;
+    CI.PSODesc.Name                               = "material sampler index decoding";
+    CI.PSODesc.PipelineType                       = PIPELINE_TYPE_COMPUTE;
+    CI.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    CI.pCS                                        = Shader;
+    RefCntAutoPtr<IPipelineState> PSO;
+    Device->CreateComputePipelineState(CI, &PSO);
+    Require(PSO != nullptr, "sampler index pipeline");
+
+    BufferDesc MaterialDesc;
+    MaterialDesc.Name              = "packed material";
+    MaterialDesc.Mode              = BUFFER_MODE_STRUCTURED;
+    MaterialDesc.ElementByteStride = sizeof(MaterialPTData);
+    MaterialDesc.Size              = sizeof(MaterialPTData);
+    MaterialDesc.BindFlags         = BIND_SHADER_RESOURCE;
+    BufferData MaterialData{&Data, sizeof(Data)};
+    BufferDesc OutputDesc;
+    OutputDesc.Name              = "decoded sampler indices";
+    OutputDesc.Mode              = BUFFER_MODE_STRUCTURED;
+    OutputDesc.ElementByteStride = sizeof(Uint32);
+    OutputDesc.Size              = sizeof(Expected);
+    OutputDesc.BindFlags         = BIND_UNORDERED_ACCESS;
+    RefCntAutoPtr<IBuffer> Material, Output, Readback;
+    Device->CreateBuffer(MaterialDesc, &MaterialData, &Material);
+    Device->CreateBuffer(OutputDesc, nullptr, &Output);
+    OutputDesc.Usage          = USAGE_STAGING;
+    OutputDesc.BindFlags      = BIND_NONE;
+    OutputDesc.CPUAccessFlags = CPU_ACCESS_READ;
+    Device->CreateBuffer(OutputDesc, nullptr, &Readback);
+    Require(Material && Output && Readback, "sampler index buffers");
+
+    RefCntAutoPtr<IShaderResourceBinding> SRB;
+    PSO->CreateShaderResourceBinding(&SRB, true);
+    SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Materials")->Set(Material->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+    SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Output")->Set(Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    Context->SetPipelineState(PSO);
+    Context->CommitShaderResources(SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->DispatchCompute({1, 1, 1});
+    Context->CopyBuffer(Output, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, 0, OutputDesc.Size, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->WaitForIdle();
+    void* pDecoded = nullptr;
+    Context->MapBuffer(Readback, MAP_READ, MAP_FLAG_DO_NOT_WAIT, pDecoded);
+    Require(pDecoded != nullptr, "map sampler indices");
+    Uint32 Decoded[SlotCount] = {};
+    std::memcpy(Decoded, pDecoded, sizeof(Decoded));
+    Context->UnmapBuffer(Readback, MAP_READ);
+    for (Uint32 Slot = 0; Slot < SlotCount; ++Slot)
+        Require(Expected[Slot] == Decoded[Slot], "GPU decodes the sampler index of usage " + std::to_string(Slot));
+    std::cout << "PASS: CPU-packed sampler indices of every usage decode on the GPU\n";
+}
+
 static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory, const std::filesystem::path& Temp)
 {
     // 2x2 RGBA8 PNGs: uniform 128; alternating black/white columns, with alpha 128 throughout.
