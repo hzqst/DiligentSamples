@@ -26,6 +26,7 @@
 #include "AsyncPrefix.hpp"
 #include "RTXPTSubInstanceData.hpp"
 #include "RTXPTEmissiveTrianglePass.hpp"
+#include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTSkinnedGeometry.hpp"
 #include "RTXPTSkinnedVertexHistory.hpp"
 
@@ -46,6 +47,7 @@ constexpr Uint32 kMinTLASInstances        = 64;
 constexpr Uint32 kMinSubInstances         = 256;
 constexpr Uint64 kBLASRetainPrepares      = 120; // Unused BLASes survive this many prepares, so toggled instances reuse them.
 constexpr Uint32 kTextureTableSizes[]     = {256, 1024, 4096};
+constexpr Uint32 kMinSamplerTableSize     = 8;
 constexpr Uint32 kGeometryVertexStride    = sizeof(RTXPTGeometryVertex);
 
 Uint32 NextCapacity(Uint32 Current, Uint32 Required, Uint32 Minimum)
@@ -288,11 +290,23 @@ struct RTXPTSceneFrameBuilder::Impl
         bool                           RefreshVertices = false;
     };
 
+    struct SamplerSlot
+    {
+        RefCntAutoPtr<ISampler> Sampler;
+        Uint32                  References = 0;
+    };
+
+    struct TextureBinding
+    {
+        Uint32 Texture = 0;
+        Uint32 Sampler = 0;
+    };
+
     struct MaterialResidency
     {
         std::weak_ptr<const RTXPTMaterialAsset> Asset;
         Uint32                                  Row = 0;
-        std::vector<Uint32>                     TextureSlots;
+        std::vector<TextureBinding>             Bindings;
     };
 
     // Rigid BLASes are shared by every instance of a mesh whose primitives need the same any-hit filtering.
@@ -364,6 +378,11 @@ struct RTXPTSceneFrameBuilder::Impl
     std::unordered_map<const ITextureView*, Uint32> TextureSlotOfView;
     std::vector<Uint32>                             FreeTextureSlots;
     std::vector<IDeviceObject*>                     TextureTable;
+    std::vector<SamplerSlot>                        SamplerSlots;
+    std::vector<IDeviceObject*>                     SamplerTable;
+    RefCntAutoPtr<IPipelineResourceSignature>       SamplerSignature;
+    RefCntAutoPtr<IShaderResourceBinding>           SamplerSRB;
+    std::vector<IDeviceObject*>                     SamplerSRBTable; // The table SamplerSRB binds.
     RefCntAutoPtr<ITexture>                         PlaceholderTexture;
     RefCntAutoPtr<IBottomLevelAS>                   PlaceholderBLAS;
     RefCntAutoPtr<IBuffer>                          PlaceholderVertices;
@@ -376,6 +395,7 @@ struct RTXPTSceneFrameBuilder::Impl
     RTXPTLights                        Lights;
     RTXPTEmissiveTrianglePass          EmissivePass;
     Uint32                             EmissivePassTextureCount = 0;
+    Uint32                             EmissivePassSamplerCount = 0;
     std::vector<EmissiveState>         EmissiveStates;
     std::vector<RTXPTLightSourceRange> EmissiveSources;
     Uint64                             LightRevision  = 0;
@@ -440,19 +460,21 @@ struct RTXPTSceneFrameBuilder::Impl
         {
             if (!ReserveTextureTable(static_cast<Uint32>(TextureSlots.size()) + 1u, BindingsChanged))
                 return false;
-            Slot = static_cast<Uint32>(TextureSlots.size());
+            // A new slot enters through the free list, which can hold every slot, so a release never allocates.
+            const size_t SlotCount = TextureSlots.size() + 1u;
+            if (FreeTextureSlots.capacity() < SlotCount)
+                FreeTextureSlots.reserve(std::max(SlotCount, 2u * FreeTextureSlots.capacity()));
             TextureSlots.emplace_back();
+            FreeTextureSlots.push_back(static_cast<Uint32>(SlotCount - 1u)); // Reserved, so it cannot throw.
         }
-        else
-        {
-            Slot = FreeTextureSlots.back();
-            FreeTextureSlots.pop_back();
-        }
+        // The insertion is the last step that can throw, so a failure takes no slot.
+        Slot = FreeTextureSlots.back();
+        TextureSlotOfView.emplace(pView, Slot);
+        FreeTextureSlots.pop_back();
         TextureSlots[Slot].View       = pView;
         TextureSlots[Slot].References = 1;
-        TextureSlotOfView.emplace(pView, Slot);
-        TextureTable[Slot] = pView;
-        BindingsChanged    = true;
+        TextureTable[Slot]            = pView;
+        BindingsChanged               = true;
         return true;
     }
 
@@ -466,6 +488,83 @@ struct RTXPTSceneFrameBuilder::Impl
         TextureTable[Slot] = PlaceholderTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
         FreeTextureSlots.push_back(Slot);
         BindingsChanged = true;
+    }
+
+    // The sampler table is small (one byte per index). Reuse vacant entries without moving live indices.
+    // Slot zero is pinned by Initialize and fills every unused descriptor, including in untextured scenes.
+    RTXPTErrorCode AcquireSamplerSlot(const SamplerDesc& Desc, Uint32& Slot, bool& BindingsChanged)
+    {
+        Slot = static_cast<Uint32>(SamplerSlots.size());
+        for (Uint32 i = 0; i < SamplerSlots.size(); ++i)
+        {
+            SamplerSlot& Entry = SamplerSlots[i];
+            if (!Entry.Sampler)
+            {
+                Slot = std::min(Slot, i);
+            }
+            else if (Entry.Sampler->GetDesc() == Desc)
+            {
+                Slot = i;
+                ++Entry.References;
+                return RTXPTErrorCode::Ok;
+            }
+        }
+        if (Slot >= kMaterialSamplerCapacity)
+            return RTXPTErrorCode::BindlessTableExceeded;
+
+        RefCntAutoPtr<ISampler> Sampler;
+        Device->CreateSampler(Desc, &Sampler);
+        if (!Sampler)
+            return RTXPTErrorCode::MaterialSamplerFailed;
+        if (Slot == SamplerSlots.size())
+            SamplerSlots.emplace_back();
+        if (Slot == SamplerTable.size())
+        {
+            // The first sampler is the default, which fills the unused entries.
+            ISampler*    pFillSampler = Slot == 0 ? Sampler.RawPtr() : SamplerSlots[0].Sampler.RawPtr();
+            const Uint32 Capacity     = NextCapacity(Slot, Slot + 1, kMinSamplerTableSize);
+            SamplerTable.resize(Capacity, pFillSampler);
+        }
+        SamplerTable[Slot] = Sampler;
+        SamplerSlots[Slot] = {std::move(Sampler), 1};
+        BindingsChanged    = true;
+        return RTXPTErrorCode::Ok;
+    }
+
+    // Pins the default sampler to slot zero. Called once by Initialize.
+    RTXPTErrorCode AcquireDefaultSamplerSlot()
+    {
+        Uint32 Slot            = 0;
+        bool   BindingsChanged = false;
+        return AcquireSamplerSlot(RTXPTDefaultMaterialSamplerDesc(), Slot, BindingsChanged);
+    }
+
+    void ReleaseSamplerSlot(Uint32 Slot, bool& BindingsChanged)
+    {
+        SamplerSlot& Entry = SamplerSlots[Slot];
+        if (--Entry.References != 0)
+            return;
+        Entry.Sampler.Release();
+        SamplerTable[Slot] = SamplerSlots[0].Sampler;
+        BindingsChanged    = true;
+    }
+
+    Uint32 CountUsedSamplerSlots() const
+    {
+        const auto IsUsed = [](const SamplerSlot& Slot) {
+            return Slot.References != 0;
+        };
+        return static_cast<Uint32>(std::count_if(SamplerSlots.begin(), SamplerSlots.end(), IsUsed));
+    }
+
+    void ReleaseMaterialResidency(const MaterialResidency& Residency, bool& BindingsChanged)
+    {
+        for (const TextureBinding& Binding : Residency.Bindings)
+        {
+            ReleaseTextureSlot(Binding.Texture, BindingsChanged);
+            ReleaseSamplerSlot(Binding.Sampler, BindingsChanged);
+        }
+        MaterialRows.Free(Residency.Row, 1);
     }
 
     RTXPTErrorCode MakeGeometryResident(IDeviceContext* pContext, const std::shared_ptr<const RTXPTGeometryAsset>& pAsset, const GeometryResidency*& pResidency, bool& BindingsChanged)
@@ -574,6 +673,15 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
+    // Grows the material rows to Capacity, and drops the buffer of the smaller table. The rows are backed before the
+    // allocator exposes them, so a throwing growth leaves no row without data.
+    void GrowMaterialRows(Uint32 Capacity)
+    {
+        MaterialData.resize(Capacity);
+        MaterialRows.Grow(Capacity);
+        MaterialBuffer.Release();
+    }
+
     RTXPTErrorCode MakeMaterialResident(const std::shared_ptr<const RTXPTMaterialAsset>& pAsset, const MaterialResidency*& pResidency, bool& BindingsChanged)
     {
         auto It = Materials.find(pAsset->AssetId);
@@ -587,43 +695,105 @@ struct RTXPTSceneFrameBuilder::Impl
         Residency.Asset = pAsset;
         if (!MaterialRows.Allocate(1, Residency.Row))
         {
-            const Uint32 Capacity = NextCapacity(MaterialRows.GetCapacity(), MaterialRows.GetCapacity() + 1u, kMinMaterialRows);
-            MaterialRows.Grow(Capacity);
-            MaterialData.resize(Capacity);
-            MaterialBuffer.Release();
+            GrowMaterialRows(NextCapacity(MaterialRows.GetCapacity(), MaterialRows.GetCapacity() + 1u, kMinMaterialRows));
             MaterialRows.Allocate(1, Residency.Row);
         }
 
-        // Texture indices of the asset address its own views; rebase them into the bindless table.
-        Residency.TextureSlots.reserve(pAsset->Textures.size());
-        for (const RefCntAutoPtr<ITextureView>& pView : pAsset->Textures)
-        {
-            Uint32 Slot = 0;
-            if (!AcquireTextureSlot(pView, Slot, BindingsChanged))
-            {
-                for (Uint32 Acquired : Residency.TextureSlots)
-                    ReleaseTextureSlot(Acquired, BindingsChanged);
-                MaterialRows.Free(Residency.Row, 1);
-                LOG_ERROR_MESSAGE("RTXPT material textures exceed the bindless table for ", pAsset->Name);
-                return RTXPTErrorCode::BindlessTableExceeded;
-            }
-            Residency.TextureSlots.push_back(Slot);
-        }
-        MaterialPTData                   Data          = pAsset->Data;
-        const std::pair<Uint32, Uint32*> TextureRefs[] = {
-            {kMaterialFlag_HasBaseColorTexture, &Data.baseColorTextureIndex},
-            {kMaterialFlag_HasEmissiveTexture, &Data.emissiveTextureIndex},
-            {kMaterialFlag_HasMetallicRoughnessTexture, &Data.metallicRoughnessTextureIndex},
-            {kMaterialFlag_HasNormalTexture, &Data.normalTextureIndex},
-            {kMaterialFlag_HasTransmissionTexture, &Data.transmissionTextureIndex},
-            {kMaterialFlag_HasThicknessTexture, &Data.thicknessTextureIndex},
+        // A failing or throwing step returns the row and the references acquired so far, exactly once. Prepare reports
+        // a throw as OutOfMemory and keeps the builder.
+        TextureBinding Binding;
+        bool           TextureHeld = false;
+        const auto     Rollback    = [&]() {
+            if (TextureHeld)
+                ReleaseTextureSlot(Binding.Texture, BindingsChanged);
+            ReleaseMaterialResidency(Residency, BindingsChanged);
         };
-        for (const auto& Ref : TextureRefs)
-            *Ref.second = (Data.flags & Ref.first) != 0u ? Residency.TextureSlots[*Ref.second] : 0u;
+        RTXPTErrorCode Code = RTXPTErrorCode::Ok;
+        try
+        {
+            // Each local reference independently selects a view and a sampler, even for repeated views.
+            Residency.Bindings.reserve(pAsset->Textures.size());
+            for (size_t i = 0; i < pAsset->Textures.size(); ++i)
+            {
+                if (!AcquireTextureSlot(pAsset->Textures[i], Binding.Texture, BindingsChanged))
+                {
+                    LOG_ERROR_MESSAGE("RTXPT material textures exceed the bindless table for ", pAsset->Name);
+                    Code = RTXPTErrorCode::BindlessTableExceeded;
+                    break;
+                }
+                TextureHeld = true;
 
-        MaterialData[Residency.Row] = Data;
-        DirtyMaterialRows.push_back(Residency.Row);
-        pResidency = &Materials.emplace(pAsset->AssetId, std::move(Residency)).first->second;
+                const SamplerDesc Desc = pAsset->TextureSamplers.empty() ? RTXPTDefaultMaterialSamplerDesc() : pAsset->TextureSamplers[i];
+                Code                   = AcquireSamplerSlot(Desc, Binding.Sampler, BindingsChanged);
+                if (Code != RTXPTErrorCode::Ok)
+                    break;
+                Residency.Bindings.push_back(Binding); // Reserved, so it cannot throw.
+                TextureHeld = false;
+            }
+            if (Code == RTXPTErrorCode::Ok)
+            {
+                MaterialData[Residency.Row] = MakeResidentMaterialData(pAsset->Data, Residency);
+                DirtyMaterialRows.push_back(Residency.Row);
+                // Copy rather than move, so that a throwing insertion leaves the residency to the rollback.
+                pResidency = &Materials.emplace(pAsset->AssetId, Residency).first->second;
+            }
+        }
+        catch (const std::bad_alloc&)
+        {
+            Rollback();
+            throw;
+        }
+        if (Code != RTXPTErrorCode::Ok)
+            Rollback();
+        return Code;
+    }
+
+    // Rebases the local texture index of each usage into the bindless table and records the sampler of that
+    // reference. A usage without a texture gets index zero and the default sampler.
+    static MaterialPTData MakeResidentMaterialData(const MaterialPTData& AssetData, const MaterialResidency& Residency)
+    {
+        MaterialPTData Data = AssetData;
+        std::fill(std::begin(Data.samplerIndices), std::end(Data.samplerIndices), 0u);
+
+        const auto RebaseUsage = [&](Uint32 Flag, Uint32& Index, RTXPTSamplerSlot Usage) {
+            const bool           HasTexture = (Data.flags & Flag) != 0u;
+            const TextureBinding Binding    = HasTexture ? Residency.Bindings[Index] : TextureBinding{};
+            Index                           = Binding.Texture;
+            SetMaterialSamplerIndex(Data, Usage, Binding.Sampler);
+        };
+        RebaseUsage(kMaterialFlag_HasBaseColorTexture, Data.baseColorTextureIndex, RTXPTSamplerSlot::BaseColor);
+        RebaseUsage(kMaterialFlag_HasMetallicRoughnessTexture, Data.metallicRoughnessTextureIndex, RTXPTSamplerSlot::MetallicRoughness);
+        RebaseUsage(kMaterialFlag_HasNormalTexture, Data.normalTextureIndex, RTXPTSamplerSlot::Normal);
+        RebaseUsage(kMaterialFlag_HasEmissiveTexture, Data.emissiveTextureIndex, RTXPTSamplerSlot::Emissive);
+        RebaseUsage(kMaterialFlag_HasTransmissionTexture, Data.transmissionTextureIndex, RTXPTSamplerSlot::Transmission);
+        RebaseUsage(kMaterialFlag_HasThicknessTexture, Data.thicknessTextureIndex, RTXPTSamplerSlot::Thickness);
+        return Data;
+    }
+
+    // Recreates the signature of the sampler table when its size changed, and its binding when an entry changed.
+    // Work recorded with the previous binding keeps it.
+    RTXPTErrorCode UpdateSamplerBinding()
+    {
+        if (SamplerSRB && SamplerSRBTable == SamplerTable)
+            return RTXPTErrorCode::Ok;
+
+        const Uint32 SamplerCount = static_cast<Uint32>(SamplerTable.size());
+        if (!SamplerSignature || GetRTXPTMaterialSamplerCount(SamplerSignature) != SamplerCount)
+        {
+            SamplerSignature.Release();
+            CreateRTXPTMaterialSamplerSignature(Device, SamplerCount, &SamplerSignature);
+        }
+        SamplerSRB.Release();
+        if (SamplerSignature)
+            SamplerSignature->CreateShaderResourceBinding(&SamplerSRB, true);
+        IShaderResourceVariable* pSamplers = SamplerSRB ? SamplerSRB->GetVariableByName(SHADER_TYPE_RAY_CLOSEST_HIT, kRTXPTMaterialSamplersName) : nullptr;
+        if (pSamplers == nullptr)
+        {
+            SamplerSRB.Release();
+            return RTXPTErrorCode::MaterialSamplerFailed;
+        }
+        pSamplers->SetArray(SamplerTable.data(), 0, SamplerCount);
+        SamplerSRBTable = SamplerTable;
         return RTXPTErrorCode::Ok;
     }
 
@@ -654,9 +824,7 @@ struct RTXPTSceneFrameBuilder::Impl
                 ++It;
                 continue;
             }
-            for (Uint32 Slot : It->second.TextureSlots)
-                ReleaseTextureSlot(Slot, BindingsChanged);
-            MaterialRows.Free(It->second.Row, 1);
+            ReleaseMaterialResidency(It->second, BindingsChanged);
             It = Materials.erase(It);
         }
     }
@@ -959,10 +1127,7 @@ struct RTXPTSceneFrameBuilder::Impl
     bool UploadMaterials(IDeviceContext* pContext, bool& BindingsChanged)
     {
         if (MaterialData.empty())
-        {
-            MaterialRows.Grow(kMinMaterialRows);
-            MaterialData.resize(kMinMaterialRows);
-        }
+            GrowMaterialRows(kMinMaterialRows);
         if (!MaterialBuffer)
         {
             BufferDesc Desc = MakeBufferDesc("RTXPT scene material buffer", MaterialData.size() * sizeof(MaterialPTData), BIND_SHADER_RESOURCE,
@@ -1219,6 +1384,11 @@ struct RTXPTSceneFrameBuilder::Impl
                 return RTXPTErrorCode::SceneTablesFailed;
         }
 
+        // Before the lighting state below, which a failure here would leave committed without its revision.
+        const RTXPTErrorCode SamplerCode = UpdateSamplerBinding();
+        if (SamplerCode != RTXPTErrorCode::Ok)
+            return SamplerCode;
+
         bool LightingChanged = false;
         if (!LightsUploaded || Snapshot->LightRevision != LightRevision)
         {
@@ -1273,6 +1443,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pMaterialBuffer             = MaterialBuffer;
         Frame.ppMaterialTextures          = TextureTable.data();
         Frame.MaterialTextureCount        = static_cast<Uint32>(TextureTable.size());
+        Frame.pMaterialSamplerSignature   = SamplerSignature;
+        Frame.pMaterialSamplerSRB         = SamplerSRB;
         Frame.pLights                     = &Lights;
         Frame.InstanceCount               = InstanceCount;
         Frame.SubInstanceCount            = static_cast<Uint32>(SubInstanceRows.size());
@@ -1286,6 +1458,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Stats.SkinnedInstanceCount          = static_cast<Uint32>(SkinJobs.size());
         Stats.TextureCount                  = static_cast<Uint32>(TextureSlotOfView.size());
         Stats.TextureCapacity               = Frame.MaterialTextureCount;
+        Stats.SamplerCapacity               = static_cast<Uint32>(SamplerTable.size());
+        Stats.SamplerCount                  = CountUsedSamplerSlots();
         Stats.EmissiveTriangleCount         = EmissiveTriangles;
         Stats.ValidPreviousRigidInstances   = ValidPreviousRigidInstances;
         Stats.ValidPreviousSkinnedInstances = ValidPreviousSkinnedInstances;
@@ -1311,7 +1485,8 @@ struct RTXPTSceneFrameBuilder::Impl
     RTXPTErrorCode BuildEmissiveTriangles(IDeviceContext* pContext, Uint32 SubInstanceCount)
     {
         const Uint32 TextureCount = static_cast<Uint32>(TextureTable.size());
-        if (EmissivePassTextureCount != TextureCount)
+        const Uint32 SamplerCount = static_cast<Uint32>(SamplerTable.size());
+        if (EmissivePassTextureCount != TextureCount || EmissivePassSamplerCount != SamplerCount)
         {
             // The bindless table size is compiled into the pass.
             RTXPTEmissiveTrianglePassCreateInfo PassCI;
@@ -1320,11 +1495,13 @@ struct RTXPTSceneFrameBuilder::Impl
             PassCI.pPSOCache            = CreateInfo.pPSOCache;
             PassCI.IndexValueType       = VT_UINT32;
             PassCI.MaterialTextureCount = TextureCount;
+            PassCI.MaterialSamplerCount = SamplerCount;
             PassCI.ComputeSupported     = true;
             EmissivePassTextureCount    = 0;
             if (!EmissivePass.Initialize(Device, PassCI))
                 return RTXPTErrorCode::EmissivePassFailed;
             EmissivePassTextureCount = TextureCount;
+            EmissivePassSamplerCount = SamplerCount;
             ++Stats.PipelineCompileCount;
         }
 
@@ -1338,6 +1515,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Bindings.pEmissiveTriangleBuffer     = Lights.GetEmissiveTriangleBuffer();
         Bindings.pMaterialTextures           = TextureTable.data();
         Bindings.MaterialTextureCount        = TextureCount;
+        Bindings.pMaterialSamplers           = SamplerTable.data();
+        Bindings.MaterialSamplerCount        = SamplerCount;
         if (!EmissivePass.Bind(Bindings) || !EmissivePass.Dispatch(pContext, SubInstanceCount))
             return RTXPTErrorCode::EmissiveBuildFailed;
         ++Stats.EmissiveBuildCount;
@@ -1368,6 +1547,11 @@ struct RTXPTSceneFrameBuilder::Impl
         TextureSlotOfView.clear();
         FreeTextureSlots.clear();
         TextureTable.clear();
+        SamplerTable.clear();
+        SamplerSlots.clear();
+        SamplerSignature.Release();
+        SamplerSRB.Release();
+        SamplerSRBTable.clear();
         PlaceholderTexture.Release();
         PlaceholderBLAS.Release();
         PlaceholderVertices.Release();
@@ -1378,6 +1562,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Lights.Reset();
         EmissivePass.Reset();
         EmissivePassTextureCount = 0;
+        EmissivePassSamplerCount = 0;
         EmissiveStates.clear();
         EmissiveSources.clear();
         LightRevision  = 0;
@@ -1441,6 +1626,9 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
 
     if (!I.CreatePlaceholderTexture())
         return RTXPTErrorCode::PlaceholderTextureFailed;
+    const RTXPTErrorCode SamplerCode = I.AcquireDefaultSamplerSlot();
+    if (SamplerCode != RTXPTErrorCode::Ok)
+        return SamplerCode;
     I.Initialized = true;
     return RTXPTErrorCode::Ok;
 }

@@ -29,6 +29,7 @@
 #include "RTXPTLightPacking.hpp"
 #include "RTXPTMaterialData.hpp"
 #include "RTXPTPostProcessPass.hpp"
+#include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTRayTracingPass.hpp"
 #include "RTXPTShaderSource.hpp"
 #include "RTXPTSkinnedGeometry.hpp"
@@ -53,6 +54,7 @@ constexpr Uint32    kViewWidth            = 8;
 constexpr Uint32    kViewHeight           = 8;
 constexpr Uint32    kViewFrames           = 4;
 constexpr Uint32    kMaterialTextureCount = 256;
+constexpr Uint32    kMaterialSamplerCount = 1;
 
 void Require(bool Condition, const std::string& Message)
 {
@@ -82,8 +84,8 @@ void RequireRejected(Action Attempt, const char* Diagnostic)
     ExpectedError       = Diagnostic;
     const bool Accepted = Attempt();
     ExpectedError       = nullptr;
-    Require(!Accepted, "Invalid material texture table was accepted");
-    Require(Before + 1 == ExpectedErrorCount, "Missing material texture table diagnostic");
+    Require(!Accepted, "Invalid material binding was accepted");
+    Require(Before + 1 == ExpectedErrorCount, "Missing material binding diagnostic");
 }
 
 struct GPU
@@ -486,6 +488,8 @@ struct EmissiveFixture
     RefCntAutoPtr<IBuffer>      Vertices, Materials, Instances, Transforms, Indices, Output;
     RefCntAutoPtr<ITexture>     Placeholder, EmissiveTexture;
     std::vector<IDeviceObject*> Textures;
+    RefCntAutoPtr<ISampler>     Sampler;
+    IDeviceObject*              Samplers[kMaterialSamplerCount] = {};
 
     EmissiveFixture(const GPU& Gpu, Uint32 InstanceCount, float Offset, Uint32 TextureCount = kMaterialTextureCount, bool Textured = false) :
         Count{InstanceCount}
@@ -531,6 +535,9 @@ struct EmissiveFixture
             Require(Texture != nullptr, "Cannot create emitter material texture");
         };
         MakeTexture(255, Placeholder);
+        Gpu.Device->CreateSampler(SamplerDesc{}, &Sampler);
+        Require(Sampler != nullptr, "Cannot create emitter sampler");
+        Samplers[0] = Sampler;
         MakeTexture(128, EmissiveTexture);
         Textures.assign(TextureCount, Placeholder->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
         Textures.back() = EmissiveTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
@@ -552,6 +559,8 @@ struct EmissiveFixture
         Bindings.pIndexBuffer                                  = Indices;
         Bindings.pEmissiveTriangleBuffer                       = Output;
         Bindings.pMaterialTextures                             = Textures.data();
+        Bindings.pMaterialSamplers                             = Samplers;
+        Bindings.MaterialSamplerCount                          = kMaterialSamplerCount;
         Bindings.MaterialTextureCount                          = static_cast<Uint32>(Textures.size());
         return Bindings;
     }
@@ -573,7 +582,14 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     CI.pStateCache      = Cache;
     CI.IndexValueType   = VT_UINT32;
     CI.ComputeSupported = true;
-    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, "requires a non-empty bindless material texture table");
+    // Each table is required on its own.
+    constexpr char kEmptyTables[] = "requires non-empty material texture and sampler tables";
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
+    CI.MaterialTextureCount = kMaterialTextureCount;
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
+    CI.MaterialTextureCount = 0;
+    CI.MaterialSamplerCount = kMaterialSamplerCount;
+    RequireRejected([&] { return Pass.Initialize(Gpu.Device, CI); }, kEmptyTables);
     ViewFixture                   View{Gpu, 1};
     RTXPTRayTracingPass           Rays;
     RTXPTRayTracingPassCreateInfo RaysCI;
@@ -582,13 +598,23 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     RaysCI.pFrameConstants     = View.Constants;
     RaysCI.IndexValueType      = VT_UINT32;
     RaysCI.RayTracingSupported = RaysCI.StandaloneRTShadersSupported = true;
-    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, "requires a non-empty bindless material texture table");
+    constexpr char kMissingRayTables[]                               = "requires a non-empty material texture table and a material sampler signature";
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
+    RaysCI.MaterialTextureCount = kMaterialTextureCount;
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
+    RefCntAutoPtr<IPipelineResourceSignature> SamplerSignature;
+    CreateRTXPTMaterialSamplerSignature(Gpu.Device, kMaterialSamplerCount, &SamplerSignature);
+    Require(SamplerSignature != nullptr, "Cannot create material sampler signature");
+    RaysCI.MaterialTextureCount      = 0;
+    RaysCI.pMaterialSamplerSignature = SamplerSignature;
+    RequireRejected([&] { return Rays.Initialize(Gpu.Device, Gpu.Context, RaysCI); }, kMissingRayTables);
 
     constexpr std::array<Uint32, 3> Capacities{{kMaterialTextureCount, 1024, 4096}};
     std::vector<Uint8>              Expected;
     for (Uint32 Capacity : Capacities)
     {
         CI.MaterialTextureCount = Capacity;
+        CI.MaterialSamplerCount = kMaterialSamplerCount;
         Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize bindless emissive pass");
         EmissiveFixture Plain{Gpu, kPrimaryCount, kPrimaryOffset, Capacity};
         EmissiveFixture Textured{Gpu, kPrimaryCount, kPrimaryOffset, Capacity, true};
@@ -600,6 +626,16 @@ void CheckMaterialTextureTables(const GPU& Gpu)
         {
             Bindings.MaterialTextureCount = Count;
             RequireRejected([&] { return Pass.Bind(Bindings); }, "requires the material textures it was compiled for");
+        }
+        constexpr char kWrongSamplers[] = "requires the material samplers it was compiled for";
+        Bindings                        = Textured.GetBindings();
+        Bindings.pMaterialSamplers      = nullptr;
+        RequireRejected([&] { return Pass.Bind(Bindings); }, kWrongSamplers);
+        Bindings = Textured.GetBindings();
+        for (Uint32 Count : {0u, kMaterialSamplerCount + 1})
+        {
+            Bindings.MaterialSamplerCount = Count;
+            RequireRejected([&] { return Pass.Bind(Bindings); }, kWrongSamplers);
         }
         Plain.Render(Gpu, Pass);
         const auto PlainOutput = Readback(Gpu, Plain.Output);
@@ -737,6 +773,7 @@ try
             CI.pStateCache          = Cache;
             CI.IndexValueType       = VT_UINT32;
             CI.MaterialTextureCount = kMaterialTextureCount;
+            CI.MaterialSamplerCount = kMaterialSamplerCount;
             CI.ComputeSupported     = true;
             Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize emissive pass");
         };

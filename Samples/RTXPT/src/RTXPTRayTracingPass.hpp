@@ -34,6 +34,7 @@
 #include "DeviceContext.h"
 #include "DeviceObject.h"
 #include "EngineFactory.h"
+#include "PipelineResourceSignature.h"
 #include "PipelineState.h"
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
@@ -92,9 +93,13 @@ struct RTXPTRayTracingPassCreateInfo
     IPipelineStateCache* pPSOCache       = nullptr;
     IBuffer*             pFrameConstants = nullptr;
     VALUE_TYPE           IndexValueType  = VT_UNDEFINED;
-    // The nonzero size of the bindless material-texture table the pipelines are compiled for. Bind requires a
-    // table of exactly this size, including placeholder entries for materials without textures.
-    Uint32 MaterialTextureCount         = 0;
+    // The nonzero size of the bindless material texture table the pipelines are compiled for. Bind requires a table
+    // of exactly this size, including the placeholder entries of unused slots.
+    Uint32 MaterialTextureCount = 0;
+    // The material sampler table the pipelines are compiled for, from CreateRTXPTMaterialSamplerSignature. Bind
+    // requires a binding of this signature.
+    IPipelineResourceSignature* pMaterialSamplerSignature = nullptr;
+
     bool   EnableAnyHit                 = false;
     bool   EnableLDSamplerForBSDF       = false;
     bool   RayTracingSupported          = false;
@@ -114,30 +119,32 @@ struct RTXPTRayTracingPassCreateInfo
 // hit groups follow its instances, so the shader binding tables are refreshed whenever it changes.
 struct RTXPTRayTracingBindings
 {
-    ITopLevelAS*          pTLAS                         = nullptr;
-    Uint64                TLASBuildIndex                = 0;
-    IBuffer*              pMaterialBuffer               = nullptr;
-    IBuffer*              pSubInstanceBuffer            = nullptr;
-    IBuffer*              pVertexBuffer                 = nullptr;
-    IBuffer*              pSkinnedVertexBuffer          = nullptr;
-    IBuffer*              pDirectionBuffer              = nullptr;
-    IBuffer*              pIndexBuffer                  = nullptr;
-    IDeviceObject* const* pMaterialTextures             = nullptr;
-    Uint32                MaterialTextureCount          = 0;
-    IBuffer*              pLightBuffer                  = nullptr;
-    IBuffer*              pLightExBuffer                = nullptr;
-    IBuffer*              pLightingControlBuffer        = nullptr;
-    IBuffer*              pLightProxyCounters           = nullptr;
-    IBuffer*              pLightSamplingProxies         = nullptr;
-    IBuffer*              pLocalSamplingBuffer          = nullptr;
-    ITextureView*         pEnvironmentLightLookup       = nullptr;
-    ITextureView*         pFeedbackTotalWeightUAV       = nullptr;
-    ITextureView*         pFeedbackCandidatesUAV        = nullptr;
-    ITextureView*         pEnvironmentMapSRV            = nullptr;
-    ITextureView*         pEnvironmentImportanceMapSRV  = nullptr;
-    ITextureView*         pEnvironmentRadianceMapSRV    = nullptr;
-    ISampler*             pEnvironmentSampler           = nullptr;
-    ISampler*             pEnvironmentImportanceSampler = nullptr;
+    ITopLevelAS*          pTLAS                = nullptr;
+    Uint64                TLASBuildIndex       = 0;
+    IBuffer*              pMaterialBuffer      = nullptr;
+    IBuffer*              pSubInstanceBuffer   = nullptr;
+    IBuffer*              pVertexBuffer        = nullptr;
+    IBuffer*              pSkinnedVertexBuffer = nullptr;
+    IBuffer*              pDirectionBuffer     = nullptr;
+    IBuffer*              pIndexBuffer         = nullptr;
+    IDeviceObject* const* pMaterialTextures    = nullptr;
+    Uint32                MaterialTextureCount = 0;
+    // Shared by every pass that uses the same material sampler table. Changing it keeps the other resource bindings.
+    IShaderResourceBinding* pMaterialSamplerSRB           = nullptr;
+    IBuffer*                pLightBuffer                  = nullptr;
+    IBuffer*                pLightExBuffer                = nullptr;
+    IBuffer*                pLightingControlBuffer        = nullptr;
+    IBuffer*                pLightProxyCounters           = nullptr;
+    IBuffer*                pLightSamplingProxies         = nullptr;
+    IBuffer*                pLocalSamplingBuffer          = nullptr;
+    ITextureView*           pEnvironmentLightLookup       = nullptr;
+    ITextureView*           pFeedbackTotalWeightUAV       = nullptr;
+    ITextureView*           pFeedbackCandidatesUAV        = nullptr;
+    ITextureView*           pEnvironmentMapSRV            = nullptr;
+    ITextureView*           pEnvironmentImportanceMapSRV  = nullptr;
+    ITextureView*           pEnvironmentRadianceMapSRV    = nullptr;
+    ISampler*               pEnvironmentSampler           = nullptr;
+    ISampler*               pEnvironmentImportanceSampler = nullptr;
 };
 
 struct RTXPTRayTracingVariantStats
@@ -164,6 +171,7 @@ struct RTXPTRayTracingPassStats
     bool   AnyHitEnabled            = false;
     bool   InlineVisibilityEnabled  = false;
     Uint32 MaterialTextureCount     = 0;
+    Uint32 MaterialSamplerCount     = 0;
     Uint32 TraceCount               = 0;
     Uint32 NEECandidateSamples      = 0;
     Uint32 NEEFullSamples           = 0;
@@ -201,15 +209,21 @@ public:
     IBuffer*                           GetMiniConstantsBuffer() const { return m_MiniConstantsCB; }
     const RTXPTRayTracingVariantStats& GetVariantStats(RTXPTPathTraceVariant Variant) const;
 
+    // Whether the pipelines were compiled for a texture table of this size and for this sampler signature, as Bind
+    // requires.
+    bool MatchesMaterialTables(Uint32 TextureCount, const IPipelineResourceSignature* pSamplerSignature) const;
+
 private:
     bool CreateBindings(const RTXPTRayTracingBindings& Bindings);
 
     struct VariantState
     {
-        RefCntAutoPtr<IPipelineState>         PSO;
-        RefCntAutoPtr<IShaderResourceBinding> SRB;
-        RefCntAutoPtr<IShaderBindingTable>    SBT;
-        RTXPTRayTracingVariantStats           Stats;
+        // The resources of the variant's shaders other than the material samplers.
+        RefCntAutoPtr<IPipelineResourceSignature> Signature;
+        RefCntAutoPtr<IPipelineState>             PSO;
+        RefCntAutoPtr<IShaderResourceBinding>     SRB;
+        RefCntAutoPtr<IShaderBindingTable>        SBT;
+        RTXPTRayTracingVariantStats               Stats;
     };
 
     std::array<VariantState, static_cast<size_t>(RTXPTPathTraceVariant::Count)> m_Variants;
@@ -217,6 +231,8 @@ private:
     RefCntAutoPtr<IBuffer>                                                      m_FrameConstants;
     RefCntAutoPtr<IBufferView>                                                  m_IndexBufferView;
     RefCntAutoPtr<IBuffer>                                                      m_IndexBuffer;
+    RefCntAutoPtr<IPipelineResourceSignature>                                   m_MaterialSamplerSignature;
+    RefCntAutoPtr<IShaderResourceBinding>                                       m_MaterialSamplerSRB;
     RTXPTRayTracingBindings                                                     m_Bound;
     std::vector<IDeviceObject*>                                                 m_BoundTextures;
     bool                                                                        m_HasBindings         = false;

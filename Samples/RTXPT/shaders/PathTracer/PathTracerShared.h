@@ -286,7 +286,7 @@ float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
     return float2(dot(transform.U.xyz, coord), dot(transform.V.xyz, coord));
 }
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (336 bytes).
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (352 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -334,7 +334,30 @@ struct MaterialPTData
     MaterialUVTransform emissiveUV;          // offset 240
     MaterialUVTransform transmissionUV;      // offset 272
     MaterialUVTransform thicknessUV;         // offset 304
+
+    uint2 samplerIndices; // offset 336
+    uint2 _padding;
 };
+
+// Keep the byte order in sync with RTXPTSamplerSlot in RTXPTMaterialData.hpp.
+static const uint kSamplerBaseColor         = 0;
+static const uint kSamplerMetallicRoughness = 1;
+static const uint kSamplerNormal            = 2;
+static const uint kSamplerEmissive          = 3;
+static const uint kSamplerTransmission      = 4;
+static const uint kSamplerThickness         = 5;
+
+// Keep in sync with SetMaterialSamplerIndex in RTXPTMaterialData.hpp.
+static const uint kMaterialSamplerBits = 8;
+static const uint kMaterialSamplerMask = (1u << kMaterialSamplerBits) - 1u;
+static const uint kSamplerWordBits     = 32;
+static const uint kSamplersPerWord     = kSamplerWordBits / kMaterialSamplerBits;
+
+uint MaterialSamplerIndex(MaterialPTData material, uint slot)
+{
+    const uint shift = (slot % kSamplersPerWord) * kMaterialSamplerBits;
+    return (material.samplerIndices[slot / kSamplersPerWord] >> shift) & kMaterialSamplerMask;
+}
 
 // Mirrors the kMaterialFlag_* constants in RTXPTMaterials.hpp.
 static const uint kMaterialFlagHasBaseColorTexture         = 0x1u;

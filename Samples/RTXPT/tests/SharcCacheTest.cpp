@@ -83,7 +83,8 @@ try
         ShaderMacro      Macros[] = {{"RTXPT_SHARC_TRAIN", Train ? "1" : "0"},
                                 {"RTXPT_SHARC_CONSUME", Train ? "0" : "1"},
                                 {"PATH_TRACER_MODE", Train ? "0" : "2"},
-                                {"MATERIAL_TEXTURE_COUNT", "1"}};
+                                {"MATERIAL_TEXTURE_COUNT", "1"},
+                                {"MATERIAL_SAMPLER_COUNT", "1"}};
         ShaderCreateInfo S;
         S.Desc                       = {"SHaRC production hit regression", SHADER_TYPE_RAY_CLOSEST_HIT, false};
         S.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;

@@ -31,7 +31,7 @@
 #    define ENABLE_DEBUG_DELTA_TREE_VIZUALISATION 0
 #endif
 
-// MATERIAL_TEXTURE_COUNT is supplied by C++ as the nonzero bindless table capacity.
+// C++ supplies MATERIAL_TEXTURE_COUNT and MATERIAL_SAMPLER_COUNT as nonzero bindless table capacities.
 // Materials without textures use the same pipelines with placeholder table entries.
 
 #if NON_PATH_TRACING_PASS || defined(__cplusplus) || (__SHADER_TARGET_MAJOR < 6 || __SHADER_TARGET_MINOR < 6)

@@ -344,7 +344,7 @@ struct RTXPTEmbeddedView::Impl
     }
 
     //The path tracer is compiled for the size of the scene's bindless table, which grows with the scene.
-    bool InitializeRays(Uint32 MaterialTextureCount)
+    bool InitializeRays(const RTXPTSceneFrame& Frame)
     {
         RTXPTShaderSourceScope        ShaderScope{Scene->Shaders};
         RTXPTRayTracingPassCreateInfo RaysCI;
@@ -353,7 +353,8 @@ struct RTXPTEmbeddedView::Impl
         RaysCI.pPSOCache                    = PSOCache;
         RaysCI.pFrameConstants              = Constants;
         RaysCI.IndexValueType               = VT_UINT32;
-        RaysCI.MaterialTextureCount         = MaterialTextureCount;
+        RaysCI.MaterialTextureCount         = Frame.MaterialTextureCount;
+        RaysCI.pMaterialSamplerSignature    = Frame.pMaterialSamplerSignature;
         RaysCI.EnableAnyHit                 = true;
         RaysCI.RayTracingSupported          = true;
         RaysCI.StandaloneRTShadersSupported = true;
@@ -395,7 +396,8 @@ struct RTXPTEmbeddedView::Impl
             LightsBaker.RequestProxyRebuild();
             EmissiveRevision = Frame.EmissiveRevision;
         }
-        if (Rays.GetStats().MaterialTextureCount != Frame.MaterialTextureCount && !InitializeRays(Frame.MaterialTextureCount))
+        const bool TablesChanged = !Rays.MatchesMaterialTables(Frame.MaterialTextureCount, Frame.pMaterialSamplerSignature);
+        if (TablesChanged && !InitializeRays(Frame))
             return false;
 
         RTXPTRayTracingBindings Bindings;
@@ -409,6 +411,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pIndexBuffer                  = Frame.pIndexBuffer;
         Bindings.pMaterialTextures             = Frame.ppMaterialTextures;
         Bindings.MaterialTextureCount          = Frame.MaterialTextureCount;
+        Bindings.pMaterialSamplerSRB           = Frame.pMaterialSamplerSRB;
         Bindings.pLightBuffer                  = LightsBaker.GetLightBuffer();
         Bindings.pLightExBuffer                = LightsBaker.GetLightExBuffer();
         Bindings.pLightingControlBuffer        = LightsBaker.GetControlBuffer();
@@ -618,7 +621,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
         return RTXPTErrorCode::LightSamplingSetupFailed;
 
     const RTXPTSceneFrame& Frame = S.Frames.GetFrame();
-    if (!Frame.pTLAS || !R.InitializeRays(Frame.MaterialTextureCount) || !R.BindFrame(Frame))
+    if (!Frame.pTLAS || !R.InitializeRays(Frame) || !R.BindFrame(Frame))
         return RTXPTErrorCode::RayTracingSetupFailed;
     if (R.IsRealtime())
     {

@@ -189,7 +189,8 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::PlaceholderTextureFailed: return "the placeholder material texture could not be created";
         case RTXPTErrorCode::SceneBuffersFailed: return "the scene buffers could not be created";
         case RTXPTErrorCode::ArenaAllocationFailed: return "a geometry arena allocation failed";
-        case RTXPTErrorCode::BindlessTableExceeded: return "material textures exceed the bindless table";
+        case RTXPTErrorCode::BindlessTableExceeded: return "material textures or samplers exceed the bindless table";
+        case RTXPTErrorCode::MaterialSamplerFailed: return "a material sampler or the binding of the sampler table could not be created";
         case RTXPTErrorCode::SkinningPassFailed: return "the skinning pass could not be compiled";
         case RTXPTErrorCode::JointPaletteFailed: return "the joint palette could not be uploaded";
         case RTXPTErrorCode::SkinningBindingsFailed: return "the skinning resources could not be bound";
@@ -569,6 +570,13 @@ RTXPTSceneResult RTXPTSceneRuntime::RegisterMaterial(const RTXPTMaterialDesc& De
         pAsset->Textures.reserve(Desc.TextureCount);
         for (Uint32 i = 0; i < Desc.TextureCount; ++i)
             pAsset->Textures.emplace_back(Desc.ppTextures[i]);
+        if (Desc.pTextureSamplers != nullptr)
+        {
+            pAsset->TextureSamplers.assign(Desc.pTextureSamplers, Desc.pTextureSamplers + Desc.TextureCount);
+            // The caller owns the debug strings. They are not part of the sampler identity.
+            for (auto& Sampler : pAsset->TextureSamplers)
+                Sampler.Name = nullptr;
+        }
         pAsset->AssetId = m_Impl->NextAssetId++;
 
         const RTXPTSceneHandle Added = m_Impl->Materials.Add(std::move(pAsset));

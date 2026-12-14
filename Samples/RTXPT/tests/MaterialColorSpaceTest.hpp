@@ -1,7 +1,21 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 10;
+constexpr Uint32 ColorSamplesPerMaterial = 13;
+// Sampler table indices of the color sampling shader. Only the address mode along U differs.
+constexpr Uint32 ColorWrapSampler  = 0;
+constexpr Uint32 ColorClampSampler = 1;
+constexpr Uint32 ColorSamplerCount = 2;
+
+// Replaces the sampler of one texture usage, as SetMaterialSamplerIndex does on the CPU.
+static const char* const ColorSamplerIndexSetter = R"(
+void SetSamplerIndex(inout MaterialPTData m, uint slot, uint index)
+{
+    const uint word  = slot / kSamplersPerWord;
+    const uint shift = (slot % kSamplersPerWord) * kMaterialSamplerBits;
+    m.samplerIndices[word] = (m.samplerIndices[word] & ~(kMaterialSamplerMask << shift)) | (index << shift);
+}
+)";
 
 static bool IsFinite(const float4& Value)
 {
@@ -13,33 +27,46 @@ static std::vector<float4> SampleColorMaterials(IRenderDevice* Device, IDeviceCo
     const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
     RefCntAutoPtr<IShaderSourceInputStreamFactory> Streams;
     Factory->CreateDefaultShaderSourceStreamFactory(ShaderRoot.c_str(), &Streams);
-    const std::string Prefix = "#define NON_PATH_TRACING_PASS 1\n#define MATERIAL_TEXTURE_COUNT " +
-        std::to_string(Materials.GetTextureCount()) + "\n#define COLOR_SAMPLES_PER_MATERIAL " + std::to_string(ColorSamplesPerMaterial) + "\n";
+    const std::string Prefix = "#define NON_PATH_TRACING_PASS 1\n#define MATERIAL_TEXTURE_COUNT " + std::to_string(Materials.GetTextureCount()) +
+        "\n#define MATERIAL_SAMPLER_COUNT " + std::to_string(ColorSamplerCount) +
+        "\n#define WRAP_SAMPLER " + std::to_string(ColorWrapSampler) +
+        "\n#define CLAMP_SAMPLER " + std::to_string(ColorClampSampler) +
+        "\n#define COLOR_SAMPLES_PER_MATERIAL " + std::to_string(ColorSamplesPerMaterial) + "\n";
     const std::string Source = Prefix + (Triangle ? R"(
 #define main UnusedTriangleBuild
 #include "PathTracer/EmissiveTriangleBuild.hlsl"
 #undef main
+)" + std::string{ColorSamplerIndexSetter} + R"(
 RWStructuredBuffer<float4> Output;
 [numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID)
 {
     MaterialPTData m = t_PTMaterialData[id.x];
     // The short edge has no horizontal extent. Only the median can filter the black/white columns.
     Output[id.x] = float4(computeTriangleRadiance(m, float2(0.25,0.25), float2(0.25,0.31), float2(3.25,0.25)), 1);
+    // Clamp the emissive slot only, using a small footprint centered on a wrapped black column.
+    SetSamplerIndex(m, kSamplerEmissive, CLAMP_SAMPLER);
+    Output[id.x].w = computeTriangleRadiance(m, float2(1.25,0.25), float2(1.25,0.31), float2(1.25,0.25)).r;
 }
 )" :
                                                     R"(
 #include "PathTracer/BSDFs/MaterialBridge.hlsli"
+)" + std::string{ColorSamplerIndexSetter} + R"(
 RWStructuredBuffer<float4> Output;
-[numthreads(1,1,1)] void main(uint3 id : SV_DispatchThreadID)
+[numthreads(2,1,1)] void main(uint3 id : SV_GroupID, uint lane : SV_GroupIndex)
 {
     MaterialPTData m = Bridge::getMaterial(id.x);
     const uint offset = id.x * COLOR_SAMPLES_PER_MATERIAL;
+    // Adjacent lanes sample the same view beyond U=1. Wrap sees the left column, clamp the right.
+    SetSamplerIndex(m, kSamplerBaseColor, lane == 0 ? WRAP_SAMPLER : CLAMP_SAMPLER);
+    Output[offset + 10 + lane] = Bridge::getBaseColor(m, float2(1.25,0.25), MakeLevelZeroFootprint());
+    if (lane != 0)
+        return;
     const MaterialTextureFootprint footprint = MakeLevelZeroFootprint();
     Output[offset + 0] = Bridge::getBaseColor(m, float2(0.5,0.5), footprint);
     Output[offset + 1] = float4(Bridge::getEmission(m, float2(0.5,0.5), footprint), 1);
-    Output[offset + 2] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 0);
-    Output[offset + 3] = t_BindlessTextures[NonUniformResourceIndex(m.baseColorTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 1);
-    Output[offset + 4] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSampler, float3(0.5,0.5,0), 1);
+    Output[offset + 2] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSamplers[0], float3(0.5,0.5,0), 0);
+    Output[offset + 3] = t_BindlessTextures[NonUniformResourceIndex(m.baseColorTextureIndex)].SampleLevel(s_MaterialSamplers[0], float3(0.5,0.5,0), 1);
+    Output[offset + 4] = t_BindlessTextures[NonUniformResourceIndex(m.metallicRoughnessTextureIndex)].SampleLevel(s_MaterialSamplers[0], float3(0.5,0.5,0), 1);
     Output[offset + 5] = float4(Bridge::getMetallicRoughness(m, float2(0.5,0.5), footprint), 0, 1);
 
     // At the first texel center the unfiltered pattern is black. A full repeat on either axis
@@ -65,6 +92,17 @@ RWStructuredBuffer<float4> Output;
     m.transmissionTextureIndex = m.metallicRoughnessTextureIndex;
     m.transmissionUV.U.z = 0.5;
     Output[offset + 9] = float4(Bridge::getBaseColor(m, uv, biased).r, Bridge::getTransmission(m, uv, footprint), 0, 1);
+    m.transmissionUV.U.z = 0;
+    m.flags |= kMaterialFlagHasThicknessTexture;
+    m.thicknessFactor = 1;
+    m.thicknessTextureIndex = m.transmissionTextureIndex;
+    const float2 outside = float2(1.25, 0.25);
+    SetSamplerIndex(m, kSamplerTransmission, CLAMP_SAMPLER);
+    SetSamplerIndex(m, kSamplerThickness, WRAP_SAMPLER);
+    const float2 transmissionClamped = float2(Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
+    SetSamplerIndex(m, kSamplerTransmission, WRAP_SAMPLER);
+    SetSamplerIndex(m, kSamplerThickness, CLAMP_SAMPLER);
+    Output[offset + 12] = float4(transmissionClamped, Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
 }
 )");
     ShaderCreateInfo  ShaderCI;
@@ -84,12 +122,7 @@ RWStructuredBuffer<float4> Output;
     CI.PSODesc.Name                               = "material color sampling";
     CI.PSODesc.PipelineType                       = PIPELINE_TYPE_COMPUTE;
     CI.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-    SamplerDesc Sampler;
-    Sampler.MinFilter = Sampler.MagFilter = Sampler.MipFilter = FILTER_TYPE_LINEAR;
-    const ImmutableSamplerDesc Immutable{SHADER_TYPE_COMPUTE, "s_MaterialSampler", Sampler};
-    CI.PSODesc.ResourceLayout.ImmutableSamplers    = &Immutable;
-    CI.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
-    CI.pCS                                         = Shader;
+    CI.pCS                                        = Shader;
     RefCntAutoPtr<IPipelineState> PSO;
     Device->CreateComputePipelineState(CI, &PSO);
     Require(PSO != nullptr, "color sampling pipeline");
@@ -109,6 +142,18 @@ RWStructuredBuffer<float4> Output;
     Require(Output && Readback, "color sampling buffers");
     RefCntAutoPtr<IShaderResourceBinding> SRB;
     PSO->CreateShaderResourceBinding(&SRB, true);
+    RefCntAutoPtr<ISampler> Wrap, Clamp;
+    SamplerDesc             Sampler;
+    Sampler.AddressU = TEXTURE_ADDRESS_WRAP;
+    Device->CreateSampler(Sampler, &Wrap);
+    Sampler.AddressU = TEXTURE_ADDRESS_CLAMP;
+    Device->CreateSampler(Sampler, &Clamp);
+    IDeviceObject* Samplers[ColorSamplerCount] = {};
+    Samplers[ColorWrapSampler]                 = Wrap;
+    Samplers[ColorClampSampler]                = Clamp;
+    auto* Variable                             = SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "s_MaterialSamplers");
+    Require(Wrap && Clamp && Variable, "sampler array binding");
+    Variable->SetArray(Samplers, 0, ColorSamplerCount);
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_PTMaterialData")->Set(Materials.GetMaterialBuffer()->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_BindlessTextures")->SetArray(Materials.GetTextureBindings(), 0, Materials.GetTextureCount());
     SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Output")->Set(Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
@@ -124,6 +169,103 @@ RWStructuredBuffer<float4> Output;
     std::memcpy(Result.data(), Data, static_cast<size_t>(Desc.Size));
     Context->UnmapBuffer(Readback, MAP_READ);
     return Result;
+}
+
+// Packs every usage on the CPU with SetMaterialSamplerIndex, replaces one of them, and decodes all of them on the GPU
+// with MaterialSamplerIndex. Distinct indices in both words catch a usage written to the wrong word or byte. The GPU
+// decodes through the named usage constants, in the order of RTXPTSamplerSlot, so a constant whose value disagrees
+// with the CPU enumeration fails as well.
+static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory)
+{
+    constexpr Uint32 SlotCount = static_cast<Uint32>(RTXPTSamplerSlot::Count);
+    // The last index sets the top bit of its byte.
+    Uint32         Expected[SlotCount] = {0x11, 0x22, 0x33, 0x44, 0x55, 0xFF};
+    MaterialPTData Data{};
+    for (Uint32 Slot = 0; Slot < SlotCount; ++Slot)
+        SetMaterialSamplerIndex(Data, static_cast<RTXPTSamplerSlot>(Slot), Expected[Slot]);
+    // Replacing one usage keeps the other byte of its word.
+    constexpr auto Replaced                 = RTXPTSamplerSlot::Transmission;
+    Expected[static_cast<Uint32>(Replaced)] = 0xA5;
+    SetMaterialSamplerIndex(Data, Replaced, Expected[static_cast<Uint32>(Replaced)]);
+    // The first word holds the first four usages from the low byte up, the second word the last two.
+    Require(0x44332211u == Data.samplerIndices[0] && 0x0000FFA5u == Data.samplerIndices[1], "CPU sampler index packing");
+
+    const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
+    RefCntAutoPtr<IShaderSourceInputStreamFactory> Streams;
+    Factory->CreateDefaultShaderSourceStreamFactory(ShaderRoot.c_str(), &Streams);
+    const std::string Source = "#define SAMPLER_SLOT_COUNT " + std::to_string(SlotCount) + R"(
+#include "PathTracer/PathTracerShared.h"
+StructuredBuffer<MaterialPTData> Materials;
+RWStructuredBuffer<uint>         Output;
+static const uint Usages[SAMPLER_SLOT_COUNT] = {kSamplerBaseColor, kSamplerMetallicRoughness, kSamplerNormal,
+                                                kSamplerEmissive, kSamplerTransmission, kSamplerThickness};
+[numthreads(SAMPLER_SLOT_COUNT,1,1)] void main(uint slot : SV_GroupIndex)
+{
+    Output[slot] = MaterialSamplerIndex(Materials[0], Usages[slot]);
+}
+)";
+    ShaderCreateInfo  ShaderCI;
+    ShaderCI.Desc.Name                  = "material sampler index decoding";
+    ShaderCI.Desc.ShaderType            = SHADER_TYPE_COMPUTE;
+    ShaderCI.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;
+    ShaderCI.ShaderCompiler             = SHADER_COMPILER_DXC;
+    ShaderCI.HLSLVersion                = {6, 5};
+    ShaderCI.EntryPoint                 = "main";
+    ShaderCI.Source                     = Source.c_str();
+    ShaderCI.pShaderSourceStreamFactory = Streams;
+    RefCntAutoPtr<IShader> Shader;
+    Device->CreateShader(ShaderCI, &Shader);
+    Require(Shader != nullptr, "sampler index shader");
+
+    ComputePipelineStateCreateInfo CI;
+    CI.PSODesc.Name                               = "material sampler index decoding";
+    CI.PSODesc.PipelineType                       = PIPELINE_TYPE_COMPUTE;
+    CI.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    CI.pCS                                        = Shader;
+    RefCntAutoPtr<IPipelineState> PSO;
+    Device->CreateComputePipelineState(CI, &PSO);
+    Require(PSO != nullptr, "sampler index pipeline");
+
+    BufferDesc MaterialDesc;
+    MaterialDesc.Name              = "packed material";
+    MaterialDesc.Mode              = BUFFER_MODE_STRUCTURED;
+    MaterialDesc.ElementByteStride = sizeof(MaterialPTData);
+    MaterialDesc.Size              = sizeof(MaterialPTData);
+    MaterialDesc.BindFlags         = BIND_SHADER_RESOURCE;
+    BufferData MaterialData{&Data, sizeof(Data)};
+    BufferDesc OutputDesc;
+    OutputDesc.Name              = "decoded sampler indices";
+    OutputDesc.Mode              = BUFFER_MODE_STRUCTURED;
+    OutputDesc.ElementByteStride = sizeof(Uint32);
+    OutputDesc.Size              = sizeof(Expected);
+    OutputDesc.BindFlags         = BIND_UNORDERED_ACCESS;
+    RefCntAutoPtr<IBuffer> Material, Output, Readback;
+    Device->CreateBuffer(MaterialDesc, &MaterialData, &Material);
+    Device->CreateBuffer(OutputDesc, nullptr, &Output);
+    OutputDesc.Usage          = USAGE_STAGING;
+    OutputDesc.BindFlags      = BIND_NONE;
+    OutputDesc.CPUAccessFlags = CPU_ACCESS_READ;
+    Device->CreateBuffer(OutputDesc, nullptr, &Readback);
+    Require(Material && Output && Readback, "sampler index buffers");
+
+    RefCntAutoPtr<IShaderResourceBinding> SRB;
+    PSO->CreateShaderResourceBinding(&SRB, true);
+    SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Materials")->Set(Material->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+    SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "Output")->Set(Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    Context->SetPipelineState(PSO);
+    Context->CommitShaderResources(SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->DispatchCompute({1, 1, 1});
+    Context->CopyBuffer(Output, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, 0, OutputDesc.Size, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->WaitForIdle();
+    void* pDecoded = nullptr;
+    Context->MapBuffer(Readback, MAP_READ, MAP_FLAG_DO_NOT_WAIT, pDecoded);
+    Require(pDecoded != nullptr, "map sampler indices");
+    Uint32 Decoded[SlotCount] = {};
+    std::memcpy(Decoded, pDecoded, sizeof(Decoded));
+    Context->UnmapBuffer(Readback, MAP_READ);
+    for (Uint32 Slot = 0; Slot < SlotCount; ++Slot)
+        Require(Expected[Slot] == Decoded[Slot], "GPU decodes the sampler index of usage " + std::to_string(Slot));
+    std::cout << "PASS: CPU-packed sampler indices of every usage decode on the GPU\n";
 }
 
 static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Context, IEngineFactory* Factory, const std::filesystem::path& Temp)
@@ -207,6 +349,14 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
             Near(0.0f, S[8].w, "grazing long axis has no V extent");
             Near(0.0f, S[9].x, "negative LOD bias returns to level zero");
             Near(1.0f, S[9].y, "transmission applies its UV transform");
+            Near(0.0f, S[10].x, "same SRV, wrap sampler");
+            Near(0.5f, S[11].x, "same SRV, clamp sampler with base color factor");
+            Near(0.5f, Triangles[i].w, "triangle uses emissive sampler");
+            Near(1.0f, S[12].x, "transmission clamps");
+            Near(0.0f, S[12].y, "thickness wraps");
+            Near(0.0f, S[12].z, "transmission wraps");
+            Near(1.0f, S[12].w, "thickness clamps");
+            std::cout << "PASS: one SRV, non-uniform sampler indices, wrap=" << S[10].x << ", clamp=" << S[11].x << '\n';
         }
         // External material factors are independently authored and covered by the file-source test.
         if (i < 2)

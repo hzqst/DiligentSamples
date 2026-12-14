@@ -15,7 +15,7 @@ StructuredBuffer<MaterialPTData> t_PTMaterialData;
 // Texture2DArray views per material texture usage: glTF color slots decode sRGB in the SRV; data slots stay linear.
 // MATERIAL_TEXTURE_COUNT is the nonzero capacity of the bound table, including placeholder entries.
 Texture2DArray t_BindlessTextures[MATERIAL_TEXTURE_COUNT];
-SamplerState   s_MaterialSampler;
+SamplerState   s_MaterialSamplers[MATERIAL_SAMPLER_COUNT];
 
 namespace Bridge
 {
@@ -24,7 +24,7 @@ namespace Bridge
         return t_PTMaterialData[materialID];
     }
 
-    float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv, MaterialTextureFootprint footprint)
+    float4 sampleMaterialTexture(uint textureIndex, uint samplerIndex, float slice, float2 uv, MaterialTextureFootprint footprint)
     {
         const float2 safeUV = all(isfinite(uv)) ? uv : float2(0.0, 0.0);
         const float3 coord  = float3(safeUV, slice);
@@ -32,23 +32,26 @@ namespace Bridge
         // Each array view supplies its own dimensions and mip range. The slice is not a derivative.
         const float4 gradients = float4(footprint.dx, footprint.dy);
         if (all(isfinite(gradients)) && any(gradients != 0.0))
-            return t_BindlessTextures[NonUniformResourceIndex(textureIndex)].SampleGrad(s_MaterialSampler, coord, footprint.dx, footprint.dy);
+            return t_BindlessTextures[NonUniformResourceIndex(textureIndex)]
+                .SampleGrad(s_MaterialSamplers[NonUniformResourceIndex(samplerIndex)], coord, footprint.dx, footprint.dy);
 #endif
-        return t_BindlessTextures[NonUniformResourceIndex(textureIndex)].SampleLevel(s_MaterialSampler, coord, 0.0);
+        return t_BindlessTextures[NonUniformResourceIndex(textureIndex)]
+            .SampleLevel(s_MaterialSamplers[NonUniformResourceIndex(samplerIndex)], coord, 0.0);
     }
 
-    float4 sampleMaterialTexture(uint textureIndex, float slice, float2 uv, MaterialTextureFootprint footprint, MaterialUVTransform transform)
+    float4 sampleMaterialTexture(uint textureIndex, uint samplerIndex, float slice, float2 uv, MaterialTextureFootprint footprint, MaterialUVTransform transform)
     {
         footprint.dx = TransformMaterialGradient(transform, footprint.dx);
         footprint.dy = TransformMaterialGradient(transform, footprint.dy);
-        return sampleMaterialTexture(textureIndex, slice, TransformMaterialUV(transform, uv), footprint);
+        return sampleMaterialTexture(textureIndex, samplerIndex, slice, TransformMaterialUV(transform, uv), footprint);
     }
 
     float4 getBaseColor(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float4 color = material.baseColorFactor;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            color *= sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, footprint, material.baseColorUV);
+            color *= sampleMaterialTexture(material.baseColorTextureIndex, MaterialSamplerIndex(material, kSamplerBaseColor),
+                material.baseColorTextureSlice, uv, footprint, material.baseColorUV);
         return color;
     }
 
@@ -56,7 +59,8 @@ namespace Bridge
     {
         float3 emission = material.emissiveFactor;
         if ((material.flags & kMaterialFlagHasEmissiveTexture) != 0u)
-            emission *= sampleMaterialTexture(material.emissiveTextureIndex, material.emissiveTextureSlice, uv, footprint, material.emissiveUV).rgb;
+            emission *= sampleMaterialTexture(material.emissiveTextureIndex, MaterialSamplerIndex(material, kSamplerEmissive),
+                material.emissiveTextureSlice, uv, footprint, material.emissiveUV).rgb;
         return emission;
     }
 
@@ -66,7 +70,8 @@ namespace Bridge
     {
         float alpha = 1.0;
         if ((material.flags & kMaterialFlagHasBaseColorTexture) != 0u)
-            alpha = sampleMaterialTexture(material.baseColorTextureIndex, material.baseColorTextureSlice, uv, MakeLevelZeroFootprint(), material.baseColorUV).a;
+            alpha = sampleMaterialTexture(material.baseColorTextureIndex, MaterialSamplerIndex(material, kSamplerBaseColor),
+                material.baseColorTextureSlice, uv, MakeLevelZeroFootprint(), material.baseColorUV).a;
         return MaterialCoverage(material, alpha);
     }
 
@@ -77,7 +82,8 @@ namespace Bridge
         float roughness = material.roughnessFactor;
         if ((material.flags & kMaterialFlagHasMetallicRoughnessTexture) != 0u)
         {
-            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, material.metallicRoughnessTextureSlice, uv, footprint, material.metallicRoughnessUV);
+            const float4 mr = sampleMaterialTexture(material.metallicRoughnessTextureIndex, MaterialSamplerIndex(material, kSamplerMetallicRoughness),
+                material.metallicRoughnessTextureSlice, uv, footprint, material.metallicRoughnessUV);
             roughness *= mr.g;
             metallic  *= mr.b;
         }
@@ -93,7 +99,8 @@ namespace Bridge
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
             return kNeutralTangentNormal;
 
-        float3 n = sampleMaterialTexture(material.normalTextureIndex, material.normalTextureSlice, uv, footprint, material.normalUV).xyz * 2.0 - 1.0;
+        float3 n = sampleMaterialTexture(material.normalTextureIndex, MaterialSamplerIndex(material, kSamplerNormal),
+                material.normalTextureSlice, uv, footprint, material.normalUV).xyz * 2.0 - 1.0;
         // Opposing normals can cancel in a mip. Both 127 and 128 encode zero within half
         // an RGBA8 step per channel. Reject that residual before applying normalScale.
         const float normalStep = 2.0 / 255.0;
@@ -109,7 +116,8 @@ namespace Bridge
     {
         float transmission = material.transmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, MaterialSamplerIndex(material, kSamplerTransmission),
+                material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
@@ -117,7 +125,8 @@ namespace Bridge
     {
         float transmission = material.diffuseTransmissionFactor;
         if ((material.flags & kMaterialFlagHasTransmissionTexture) != 0u)
-            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
+            transmission *= sampleMaterialTexture(material.transmissionTextureIndex, MaterialSamplerIndex(material, kSamplerTransmission),
+                material.transmissionTextureSlice, uv, footprint, material.transmissionUV).r;
         return saturate(transmission);
     }
 
@@ -125,7 +134,8 @@ namespace Bridge
     {
         float thickness = material.thicknessFactor;
         if ((material.flags & kMaterialFlagHasThicknessTexture) != 0u)
-            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, material.thicknessTextureSlice, uv, footprint, material.thicknessUV).g;
+            thickness *= sampleMaterialTexture(material.thicknessTextureIndex, MaterialSamplerIndex(material, kSamplerThickness),
+                material.thicknessTextureSlice, uv, footprint, material.thicknessUV).g;
         return max(thickness, 0.0);
     }
 

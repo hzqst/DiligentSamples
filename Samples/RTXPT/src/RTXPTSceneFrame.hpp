@@ -18,7 +18,9 @@
 #include "DeviceContext.h"
 #include "DeviceObject.h"
 #include "EngineFactory.h"
+#include "PipelineResourceSignature.h"
 #include "RenderDevice.h"
+#include "ShaderResourceBinding.h"
 #include "TopLevelAS.h"
 #include "RTXPTLights.hpp"
 #include "RTXPTSceneRuntime.hpp"
@@ -64,6 +66,8 @@ struct RTXPTSceneFrameStats
     Uint32 SkinnedInstanceCount          = 0;
     Uint32 TextureCount                  = 0;
     Uint32 TextureCapacity               = 0;
+    Uint32 SamplerCount                  = 0; // Includes the permanent default sampler.
+    Uint32 SamplerCapacity               = 0;
     Uint32 EmissiveTriangleCount         = 0;
     Uint32 ValidPreviousRigidInstances   = 0;
     Uint32 ValidPreviousSkinnedInstances = 0;
@@ -101,8 +105,12 @@ struct RTXPTSceneFrame
     IBuffer*              pMaterialBuffer             = nullptr;
     IDeviceObject* const* ppMaterialTextures          = nullptr;
     // The size of the bindless table; unused entries hold a placeholder texture.
-    Uint32             MaterialTextureCount = 0;
-    const RTXPTLights* pLights              = nullptr;
+    Uint32 MaterialTextureCount = 0;
+    // The binding of the material sampler table that every ray tracing pass of the frame shares. The signature is
+    // replaced when the table grows, and the binding when an entry changes.
+    IPipelineResourceSignature* pMaterialSamplerSignature = nullptr;
+    IShaderResourceBinding*     pMaterialSamplerSRB       = nullptr;
+    const RTXPTLights*          pLights                   = nullptr;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;
