@@ -608,7 +608,7 @@ Raygen locals become camelCase:
 | `g_IndexBuffer` | `t_IndexBuffer` | `RTXPTRayTracingPass.cpp` |
 | `g_Materials` | `t_PTMaterialData` | `RTXPTRayTracingPass.cpp` |
 | `g_MaterialTextures` | `t_BindlessTextures` | `RTXPTRayTracingPass.cpp` |
-| `g_MaterialSampler` | `s_MaterialSampler` | `RTXPTRayTracingPass.cpp` |
+| `g_MaterialSampler` | `s_MaterialSamplers[]` | per-texture indices in `MaterialPTData`, bound by ray tracing and emissive triangle passes |
 | `g_InputColor` (debug-compute) | `t_InputColor` | optional/debug scope |
 | `g_OutputColor` (debug-compute) | `u_Output` | optional/debug scope |
 

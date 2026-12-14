@@ -23,6 +23,7 @@
 #include "BasicTypes.h"
 #include "Buffer.h"
 #include "RefCntAutoPtr.hpp"
+#include "Sampler.h"
 #include "TextureView.h"
 #include "RTXPTFrameConstants.hpp"
 #include "RTXPTMaterialData.hpp"
@@ -98,6 +99,7 @@ enum class RTXPTErrorCode : Uint32
     SceneBuffersFailed,
     ArenaAllocationFailed,
     BindlessTableExceeded,
+    MaterialSamplerFailed,
     SkinningPassFailed,
     JointPaletteFailed,
     SkinningBindingsFailed,
@@ -244,6 +246,9 @@ struct RTXPTMaterialDesc
     ITextureView* const* ppTextures        = nullptr;
     Uint32               TextureCount      = 0;
     float                EmissionMagnitude = 0.0f;
+    // Optional array parallel to ppTextures. Repeating a view permits distinct samplers per use.
+    // Omission selects the default trilinear wrap sampler for every texture.
+    const SamplerDesc* pTextureSamplers = nullptr;
 };
 
 // An analytic light of the scene and the key that identifies it across lighting updates (light sampling history).
@@ -349,6 +354,7 @@ struct RTXPTMaterialAsset
     std::string                              Name;
     MaterialPTData                           Data;
     std::vector<RefCntAutoPtr<ITextureView>> Textures;
+    std::vector<SamplerDesc>                 TextureSamplers;
     float                                    EmissionMagnitude = 0.0f;
 
     bool HasCoverage() const { return (Data.flags & (kMaterialFlag_AlphaTested | kMaterialFlag_AlphaBlend)) != 0u; }

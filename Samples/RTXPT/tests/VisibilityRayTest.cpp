@@ -397,6 +397,7 @@ RWStructuredBuffer<uint4> u_Hits;
     auto        Compile            = [&](SHADER_TYPE Stage, const char* Entry, const char* File = nullptr) {
         ShaderMacroHelper Macros;
         Macros.Add("MATERIAL_TEXTURE_COUNT", 1);
+        Macros.Add("MATERIAL_SAMPLER_COUNT", 2);
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", 1);
         Macros.Add("USE_DX_HIT_OBJECT_EXTENSION", UseHitObject ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", Use16Bit ? 1 : 0);
@@ -429,11 +430,14 @@ RWStructuredBuffer<uint4> u_Hits;
     PCI.RayTracingPipeline.MaxRecursionDepth = 1;
     PCI.MaxPayloadSize                       = 80;
     PCI.MaxAttributeSize                     = 8;
-    SamplerDesc                Sampler{FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR,
+    SamplerDesc             Sampler{FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR,
                         TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP};
-    const ImmutableSamplerDesc Immutable{SHADER_TYPE_RAY_GEN | SHADER_TYPE_RAY_ANY_HIT, "s_MaterialSampler", Sampler};
-    PCI.PSODesc.ResourceLayout.ImmutableSamplers    = &Immutable;
-    PCI.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
+    RefCntAutoPtr<ISampler> Wrap, Clamp;
+    Device->CreateSampler(Sampler, &Wrap);
+    Sampler.AddressU = TEXTURE_ADDRESS_CLAMP;
+    Device->CreateSampler(Sampler, &Clamp);
+    Require(Wrap && Clamp, "Visibility sampler creation failed");
+    IDeviceObject*                Samplers[] = {Wrap, Clamp};
     RefCntAutoPtr<IPipelineState> PSO;
     Device->CreateRayTracingPipelineState(PCI, &PSO);
     Require(PSO != nullptr, "RT pipeline creation failed");
@@ -460,6 +464,8 @@ RWStructuredBuffer<uint4> u_Hits;
         Set("t_SkinnedVertexBuffer", SkinVB->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
         Set("t_IndexBuffer", IndexView);
         Set("t_BindlessTextures", Texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+        if (auto* Variable = SRB->GetVariableByName(Stage, "s_MaterialSamplers"))
+            Variable->SetArray(Samplers, 0, 2);
         Set("u_Results", Output->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
         Set("u_Hits", Hits->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
     }
@@ -520,6 +526,15 @@ RWStructuredBuffer<uint4> u_Hits;
     for (Uint32 N = 0; N < std::size(ExpectedCoverage); ++N)
         for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
             Require(ExpectedCoverage[N] == Coverage[N * 4 + Channel], "Material coverage differs across ray paths");
+    // Both triangles clamp to the last, opaque texel. Wrap would keep the original mixed result.
+    Materials[5].baseColorUV.U.z += 1.0f;
+    Materials[5].samplerIndices[0] = 1;
+    UploadMaterials();
+    Context->TraceRays(Trace);
+    const auto Clamped = Read(Context, Device, Output);
+    for (Uint32 N = 0; N < std::size(ExpectedCoverage); ++N)
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+            Require((N == 10 ? 0u : ExpectedCoverage[N]) == Clamped[N * 4 + Channel], "Clamp coverage differs across ray paths");
     Materials = OriginalMaterials;
     UploadMaterials();
     // Differential coverage uses the production GPU descriptor shader. CPU and GPU

@@ -97,6 +97,7 @@ void RTXPTRayTracingPass::Reset()
     m_Bound       = {};
     m_HasBindings = false;
     m_BoundTextures.clear();
+    m_BoundSamplers.clear();
     m_IndexValueType      = VT_UNDEFINED;
     m_UseAnyHitTextures   = false;
     m_UseHitObject        = false;
@@ -154,9 +155,9 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         return false;
     }
 
-    if (CreateInfo.MaterialTextureCount == 0)
+    if (CreateInfo.MaterialTextureCount == 0 || CreateInfo.MaterialSamplerCount == 0)
     {
-        LOG_ERROR_MESSAGE("RTXPT path tracer requires a non-empty bindless material texture table");
+        LOG_ERROR_MESSAGE("RTXPT path tracer requires non-empty material texture and sampler tables");
         return false;
     }
 
@@ -208,6 +209,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
     const SHADER_TYPE DynamicStages = EnvStages;
 
     m_Stats.MaterialTextureCount = CreateInfo.MaterialTextureCount;
+    m_Stats.MaterialSamplerCount = CreateInfo.MaterialSamplerCount;
 
     auto CreateVariant = [&](RTXPTPathTraceVariant Variant) {
         VariantState& State = m_Variants[GetVariantIndex(Variant)];
@@ -238,6 +240,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", UseInlineVisibility ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", CreateInfo.IndexValueType == VT_UINT16 ? 1 : 0);
         Macros.Add("MATERIAL_TEXTURE_COUNT", static_cast<int>(CreateInfo.MaterialTextureCount));
+        Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(CreateInfo.MaterialSamplerCount));
         Macros.Add("RTXPT_ENABLE_LOW_DISCREPANCY_SAMPLER_FOR_BSDF", CreateInfo.EnableLDSamplerForBSDF ? 1 : 0);
         ShaderCI.Macros = Macros;
 
@@ -374,10 +377,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
 
         ResourceLayout.AddVariable(HitStages, "t_BindlessTextures", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
 
-        const SamplerDesc MaterialSamplerDesc{
-            FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR,
-            TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP};
-        ResourceLayout.AddImmutableSampler(HitStages, "s_MaterialSampler", MaterialSamplerDesc);
+        ResourceLayout.AddVariable(HitStages, "s_MaterialSamplers", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
         PSOCreateInfo.PSODesc.ResourceLayout = ResourceLayout;
 
         PSOCreateInfo.pPSOCache = SelectRTXPTPipelineStateCache(pDevice, PSOCreateInfo, CreateInfo.pPSOCache);
@@ -456,12 +456,20 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         return false;
     }
 
+    const Uint32 SamplerCount = Bindings.MaterialSamplerCount;
+    if (!Bindings.pMaterialSamplers || SamplerCount != m_Stats.MaterialSamplerCount)
+    {
+        DEV_ERROR("RTXPT path tracer requires the material sampler table it was compiled for");
+        return false;
+    }
+    const bool SamplersEqual = m_BoundSamplers.size() == SamplerCount &&
+        std::equal(m_BoundSamplers.begin(), m_BoundSamplers.end(), Bindings.pMaterialSamplers);
     const Uint32 TextureCount  = Bindings.MaterialTextureCount;
     const bool   TexturesEqual = m_BoundTextures.size() == TextureCount &&
         std::equal(m_BoundTextures.begin(), m_BoundTextures.end(), Bindings.pMaterialTextures);
     // Compare resource identities without structure padding. Texture contents are compared above;
     // TLASBuildIndex only controls the shader binding table refresh below.
-    const bool ObjectsEqual = m_HasBindings && TexturesEqual &&
+    const bool ObjectsEqual = m_HasBindings && TexturesEqual && SamplersEqual &&
         Bindings.pTLAS == m_Bound.pTLAS &&
         Bindings.pMaterialBuffer == m_Bound.pMaterialBuffer &&
         Bindings.pSubInstanceBuffer == m_Bound.pSubInstanceBuffer &&
@@ -510,6 +518,8 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
 
     m_Bound                   = Bindings;
     m_Bound.pMaterialTextures = nullptr;
+    m_Bound.pMaterialSamplers = nullptr;
+    m_BoundSamplers.assign(Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
     m_BoundTextures.assign(Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
     m_HasBindings = true;
     return true;
@@ -614,23 +624,24 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
                 EnvironmentReflected = true;
         }
 
-        IShaderResourceVariable* pClosestHitTexVar = pSRB->GetVariableByName(SHADER_TYPE_RAY_CLOSEST_HIT, "t_BindlessTextures");
-        IShaderResourceVariable* pAnyHitTexVar     = m_UseAnyHitTextures ?
-            pSRB->GetVariableByName(SHADER_TYPE_RAY_ANY_HIT, "t_BindlessTextures") :
-            nullptr;
-        if (pClosestHitTexVar == nullptr || (m_UseAnyHitTextures && pAnyHitTexVar == nullptr))
-        {
-            UNEXPECTED("Failed to find RTXPT material texture array binding");
+        const auto BindMaterialTables = [&](SHADER_TYPE Stage) {
+            auto* Textures = pSRB->GetVariableByName(Stage, "t_BindlessTextures");
+            auto* Samplers = pSRB->GetVariableByName(Stage, "s_MaterialSamplers");
+            if (Stage == SHADER_TYPE_RAY_GEN && !Textures && !Samplers)
+                return true;
+            if (!Textures || !Samplers)
+            {
+                UNEXPECTED("Failed to find RTXPT material texture or sampler array binding");
+                return false;
+            }
+            Textures->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
+            Samplers->SetArray(Bindings.pMaterialSamplers, 0, Bindings.MaterialSamplerCount);
+            return true;
+        };
+        if (!BindMaterialTables(SHADER_TYPE_RAY_CLOSEST_HIT) ||
+            (m_UseAnyHitTextures && !BindMaterialTables(SHADER_TYPE_RAY_ANY_HIT)) ||
+            (m_UseHitObject && !BindMaterialTables(SHADER_TYPE_RAY_GEN)))
             return false;
-        }
-        pClosestHitTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
-        if (m_UseHitObject)
-        {
-            if (IShaderResourceVariable* pRayGenTexVar = pSRB->GetVariableByName(SHADER_TYPE_RAY_GEN, "t_BindlessTextures"))
-                pRayGenTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
-        }
-        if (pAnyHitTexVar != nullptr)
-            pAnyHitTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
         State.SRB = std::move(pSRB);
     }
 

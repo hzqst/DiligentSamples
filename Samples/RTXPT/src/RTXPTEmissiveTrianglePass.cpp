@@ -63,6 +63,8 @@ void RTXPTEmissiveTrianglePass::Reset()
     m_Constants.Release();
     m_Bound = {};
     m_BoundTextures.clear();
+    m_BoundSamplers.clear();
+    m_MaterialSamplerCount = 0;
     m_IndexValueType       = VT_UNDEFINED;
     m_MaterialTextureCount = 0;
     m_Stats                = {};
@@ -78,9 +80,9 @@ bool RTXPTEmissiveTrianglePass::Initialize(IRenderDevice* pDevice, const RTXPTEm
         return false;
     }
 
-    if (CreateInfo.MaterialTextureCount == 0)
+    if (CreateInfo.MaterialTextureCount == 0 || CreateInfo.MaterialSamplerCount == 0)
     {
-        LOG_ERROR_MESSAGE("RTXPT emissive triangle pass requires a non-empty bindless material texture table");
+        LOG_ERROR_MESSAGE("RTXPT emissive triangle pass requires non-empty material texture and sampler tables");
         return false;
     }
 
@@ -97,6 +99,7 @@ bool RTXPTEmissiveTrianglePass::Initialize(IRenderDevice* pDevice, const RTXPTEm
     }
     m_IndexValueType       = CreateInfo.IndexValueType;
     m_MaterialTextureCount = CreateInfo.MaterialTextureCount;
+    m_MaterialSamplerCount = CreateInfo.MaterialSamplerCount;
 
     RefCntAutoPtr<IShaderSourceInputStreamFactory> pShaderSourceFactory;
     CreateRTXPTShaderSourceFactory(CreateInfo.pEngineFactory, "shaders;shaders\\PathTracer", &pShaderSourceFactory);
@@ -114,6 +117,7 @@ bool RTXPTEmissiveTrianglePass::Initialize(IRenderDevice* pDevice, const RTXPTEm
 
     ShaderMacroHelper Macros;
     Macros.Add("MATERIAL_TEXTURE_COUNT", static_cast<int>(CreateInfo.MaterialTextureCount));
+    Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(CreateInfo.MaterialSamplerCount));
     ShaderCI.Macros = Macros;
 
     RefCntAutoPtr<IShader> pCS;
@@ -136,15 +140,9 @@ bool RTXPTEmissiveTrianglePass::Initialize(IRenderDevice* pDevice, const RTXPTEm
     ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, "g_EmissiveTriangleBuildConstants", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
     for (const char* Name : {"t_PTMaterialData", "t_SubInstanceData", "t_SubInstanceTransforms", "t_VertexBuffer", "t_SkinnedVertexBuffer", "u_EmissiveTriangles"})
         ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, Name, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE, SHADER_VARIABLE_FLAG_NO_DYNAMIC_BUFFERS);
-    // The bindless material-texture array is bound per-build on the SRB (mutable); the sampler matches
-    // the closest-hit material sampler (BSDFs/MaterialBridge.hlsli) so baked emissive
-    // radiance is consistent with the BSDF-path emission.
+    // Bind the same per-use samplers as closest hit, including the base color sampler for coverage.
     ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, "t_BindlessTextures", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
-
-    const SamplerDesc MaterialSamplerDesc{
-        FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR, FILTER_TYPE_LINEAR,
-        TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP, TEXTURE_ADDRESS_WRAP};
-    ResourceLayout.AddImmutableSampler(SHADER_TYPE_COMPUTE, "s_MaterialSampler", MaterialSamplerDesc);
+    ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, "s_MaterialSamplers", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE);
     PSOCreateInfo.PSODesc.ResourceLayout = ResourceLayout;
 
     PSOCreateInfo.pPSOCache = SelectRTXPTPipelineStateCache(pDevice, PSOCreateInfo, CreateInfo.pPSOCache);
@@ -187,10 +185,19 @@ bool RTXPTEmissiveTrianglePass::Bind(const RTXPTEmissiveTriangleBindings& Bindin
         return false;
     }
 
+    const Uint32 SamplerCount = Bindings.MaterialSamplerCount;
+    if (!Bindings.pMaterialSamplers || SamplerCount != m_MaterialSamplerCount)
+    {
+        DEV_ERROR("RTXPT emissive triangle pass requires the material sampler table it was compiled for");
+        return false;
+    }
     RTXPTEmissiveTriangleBindings Key = Bindings;
+    Key.pMaterialSamplers             = nullptr;
     Key.pMaterialTextures             = nullptr;
     if (m_SRB && std::memcmp(&Key, &m_Bound, sizeof(Key)) == 0 && m_BoundTextures.size() == TextureCount &&
-        std::equal(m_BoundTextures.begin(), m_BoundTextures.end(), Bindings.pMaterialTextures))
+        std::equal(m_BoundTextures.begin(), m_BoundTextures.end(), Bindings.pMaterialTextures) &&
+        m_BoundSamplers.size() == SamplerCount &&
+        std::equal(m_BoundSamplers.begin(), m_BoundSamplers.end(), Bindings.pMaterialSamplers))
         return true;
 
     if (m_IndexBuffer != Bindings.pIndexBuffer)
@@ -242,17 +249,20 @@ bool RTXPTEmissiveTrianglePass::Bind(const RTXPTEmissiveTriangleBindings& Bindin
         pVar->Set(Resource.second);
     }
 
-    IShaderResourceVariable* pTexVar = pSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_BindlessTextures");
-    if (pTexVar == nullptr)
+    IShaderResourceVariable* pTexVar     = pSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_BindlessTextures");
+    auto*                    pSamplerVar = pSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "s_MaterialSamplers");
+    if (!pTexVar || !pSamplerVar)
     {
-        UNEXPECTED("RTXPT emissive triangle pass material texture array binding is missing");
+        UNEXPECTED("RTXPT emissive triangle pass material texture or sampler array binding is missing");
         return false;
     }
     pTexVar->SetArray(Bindings.pMaterialTextures, 0, Bindings.MaterialTextureCount);
+    pSamplerVar->SetArray(Bindings.pMaterialSamplers, 0, SamplerCount);
 
     m_SRB   = std::move(pSRB);
     m_Bound = Key;
     m_BoundTextures.assign(Bindings.pMaterialTextures, Bindings.pMaterialTextures + TextureCount);
+    m_BoundSamplers.assign(Bindings.pMaterialSamplers, Bindings.pMaterialSamplers + SamplerCount);
     return true;
 }
 

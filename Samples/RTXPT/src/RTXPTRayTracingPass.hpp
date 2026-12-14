@@ -95,6 +95,7 @@ struct RTXPTRayTracingPassCreateInfo
     // The nonzero size of the bindless material-texture table the pipelines are compiled for. Bind requires a
     // table of exactly this size, including placeholder entries for materials without textures.
     Uint32 MaterialTextureCount         = 0;
+    Uint32 MaterialSamplerCount         = 0;
     bool   EnableAnyHit                 = false;
     bool   EnableLDSamplerForBSDF       = false;
     bool   RayTracingSupported          = false;
@@ -124,6 +125,8 @@ struct RTXPTRayTracingBindings
     IBuffer*              pIndexBuffer                  = nullptr;
     IDeviceObject* const* pMaterialTextures             = nullptr;
     Uint32                MaterialTextureCount          = 0;
+    IDeviceObject* const* pMaterialSamplers             = nullptr;
+    Uint32                MaterialSamplerCount          = 0;
     IBuffer*              pLightBuffer                  = nullptr;
     IBuffer*              pLightExBuffer                = nullptr;
     IBuffer*              pLightingControlBuffer        = nullptr;
@@ -164,6 +167,7 @@ struct RTXPTRayTracingPassStats
     bool   AnyHitEnabled            = false;
     bool   InlineVisibilityEnabled  = false;
     Uint32 MaterialTextureCount     = 0;
+    Uint32 MaterialSamplerCount     = 0;
     Uint32 TraceCount               = 0;
     Uint32 NEECandidateSamples      = 0;
     Uint32 NEEFullSamples           = 0;
@@ -219,6 +223,7 @@ private:
     RefCntAutoPtr<IBuffer>                                                      m_IndexBuffer;
     RTXPTRayTracingBindings                                                     m_Bound;
     std::vector<IDeviceObject*>                                                 m_BoundTextures;
+    std::vector<IDeviceObject*>                                                 m_BoundSamplers;
     bool                                                                        m_HasBindings         = false;
     VALUE_TYPE                                                                  m_IndexValueType      = VT_UNDEFINED;
     bool                                                                        m_UseAnyHitTextures   = false;

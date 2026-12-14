@@ -486,6 +486,8 @@ struct EmissiveFixture
     RefCntAutoPtr<IBuffer>      Vertices, Materials, Instances, Transforms, Indices, Output;
     RefCntAutoPtr<ITexture>     Placeholder, EmissiveTexture;
     std::vector<IDeviceObject*> Textures;
+    RefCntAutoPtr<ISampler>     Sampler;
+    IDeviceObject*              Samplers[1] = {};
 
     EmissiveFixture(const GPU& Gpu, Uint32 InstanceCount, float Offset, Uint32 TextureCount = kMaterialTextureCount, bool Textured = false) :
         Count{InstanceCount}
@@ -531,6 +533,9 @@ struct EmissiveFixture
             Require(Texture != nullptr, "Cannot create emitter material texture");
         };
         MakeTexture(255, Placeholder);
+        Gpu.Device->CreateSampler(SamplerDesc{}, &Sampler);
+        Require(Sampler != nullptr, "Cannot create emitter sampler");
+        Samplers[0] = Sampler;
         MakeTexture(128, EmissiveTexture);
         Textures.assign(TextureCount, Placeholder->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
         Textures.back() = EmissiveTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
@@ -552,6 +557,8 @@ struct EmissiveFixture
         Bindings.pIndexBuffer                                  = Indices;
         Bindings.pEmissiveTriangleBuffer                       = Output;
         Bindings.pMaterialTextures                             = Textures.data();
+        Bindings.pMaterialSamplers                             = Samplers;
+        Bindings.MaterialSamplerCount                          = 1;
         Bindings.MaterialTextureCount                          = static_cast<Uint32>(Textures.size());
         return Bindings;
     }
@@ -589,6 +596,7 @@ void CheckMaterialTextureTables(const GPU& Gpu)
     for (Uint32 Capacity : Capacities)
     {
         CI.MaterialTextureCount = Capacity;
+        CI.MaterialSamplerCount = 1;
         Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize bindless emissive pass");
         EmissiveFixture Plain{Gpu, kPrimaryCount, kPrimaryOffset, Capacity};
         EmissiveFixture Textured{Gpu, kPrimaryCount, kPrimaryOffset, Capacity, true};
@@ -737,6 +745,7 @@ try
             CI.pStateCache          = Cache;
             CI.IndexValueType       = VT_UINT32;
             CI.MaterialTextureCount = kMaterialTextureCount;
+            CI.MaterialSamplerCount = 1;
             CI.ComputeSupported     = true;
             Require(Pass.Initialize(Gpu.Device, CI), "Cannot initialize emissive pass");
         };

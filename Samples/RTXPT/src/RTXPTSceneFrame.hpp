@@ -64,6 +64,8 @@ struct RTXPTSceneFrameStats
     Uint32 SkinnedInstanceCount          = 0;
     Uint32 TextureCount                  = 0;
     Uint32 TextureCapacity               = 0;
+    Uint32 SamplerCount                  = 0; // Includes the permanent default sampler.
+    Uint32 SamplerCapacity               = 0;
     Uint32 EmissiveTriangleCount         = 0;
     Uint32 ValidPreviousRigidInstances   = 0;
     Uint32 ValidPreviousSkinnedInstances = 0;
@@ -100,6 +102,8 @@ struct RTXPTSceneFrame
     IBuffer*              pSubInstanceTransformBuffer = nullptr;
     IBuffer*              pMaterialBuffer             = nullptr;
     IDeviceObject* const* ppMaterialTextures          = nullptr;
+    IDeviceObject* const* ppMaterialSamplers          = nullptr;
+    Uint32                MaterialSamplerCount        = 0; // Table capacity, including default-filled entries.
     // The size of the bindless table; unused entries hold a placeholder texture.
     Uint32             MaterialTextureCount = 0;
     const RTXPTLights* pLights              = nullptr;

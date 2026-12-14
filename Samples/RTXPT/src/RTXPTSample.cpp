@@ -1552,6 +1552,7 @@ void RTXPTSample::CreateSceneDependentPasses()
     // geometry flags of each material binding.
     RaysCI.IndexValueType               = VT_UINT32;
     RaysCI.MaterialTextureCount         = m_SceneFrames.GetFrame().MaterialTextureCount;
+    RaysCI.MaterialSamplerCount         = m_SceneFrames.GetFrame().MaterialSamplerCount;
     RaysCI.EnableAnyHit                 = true;
     RaysCI.EnableLDSamplerForBSDF       = m_ReferenceUI.EnableLDSamplerForBSDF;
     RaysCI.RayTracingSupported          = m_FeatureCaps.RayTracing;
@@ -1605,7 +1606,9 @@ bool RTXPTSample::PrepareSceneFrame()
 bool RTXPTSample::BindSceneFrame()
 {
     const RTXPTSceneFrame& Frame = m_SceneFrames.GetFrame();
-    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr || Frame.MaterialTextureCount != m_RayTracingPass.GetStats().MaterialTextureCount)
+    if (!m_RayTracingPass.IsReady() || Frame.pTLAS == nullptr ||
+        Frame.MaterialTextureCount != m_RayTracingPass.GetStats().MaterialTextureCount ||
+        Frame.MaterialSamplerCount != m_RayTracingPass.GetStats().MaterialSamplerCount)
         return false;
 
     RTXPTRayTracingBindings Bindings;
@@ -1619,6 +1622,8 @@ bool RTXPTSample::BindSceneFrame()
     Bindings.pIndexBuffer                  = Frame.pIndexBuffer;
     Bindings.pMaterialTextures             = Frame.ppMaterialTextures;
     Bindings.MaterialTextureCount          = Frame.MaterialTextureCount;
+    Bindings.pMaterialSamplers             = Frame.ppMaterialSamplers;
+    Bindings.MaterialSamplerCount          = Frame.MaterialSamplerCount;
     Bindings.pLightBuffer                  = m_LightsBaker.GetLightBuffer();
     Bindings.pLightExBuffer                = m_LightsBaker.GetLightExBuffer();
     Bindings.pLightingControlBuffer        = m_LightsBaker.GetControlBuffer();

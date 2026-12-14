@@ -61,6 +61,7 @@ struct RTXPTEmissiveTrianglePassCreateInfo
     // The nonzero size of the bindless material-texture table the pipeline is compiled for. Bind requires a
     // table of exactly this size, including placeholder entries for materials without textures.
     Uint32 MaterialTextureCount = 0;
+    Uint32 MaterialSamplerCount = 0;
     bool   ComputeSupported     = false;
 };
 
@@ -77,6 +78,8 @@ struct RTXPTEmissiveTriangleBindings
     IBuffer*              pEmissiveTriangleBuffer     = nullptr;
     IDeviceObject* const* pMaterialTextures           = nullptr;
     Uint32                MaterialTextureCount        = 0;
+    IDeviceObject* const* pMaterialSamplers           = nullptr;
+    Uint32                MaterialSamplerCount        = 0;
 };
 
 class RTXPTEmissiveTrianglePass
@@ -102,8 +105,10 @@ private:
     RefCntAutoPtr<IBuffer>                m_Constants;
     RTXPTEmissiveTriangleBindings         m_Bound;
     std::vector<IDeviceObject*>           m_BoundTextures;
+    std::vector<IDeviceObject*>           m_BoundSamplers;
     VALUE_TYPE                            m_IndexValueType       = VT_UNDEFINED;
     Uint32                                m_MaterialTextureCount = 0;
+    Uint32                                m_MaterialSamplerCount = 0;
     RTXPTEmissiveTrianglePassStats        m_Stats;
 };
 

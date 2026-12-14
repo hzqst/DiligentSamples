@@ -20,6 +20,20 @@ struct RTXPTMaterialUVTransform
     float4 V = {0, 1, 0, 0};
 };
 
+// One byte per material texture usage, least significant first. Keep in sync with PathTracerShared.h.
+enum class RTXPTSamplerSlot : Uint32
+{
+    BaseColor,
+    MetallicRoughness,
+    Normal,
+    Emissive,
+    Transmission,
+    Thickness
+};
+constexpr Uint32 kMaterialSamplerBits     = 8;
+constexpr Uint32 kMaterialSamplerCapacity = 1u << kMaterialSamplerBits;
+constexpr Uint32 kSamplersPerWord         = sizeof(Uint32) / sizeof(Uint8);
+
 // GPU material record consumed by the reference path tracer (mirrors MaterialPTData in PathTracer/PathTracerShared.h).
 // One entry per GLTF material; the closest-hit / any-hit shaders index it via SubInstanceData::MaterialID.
 // All texture indices/slices reference the shared bindless table, with separate glTF color/data bindings.
@@ -70,11 +84,14 @@ struct MaterialPTData
     RTXPTMaterialUVTransform emissiveUV;          // offset 240
     RTXPTMaterialUVTransform transmissionUV;      // offset 272
     RTXPTMaterialUVTransform thicknessUV;         // offset 304
+
+    Uint32 samplerIndices[2] = {}; // offset 336, assigned by the frame builder
+    Uint32 _padding[2]       = {};
 };
 static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
                   offsetof(MaterialPTData, transmissionUV) == 272 && offsetof(MaterialPTData, thicknessUV) == 304 &&
-                  sizeof(MaterialPTData) == 336,
+                  offsetof(MaterialPTData, samplerIndices) == 336 && sizeof(MaterialPTData) == 352,
               "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,
               "MaterialPTData baseColorFactor offset must match PathTracer/PathTracerShared.h");
