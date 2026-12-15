@@ -445,22 +445,43 @@ enum class RTXPTEntityLightFalloff : Uint32
     Windowed
 };
 
-// A point light that lights the surfaces a view's camera rays reach through delta lobes alone (reflection and
-// transmission by mirrors and glass), without being part of the scene (see RTXPTSceneRuntime::SetEntityLights):
-// GoldSrc's entity lights and dynamic lights. A surface at distance d from Position receives, in the scene's radiance
-// units, the irradiance its Falloff gives (see RTXPTEntityLightFalloff) times the cosine of its incidence. Occluders
-// between them cast hard shadows, unless CastShadows is false: then the light reaches through them, as GoldSrc's entity
-// lights do, which light studio models without shadows. The light reaches no other surface and is never seen. Mask
-// selects the views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius
-// finite and positive, Color finite and not negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff.
+// Which directions an entity light lights around its position (RTXPTSceneEntityLightDesc).
+enum class RTXPTEntityLightShape : Uint32
+{
+    // Every direction.
+    Point,
+
+    // The directions within a cone around Direction, out to Range: the irradiance its falloff gives is scaled by
+    // smoothstep(CosOuterCone, CosInnerCone, cos(theta)), theta the angle between Direction and the direction from
+    // Position to the surface, as RTXPT's spot lights shape theirs (a hard edge where CosInnerCone equals CosOuterCone),
+    // and is zero farther than Range: GoldSrc's flashlights.
+    Spot
+};
+
+// A light that lights the surfaces a view's camera rays reach through delta lobes alone (reflection and transmission
+// by mirrors and glass), without being part of the scene (see RTXPTSceneRuntime::SetEntityLights): GoldSrc's entity
+// lights, dynamic lights and flashlights. A surface at distance d from Position, in a direction its Shape lights (see
+// RTXPTEntityLightShape), receives, in the scene's radiance units, the irradiance its Falloff gives (see
+// RTXPTEntityLightFalloff) times the cosine of its incidence. Occluders between them cast hard shadows, unless
+// CastShadows is false: then the light reaches through them, as GoldSrc's entity lights do, which light studio models
+// without shadows. The light reaches no other surface and is never seen. Mask selects the views it lights, as the mask
+// of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius finite and positive, Color finite and not
+// negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff and Shape one of RTXPTEntityLightShape. A Spot light
+// has a finite Direction that is not zero, -1 <= CosOuterCone <= CosInnerCone <= 1 and a finite, positive Range; a
+// Point light ignores them.
 struct RTXPTSceneEntityLightDesc
 {
-    float3                  Position    = float3{0, 0, 0};
-    float                   Radius      = 0.0f;
-    float3                  Color       = float3{0, 0, 0};
-    Uint8                   Mask        = 0;
-    bool                    CastShadows = true;
-    RTXPTEntityLightFalloff Falloff     = RTXPTEntityLightFalloff::Clamped;
+    float3                  Position     = float3{0, 0, 0};
+    float                   Radius       = 0.0f;
+    float3                  Color        = float3{0, 0, 0};
+    Uint8                   Mask         = 0;
+    bool                    CastShadows  = true;
+    RTXPTEntityLightFalloff Falloff      = RTXPTEntityLightFalloff::Clamped;
+    RTXPTEntityLightShape   Shape        = RTXPTEntityLightShape::Point;
+    float3                  Direction    = float3{0, 0, 0};
+    float                   CosOuterCone = -1.0f;
+    float                   CosInnerCone = -1.0f;
+    float                   Range        = 0.0f;
 };
 
 // Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).

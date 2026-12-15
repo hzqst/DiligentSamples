@@ -282,20 +282,27 @@ struct EffectData
 };
 
 // The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as
-// RTXPTEntityLightFalloff::Windowed rather than Clamped. Keep in sync with Diligent::kEntityLightFlag_NoShadows and
-// Diligent::kEntityLightFlag_WindowedFalloff in RTXPTEffectData.hpp.
+// RTXPTEntityLightFalloff::Windowed rather than Clamped; the light is a RTXPTEntityLightShape::Spot. Keep in sync with
+// Diligent::kEntityLightFlag_NoShadows, Diligent::kEntityLightFlag_WindowedFalloff and Diligent::kEntityLightFlag_Spot in
+// RTXPTEffectData.hpp.
 static const uint kEntityLightFlagNoShadows       = 0x100u;
 static const uint kEntityLightFlagWindowedFalloff = 0x200u;
+static const uint kEntityLightFlagSpot            = 0x400u;
 
 // Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
 // (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits of maskAndFlags, its kEntityLightFlag* bits
-// above.
+// above, and, for a Spot light, its cone: the direction it shines in (UnpackLightDirection), the cosine of its outer
+// cone, how much greater the cosine of its inner cone is, and its range.
 struct EntityLightData
 {
     float3 position;
     float  radius;
     float3 color;
     uint   maskAndFlags;
+    uint   spotAxis;
+    float  spotCosOuterCone;
+    float  spotCosConeSoftness;
+    float  spotRange;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.

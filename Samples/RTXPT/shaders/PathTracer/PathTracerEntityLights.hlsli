@@ -1,15 +1,17 @@
 #ifndef __PATH_TRACER_ENTITY_LIGHTS_HLSLI__
 #define __PATH_TRACER_ENTITY_LIGHTS_HLSLI__
 
-// The entity lights of a scene (RTXPTSceneEntityLightDesc): point lights apart from light sampling that light, with
-// hard shadows, the surfaces a view's camera rays reach through delta lobes alone, without NEE, MIS or the firefly
-// filters: GoldSrc's entity lights and dynamic lights. Reference adds them to its sample where a delta-only path
+// The entity lights of a scene (RTXPTSceneEntityLightDesc): point and spot lights apart from light sampling that light,
+// with hard shadows, the surfaces a view's camera rays reach through delta lobes alone, without NEE, MIS or the firefly
+// filters: GoldSrc's entity lights, dynamic lights and flashlights. Reference adds them to its sample where a delta-only path
 // (PathFlags::deltaOnlyPath) meets a surface; BuildDenoisingLayers adds them to u_EffectRadiance where a surface becomes
 // the base of its denoising layer, which the realtime pipeline adds to its HDR after denoising, super resolution and
 // reconstruction. FillDenoisingLayers and SHaRC see none, so nothing counts them twice. PathTracer.hlsli includes this
 // file after the helpers it uses.
 
 #include "PathTracerEffectResources.hlsli"
+#include "Lighting/LightPacking.hlsli"
+#include "Lighting/PolymorphicLight.hlsli"
 
 #if RTXPT_TRACE_EFFECTS || defined(__INTELLISENSE__)
 namespace PathTracer
@@ -56,9 +58,25 @@ namespace PathTracer
         return attenuation >= kEntityLightMinAttenuation ? attenuation : 0.0;
     }
 
+    // The share of its irradiance that light gives in the direction toLight, distance2 away, comes from (see
+    // RTXPTEntityLightShape): 1 for a point light; for a spot light, its cone falloff (EvalSpotConeFalloff) at the
+    // angle between its axis and the direction from it to the surface, or 0 farther than its range.
+    float GetEntityLightShapeFactor(const EntityLightData light, const float3 toLight, const float distance2)
+    {
+        if ((light.maskAndFlags & kEntityLightFlagSpot) == 0u)
+            return 1.0;
+
+        if (distance2 > light.spotRange * light.spotRange)
+            return 0.0;
+
+        const float3 axis     = UnpackLightDirection(light.spotAxis);
+        const float  cosTheta = dot(axis, -toLight) * rsqrt(distance2);
+        return EvalSpotConeFalloff(light.spotCosOuterCone, light.spotCosConeSoftness, cosTheta);
+    }
+
     // The radiance, in working units and without the path throughput, that the view's entity lights reflect from the
     // surface toward the ray that hit it: for each light, its irradiance pi * color * attenuation (see
-    // GetEntityLightAttenuation) times the non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches
+    // GetEntityLightAttenuation and GetEntityLightShapeFactor) times the non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches
     // the light or the light casts no shadows (kEntityLightFlagNoShadows). Lights at the position of the last light a
     // shadow ray was traced to take its result, as the ray would be the same: GoldSrc stacks many dynamic lights at one
     // place. Zero for a surface without non-delta lobes.
@@ -86,7 +104,7 @@ namespace PathTracer
             if (!(distance2 > kEntityLightMinDistanceSquared))
                 continue;
 
-            const float attenuation = GetEntityLightAttenuation(light, distance2);
+            const float attenuation = GetEntityLightAttenuation(light, distance2) * GetEntityLightShapeFactor(light, toLight, distance2);
             if (!(attenuation > 0.0))
                 continue;
 

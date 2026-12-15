@@ -27,6 +27,7 @@
 #include "AsyncPrefix.hpp"
 #include "RTXPTSubInstanceData.hpp"
 #include "RTXPTEffectData.hpp"
+#include "RTXPTLightPacking.hpp"
 #include "RTXPTEmissiveTrianglePass.hpp"
 #include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTSkinnedGeometry.hpp"
@@ -1322,20 +1323,30 @@ struct RTXPTSceneFrameBuilder::Impl
 
         static_assert(kEntityLightFlag_NoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_WindowedFalloff >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
+        static_assert(kEntityLightFlag_Spot >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
 
         std::vector<RTXPTEntityLightData> Records;
         Records.reserve(Snapshot.EntityLights->size());
         Uint8 EntityLightMask = 0;
         for (const RTXPTSceneEntityLightDesc& Light : *Snapshot.EntityLights)
         {
+            const bool   bSpot        = Light.Shape == RTXPTEntityLightShape::Spot;
             const Uint32 ShadowFlags  = Light.CastShadows ? 0u : kEntityLightFlag_NoShadows;
             const Uint32 FalloffFlags = Light.Falloff == RTXPTEntityLightFalloff::Windowed ? kEntityLightFlag_WindowedFalloff : 0u;
+            const Uint32 ShapeFlags   = bSpot ? kEntityLightFlag_Spot : 0u;
 
             RTXPTEntityLightData Record;
             Record.Position     = Light.Position;
             Record.Radius       = Light.Radius;
             Record.Color        = Light.Color;
-            Record.MaskAndFlags = Light.Mask | ShadowFlags | FalloffFlags;
+            Record.MaskAndFlags = Light.Mask | ShadowFlags | FalloffFlags | ShapeFlags;
+            if (bSpot)
+            {
+                Record.SpotAxis            = PackLightDirection(Light.Direction);
+                Record.SpotCosOuterCone    = Light.CosOuterCone;
+                Record.SpotCosConeSoftness = Light.CosInnerCone - Light.CosOuterCone;
+                Record.SpotRange           = Light.Range;
+            }
             Records.push_back(Record);
             EntityLightMask |= Light.Mask;
         }
