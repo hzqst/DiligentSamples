@@ -30,17 +30,22 @@ static_assert(sizeof(RTXPTEffectData) == 32, "RTXPTEffectData layout must match 
 static_assert(offsetof(RTXPTEffectData, MaterialID) == 12, "RTXPTEffectData MaterialID offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEffectData, EmissionScale) == 24, "RTXPTEffectData EmissionScale offset must match PathTracer/PathTracerShared.h");
 
-// One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units. Mirrors EntityLightData in
+// The bits of RTXPTEntityLightData::MaskAndFlags above the view mask (kRTXPTEffectMaskBitCount bits): the light casts no
+// shadows (RTXPTSceneEntityLightDesc::CastShadows is false). Keep in sync with kEntityLightFlagNoShadows in
 // PathTracer/PathTracerShared.h.
+constexpr Uint32 kEntityLightFlag_NoShadows = 0x100u;
+
+// One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits
+// of MaskAndFlags, its kEntityLightFlag_* bits above. Mirrors EntityLightData in PathTracer/PathTracerShared.h.
 struct RTXPTEntityLightData
 {
-    float3 Position = float3{0, 0, 0};
-    float  Radius   = 0.0f;
-    float3 Color    = float3{0, 0, 0};
-    Uint32 Mask     = 0;
+    float3 Position     = float3{0, 0, 0};
+    float  Radius       = 0.0f;
+    float3 Color        = float3{0, 0, 0};
+    Uint32 MaskAndFlags = 0;
 };
 static_assert(sizeof(RTXPTEntityLightData) == 32, "RTXPTEntityLightData layout must match EntityLightData in PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEntityLightData, Radius) == 12, "RTXPTEntityLightData Radius offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(RTXPTEntityLightData, Mask) == 28, "RTXPTEntityLightData Mask offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTEntityLightData, MaskAndFlags) == 28, "RTXPTEntityLightData MaskAndFlags offset must match PathTracer/PathTracerShared.h");
 
 } // namespace Diligent

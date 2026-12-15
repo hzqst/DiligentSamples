@@ -281,14 +281,19 @@ struct EffectData
     uint   _padding0;
 };
 
+// A flag of EntityLightData::maskAndFlags: the light casts no shadows. Keep in sync with
+// Diligent::kEntityLightFlag_NoShadows in RTXPTEffectData.hpp.
+static const uint kEntityLightFlagNoShadows = 0x100u;
+
 // Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
-// (RTXPTSceneEntityLightDesc), in scene units.
+// (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits of maskAndFlags, its kEntityLightFlag* bits
+// above.
 struct EntityLightData
 {
     float3 position;
     float  radius;
     float3 color;
-    uint   mask;
+    uint   maskAndFlags;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.

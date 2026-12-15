@@ -843,6 +843,16 @@ static void TestEntityLightRevisions()
     RequireChanges(MainOnly, Portal, false, false, "adding another view's bit");
     Require(Portal->GetEffectRevision(PortalBit) != MainOnly->GetEffectRevision(PortalBit), "the third view's revision advances");
 
+    // A light that stops casting shadows lights other surfaces: each view seeing it advances.
+    RTXPTSceneEntityLightDesc Shadowless  = Remasked;
+    Shadowless.CastShadows                = false;
+    const RTXPTSceneSnapshotPtr NoShadows = Commit(&Shadowless, 1, "the light stops casting shadows");
+    RequireChanges(Portal, NoShadows, true, false, "turning the shadows off");
+    Require(NoShadows->GetEffectRevision(PortalBit) != Portal->GetEffectRevision(PortalBit), "the third view's revision advances with the shadows");
+    Require(Commit(&Shadowless, 1, "the same shadowless light")->EffectRevisions == NoShadows->EffectRevisions, "an unchanged shadowless light changes no revision");
+    const RTXPTSceneSnapshotPtr ShadowsBack = Commit(&Remasked, 1, "the light casts shadows again");
+    RequireChanges(NoShadows, ShadowsBack, true, false, "turning the shadows back on");
+
     // Effects and entity lights advance the same bits; each advances a bit alone or both together.
     const auto CommitBoth = [&](const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount, const RTXPTSceneEntityLightDesc* pLights,
                                 Uint32 LightCount, const char* Text) {
@@ -855,7 +865,7 @@ static void TestEntityLightRevisions()
     };
     const RTXPTSceneEffectDesc  Effect     = MakeEffect(Material, MainBit);
     const RTXPTSceneSnapshotPtr WithEffect = CommitBoth(&Effect, 1, Moved, 2, "an effect joins the main view's light");
-    RequireChanges(Portal, WithEffect, true, true, "adding an effect and changing the lights");
+    RequireChanges(ShadowsBack, WithEffect, true, true, "adding an effect and changing the lights");
 
     const RTXPTSceneSnapshotPtr Steady = CommitBoth(&Effect, 1, Moved, 2, "the same effect and lights");
     Require(Steady->EffectRevisions == WithEffect->EffectRevisions, "an unchanged effect and lights change no revision");

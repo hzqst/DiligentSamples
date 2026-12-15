@@ -35,8 +35,8 @@ namespace PathTracer
 
     // The radiance, in working units and without the path throughput, that the view's entity lights reflect from the
     // surface toward the ray that hit it: for each light, its irradiance pi * color * min(r^2 / d^2, 1) times the
-    // non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches the light. Zero for a surface
-    // without non-delta lobes.
+    // non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches the light or the light casts no
+    // shadows (kEntityLightFlagNoShadows). Zero for a surface without non-delta lobes.
     float3 EvalEntityLights(const SurfaceData surfaceData)
     {
         const uint viewMask    = g_Const.ptConsts.entityLightInclusionMask;
@@ -50,7 +50,7 @@ namespace PathTracer
         for (uint i = 0u; i < g_Const.ptConsts.entityLightCount; ++i)
         {
             const EntityLightData light = t_EntityLightData[i];
-            if ((light.mask & viewMask) == 0u)
+            if ((light.maskAndFlags & viewMask) == 0u)
                 continue;
 
             const float3 toLight   = light.position - shadingData.posW;
@@ -71,7 +71,8 @@ namespace PathTracer
             if (!any(contribution > 0.0))
                 continue;
 
-            if (IsEntityLightVisible(surfaceData, dir, distance, instanceMask))
+            const bool castsShadows = (light.maskAndFlags & kEntityLightFlagNoShadows) == 0u;
+            if (!castsShadows || IsEntityLightVisible(surfaceData, dir, distance, instanceMask))
                 radiance += contribution;
         }
 

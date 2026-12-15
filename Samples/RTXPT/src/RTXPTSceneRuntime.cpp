@@ -1047,7 +1047,7 @@ bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc)
 // Whether a view sees the same light from Current as from New: the masks may differ in the bits of other views.
 static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
 {
-    return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color;
+    return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color && Current.CastShadows == New.CastShadows;
 }
 
 // Whether Current and New are the same light seen by the same views.
