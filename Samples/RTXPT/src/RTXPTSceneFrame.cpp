@@ -243,6 +243,9 @@ struct UploadBuffer
         }
         if (!Data.empty() && (Uploaded.size() != Data.size() || std::memcmp(Uploaded.data(), Data.data(), Data.size() * sizeof(T)) != 0))
         {
+            // Forgotten before the buffer changes: when copying Data fails, the next upload finds nothing to match
+            // and updates the buffer again.
+            Uploaded.clear();
             pContext->UpdateBuffer(Buffer, 0, Data.size() * sizeof(T), Data.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             Uploaded = Data;
         }

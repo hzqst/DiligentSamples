@@ -227,7 +227,7 @@ void main()
         effectRadiance = float3(0.0, 0.0, 0.0);
 #    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
     if (writesEffectRadiance)
-        u_EffectRadiance[pixelPos] += float4(effectRadiance, 0.0);
+        AddEffectRadiance(pixelPos, effectRadiance);
 #    else
     // The effects join the sample, and accumulate with it.
     path.SetL(path.GetL() + float4(effectRadiance, 0.0));

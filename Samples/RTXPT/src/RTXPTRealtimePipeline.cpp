@@ -353,8 +353,8 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     const bool bDisplayHDR = m_SuperResolution || bReconstruction;
     //The effects of the camera rays, and the entity lights on the surfaces they reach, join the HDR after it has been
     //denoised, upscaled or reconstructed, so that no history keeps them.
-    const bool bEffectRadiance = PT.effectInclusionMask != 0u || PT.entityLightInclusionMask != 0u;
-    if (bEffectRadiance)
+    const bool bCompositeEffects = PT.effectInclusionMask != 0u || PT.entityLightInclusionMask != 0u;
+    if (bCompositeEffects)
     {
         ITextureView* HDRUAV  = bDisplayHDR ? m_Targets.GetProcessedOutputColorUAV() : m_Targets.GetOutputColorUAV();
         const auto&   HDRDesc = HDRUAV->GetTexture()->GetDesc();

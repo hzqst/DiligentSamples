@@ -728,16 +728,58 @@ static RTXPTSceneEntityLightDesc MakeEntityLight(Uint8 Mask, float X = 0)
     return Desc;
 }
 
-// Entity lights are set within an update, validated, and versioned per mask bit like the effects: a bit advances only
-// when the lights that have it change, whatever the other bits of their masks.
-static void TestEntityLights()
+// Entity lights are set within an update and validated; rejected lights leave the lights and their revisions as they
+// were.
+static void TestEntityLightValidation()
+{
+    RTXPTSceneRuntime               Runtime;
+    const RTXPTSceneEntityLightDesc Main = MakeEntityLight(0x1);
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetEntityLights(&Main, 1), "entity lights outside an update");
+
+    RTXPTSceneSnapshotPtr Empty;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin no entity lights");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Empty), "commit no entity lights");
+    Require(Empty->EntityLights && Empty->EntityLights->empty() && Empty->GetEffectRevision(0xFF) == 0,
+            "a scene starts without entity lights");
+
+    const float Infinity = std::numeric_limits<float>::infinity();
+    const float NaN      = std::numeric_limits<float>::quiet_NaN();
+    const auto  Modified = [&Main](auto Modify) {
+        RTXPTSceneEntityLightDesc Light = Main;
+        Modify(Light);
+        return Light;
+    };
+    const auto RequireInvalid = [&Runtime](const RTXPTSceneEntityLightDesc& Light, const char* Text) {
+        Require(!IsRTXPTSceneEntityLightValid(Light), Text);
+        RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(&Light, 1), Text);
+    };
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin invalid entity lights");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(nullptr, 1), "null entity lights");
+    RequireInvalid(Modified([](auto& Light) { Light.Radius = 0; }), "a light without radius");
+    RequireInvalid(Modified([NaN](auto& Light) { Light.Radius = NaN; }), "a light with a non-finite radius");
+    RequireInvalid(Modified([Infinity](auto& Light) { Light.Position = float3{Infinity, 0, 0}; }), "a light at a non-finite position");
+    RequireInvalid(Modified([](auto& Light) { Light.Color = float3{1, -1, 1}; }), "a light with a negative color");
+    RequireInvalid(Modified([NaN](auto& Light) { Light.Color = float3{1, NaN, 1}; }), "a light with a non-finite color");
+    RequireInvalid(Modified([](auto& Light) { Light.Mask = 0; }), "a light no view sees");
+    const std::vector<RTXPTSceneEntityLightDesc> TooMany(kRTXPTMaxSceneEntityLights + 1, Main);
+    RequireResult(RTXPTSceneResult::LimitExceeded, Runtime.SetEntityLights(TooMany.data(), static_cast<Uint32>(TooMany.size())),
+                  "more entity lights than a scene holds");
+
+    RTXPTSceneSnapshotPtr Rejected;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Rejected), "commit invalid entity lights");
+    Require(Rejected->EntityLights->empty() && Rejected->EffectRevisions == Empty->EffectRevisions,
+            "rejected entity lights are not set");
+    Require(IsRTXPTSceneEntityLightValid(Modified([](auto& Light) { Light.Color = float3{0, 0, 0}; })), "a black light is valid");
+}
+
+// Entity lights are versioned per mask bit like the effects: a bit advances only when the lights that have it change,
+// whatever the other bits of their masks.
+static void TestEntityLightRevisions()
 {
     RTXPTSceneRuntime         Runtime;
     const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
     constexpr Uint8           MainBit = 0x1, MirrorBit = 0x2, PortalBit = 0x4;
-
-    const RTXPTSceneEntityLightDesc Main = MakeEntityLight(MainBit);
-    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetEntityLights(&Main, 1), "entity lights outside an update");
 
     const auto Commit = [&](const RTXPTSceneEntityLightDesc* pLights, Uint32 Count, const char* Text) {
         RTXPTSceneSnapshotPtr Snapshot;
@@ -747,45 +789,8 @@ static void TestEntityLights()
         return Snapshot;
     };
 
-    const RTXPTSceneSnapshotPtr Empty = Commit(nullptr, 0, "no entity lights");
-    Require(Empty->EntityLights && Empty->EntityLights->empty() && Empty->GetEffectRevision(0xFF) == 0,
-            "a scene starts without entity lights");
-
-    // Invalid lights are rejected and leave the lights as they were.
-    const float Infinity = std::numeric_limits<float>::infinity();
-    const float NaN      = std::numeric_limits<float>::quiet_NaN();
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin invalid entity lights");
-    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(nullptr, 1), "null entity lights");
-    const auto RequireInvalid = [&](const RTXPTSceneEntityLightDesc& Light, const char* Text) {
-        Require(!IsRTXPTSceneEntityLightValid(Light), Text);
-        RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(&Light, 1), Text);
-    };
-    RTXPTSceneEntityLightDesc Light = Main;
-    Light.Radius                    = 0;
-    RequireInvalid(Light, "a light without radius");
-    Light.Radius = NaN;
-    RequireInvalid(Light, "a light with a non-finite radius");
-    Light          = Main;
-    Light.Position = float3{Infinity, 0, 0};
-    RequireInvalid(Light, "a light at a non-finite position");
-    Light       = Main;
-    Light.Color = float3{1, -1, 1};
-    RequireInvalid(Light, "a light with a negative color");
-    Light.Color = float3{1, NaN, 1};
-    RequireInvalid(Light, "a light with a non-finite color");
-    Light      = Main;
-    Light.Mask = 0;
-    RequireInvalid(Light, "a light no view sees");
-    const std::vector<RTXPTSceneEntityLightDesc> TooMany(kRTXPTMaxSceneEntityLights + 1, Main);
-    RequireResult(RTXPTSceneResult::LimitExceeded, Runtime.SetEntityLights(TooMany.data(), static_cast<Uint32>(TooMany.size())),
-                  "more entity lights than a scene holds");
-    RTXPTSceneSnapshotPtr Rejected;
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Rejected), "commit invalid entity lights");
-    Require(Rejected->EntityLights->empty() && Rejected->EffectRevisions == Empty->EffectRevisions,
-            "rejected entity lights are not set");
-    Light       = Main;
-    Light.Color = float3{0, 0, 0};
-    Require(IsRTXPTSceneEntityLightValid(Light), "a black light is valid");
+    const RTXPTSceneSnapshotPtr     Empty = Commit(nullptr, 0, "no entity lights");
+    const RTXPTSceneEntityLightDesc Main  = MakeEntityLight(MainBit);
 
     const RTXPTSceneEntityLightDesc Both[] = {Main, MakeEntityLight(MirrorBit, 1)};
     const RTXPTSceneSnapshotPtr     First  = Commit(Both, 2, "two views' entity lights");
@@ -885,7 +890,8 @@ int main()
         TestIndependentSurfaceLifetimes();
         TestSkinnedVertexHistory();
         TestEffects();
-        TestEntityLights();
+        TestEntityLightValidation();
+        TestEntityLightRevisions();
     }
     catch (const std::exception& Error)
     {

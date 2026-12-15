@@ -115,7 +115,11 @@ namespace PathTracer
 #    if RTXPT_TRACE_EFFECTS
         // The base of a layer is the end of a camera path through delta lobes alone (PathTracerEntityLights.hlsli).
         if (layerBase)
-            AddEntityLightRadiance(path.GetPixelPos(), surfaceThp * EvalEntityLights(surfaceData));
+        {
+            const float3 entityLightRadiance = surfaceThp * EvalEntityLights(surfaceData);
+            if (any(entityLightRadiance > 0.0))
+                AddEffectRadiance(path.GetPixelPos(), entityLightRadiance);
+        }
 #    endif
 #endif
 

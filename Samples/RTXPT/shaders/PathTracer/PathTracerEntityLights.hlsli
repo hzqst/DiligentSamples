@@ -49,13 +49,17 @@ namespace PathTracer
         float3            radiance     = float3(0.0, 0.0, 0.0);
         for (uint i = 0u; i < g_Const.ptConsts.entityLightCount; ++i)
         {
-            const EntityLightData light       = t_EntityLightData[i];
-            const float3          toLight     = light.position - shadingData.posW;
-            const float           distance2   = dot(toLight, toLight);
-            const float           attenuation = min(light.radius * light.radius / distance2, 1.0);
-            const bool            inView      = (light.mask & viewMask) != 0u;
-            const bool            inRange     = distance2 > kEntityLightMinDistanceSquared && attenuation >= kEntityLightMinAttenuation;
-            if (!inView || !inRange)
+            const EntityLightData light = t_EntityLightData[i];
+            if ((light.mask & viewMask) == 0u)
+                continue;
+
+            const float3 toLight   = light.position - shadingData.posW;
+            const float  distance2 = dot(toLight, toLight);
+            if (!(distance2 > kEntityLightMinDistanceSquared))
+                continue;
+
+            const float attenuation = min(light.radius * light.radius / distance2, 1.0);
+            if (attenuation < kEntityLightMinAttenuation)
                 continue;
 
             const float  distance = sqrt(distance2);
@@ -75,14 +79,6 @@ namespace PathTracer
         return all(isfinite(radiance)) ? radiance : float3(0.0, 0.0, 0.0);
     }
 
-#    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-    // Adds radiance to the pixel's effect radiance, which ray generation cleared.
-    void AddEntityLightRadiance(const uint2 pixelPos, const float3 radiance)
-    {
-        if (any(radiance > 0.0))
-            u_EffectRadiance[pixelPos] += float4(radiance, 0.0);
-    }
-#    endif
 } // namespace PathTracer
 #endif
 

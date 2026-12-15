@@ -1050,6 +1050,12 @@ static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RT
     return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color;
 }
 
+// Whether Current and New are the same light seen by the same views.
+static bool IsIdenticalEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
+{
+    return IsSameEntityLight(Current, New) && Current.Mask == New.Mask;
+}
+
 // Whether the entity lights of Current and New that have mask bit Bit are the same, in the same order.
 static bool HaveSameEntityLights(const std::vector<RTXPTSceneEntityLightDesc>& Current, const std::vector<RTXPTSceneEntityLightDesc>& New, Uint32 Bit)
 {
@@ -1087,7 +1093,7 @@ RTXPTSceneResult RTXPTSceneRuntime::SetEntityLights(const RTXPTSceneEntityLightD
     const std::vector<RTXPTSceneEntityLightDesc>& Current = *I.Pending.EntityLights;
     bool                                          bSame   = Current.size() == LightCount;
     for (Uint32 i = 0; bSame && i < LightCount; ++i)
-        bSame = IsSameEntityLight(Current[i], pLights[i]) && Current[i].Mask == pLights[i].Mask;
+        bSame = IsIdenticalEntityLight(Current[i], pLights[i]);
     if (bSame)
         return RTXPTSceneResult::Ok;
 

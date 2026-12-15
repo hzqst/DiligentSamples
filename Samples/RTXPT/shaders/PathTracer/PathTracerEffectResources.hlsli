@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "PathTracerShared.h"
+#include "PathTracerHelpers.hlsli"
 
 #ifndef RTXPT_ENABLE_EFFECTS
 #    define RTXPT_ENABLE_EFFECTS 0
@@ -26,11 +27,19 @@ RaytracingAccelerationStructure   t_EffectBVH;
 StructuredBuffer<EffectData>      t_EffectData;
 StructuredBuffer<EntityLightData> t_EntityLightData;
 #    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-// The radiance of the effects each pixel's camera rays see and of the entity lights on the surfaces they reach, in
-// working units: ray generation clears it for every pixel of a frame whose view sees effects or entity lights
-// (ptConsts.effectInclusionMask, ptConsts.entityLightInclusionMask), the hit shaders add the lights and ray generation
-// the effects.
+// The effect radiance of each pixel: the radiance of the effects its camera rays see and of the entity lights on the
+// surfaces they reach, in working units. Ray generation clears it for every pixel of a frame whose view sees effects or
+// entity lights (ptConsts.effectInclusionMask, ptConsts.entityLightInclusionMask); the hit shaders add the lights and
+// ray generation the effects (AddEffectRadiance).
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_EffectRadiance;
+
+// Adds radiance, finite and not negative, to the effect radiance of the pixel at pixelPos, which stays within the
+// largest finite value of its RGBA16F texels: a glossy highlight of an entity light can exceed it.
+void AddEffectRadiance(const uint2 pixelPos, const float3 radiance)
+{
+    const float3 sum           = u_EffectRadiance[pixelPos].rgb + radiance;
+    u_EffectRadiance[pixelPos] = float4(min(sum, HLF_MAX.xxx), 0.0);
+}
 #    endif
 #endif
 
