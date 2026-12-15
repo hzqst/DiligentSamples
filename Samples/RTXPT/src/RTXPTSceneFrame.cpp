@@ -1324,6 +1324,7 @@ struct RTXPTSceneFrameBuilder::Impl
         static_assert(kEntityLightFlag_NoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_WindowedFalloff >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_Spot >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
+        static_assert(kEntityLightFlag_OwnerCastsNoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
 
         std::vector<RTXPTEntityLightData> Records;
         Records.reserve(Snapshot.EntityLights->size());
@@ -1331,7 +1332,7 @@ struct RTXPTSceneFrameBuilder::Impl
         for (const RTXPTSceneEntityLightDesc& Light : *Snapshot.EntityLights)
         {
             const bool   bSpot        = Light.Shape == RTXPTEntityLightShape::Spot;
-            const Uint32 ShadowFlags  = Light.CastShadows ? 0u : kEntityLightFlag_NoShadows;
+            const Uint32 ShadowFlags  = (Light.CastShadows ? 0u : kEntityLightFlag_NoShadows) | (Light.OwnerCastsShadows ? 0u : kEntityLightFlag_OwnerCastsNoShadows);
             const Uint32 FalloffFlags = Light.Falloff == RTXPTEntityLightFalloff::Windowed ? kEntityLightFlag_WindowedFalloff : 0u;
             const Uint32 ShapeFlags   = bSpot ? kEntityLightFlag_Spot : 0u;
 

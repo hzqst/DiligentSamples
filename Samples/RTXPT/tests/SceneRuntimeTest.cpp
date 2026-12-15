@@ -896,12 +896,24 @@ static void TestEntityLightRevisions()
     const RTXPTSceneSnapshotPtr ShadowsBack = Commit(&Remasked, 1, "the light casts shadows again");
     RequireChanges(NoShadows, ShadowsBack, true, false, "turning the shadows back on");
 
+    // A light whose owner stops casting shadows lights the owner's surfaces: each view seeing it advances.
+    RTXPTSceneEntityLightDesc OwnerShadowless  = Remasked;
+    OwnerShadowless.OwnerCastsShadows          = false;
+    const RTXPTSceneSnapshotPtr NoOwnerShadows = Commit(&OwnerShadowless, 1, "the light's owner stops casting shadows");
+    RequireChanges(ShadowsBack, NoOwnerShadows, true, false, "turning the owner's shadows off");
+    Require(NoOwnerShadows->GetEffectRevision(PortalBit) != ShadowsBack->GetEffectRevision(PortalBit),
+            "the third view's revision advances with the owner's shadows");
+    Require(Commit(&OwnerShadowless, 1, "the same light without its owner's shadows")->EffectRevisions == NoOwnerShadows->EffectRevisions,
+            "an unchanged light without its owner's shadows changes no revision");
+    const RTXPTSceneSnapshotPtr OwnerShadowsBack = Commit(&Remasked, 1, "the light's owner casts shadows again");
+    RequireChanges(NoOwnerShadows, OwnerShadowsBack, true, false, "turning the owner's shadows back on");
+
     // A light whose falloff changes lights the surfaces differently: each view seeing it advances.
     RTXPTSceneEntityLightDesc WindowedLight     = Remasked;
     WindowedLight.Falloff                       = RTXPTEntityLightFalloff::Windowed;
     const RTXPTSceneSnapshotPtr WindowedFalloff = Commit(&WindowedLight, 1, "the light falls off within its radius");
-    RequireChanges(ShadowsBack, WindowedFalloff, true, false, "changing the falloff");
-    Require(WindowedFalloff->GetEffectRevision(PortalBit) != ShadowsBack->GetEffectRevision(PortalBit), "the third view's revision advances with the falloff");
+    RequireChanges(OwnerShadowsBack, WindowedFalloff, true, false, "changing the falloff");
+    Require(WindowedFalloff->GetEffectRevision(PortalBit) != OwnerShadowsBack->GetEffectRevision(PortalBit), "the third view's revision advances with the falloff");
     Require(Commit(&WindowedLight, 1, "the same windowed light")->EffectRevisions == WindowedFalloff->EffectRevisions, "an unchanged windowed light changes no revision");
     const RTXPTSceneSnapshotPtr ClampedBack = Commit(&Remasked, 1, "the light is clamped again");
     RequireChanges(WindowedFalloff, ClampedBack, true, false, "changing the falloff back");

@@ -1069,7 +1069,7 @@ static bool IsSameEntityLightShape(const RTXPTSceneEntityLightDesc& Current, con
 static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
 {
     return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color && Current.CastShadows == New.CastShadows &&
-        Current.Falloff == New.Falloff && IsSameEntityLightShape(Current, New);
+        Current.OwnerCastsShadows == New.OwnerCastsShadows && Current.Falloff == New.Falloff && IsSameEntityLightShape(Current, New);
 }
 
 // Whether Current and New are the same light seen by the same views.

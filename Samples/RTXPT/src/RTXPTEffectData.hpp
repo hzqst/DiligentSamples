@@ -32,11 +32,14 @@ static_assert(offsetof(RTXPTEffectData, EmissionScale) == 24, "RTXPTEffectData E
 
 // The bits of RTXPTEntityLightData::MaskAndFlags above the view mask (kRTXPTEffectMaskBitCount bits): the light casts no
 // shadows (RTXPTSceneEntityLightDesc::CastShadows is false); the light falls off as RTXPTEntityLightFalloff::Windowed
-// rather than Clamped; the light is a RTXPTEntityLightShape::Spot. Keep in sync with kEntityLightFlagNoShadows,
-// kEntityLightFlagWindowedFalloff and kEntityLightFlagSpot in PathTracer/PathTracerShared.h.
-constexpr Uint32 kEntityLightFlag_NoShadows       = 0x100u;
-constexpr Uint32 kEntityLightFlag_WindowedFalloff = 0x200u;
-constexpr Uint32 kEntityLightFlag_Spot            = 0x400u;
+// rather than Clamped; the light is a RTXPTEntityLightShape::Spot; its owner casts no shadows of it
+// (RTXPTSceneEntityLightDesc::OwnerCastsShadows is false). Keep in sync with kEntityLightFlagNoShadows,
+// kEntityLightFlagWindowedFalloff, kEntityLightFlagSpot and kEntityLightFlagOwnerCastsNoShadows in
+// PathTracer/PathTracerShared.h.
+constexpr Uint32 kEntityLightFlag_NoShadows           = 0x100u;
+constexpr Uint32 kEntityLightFlag_WindowedFalloff     = 0x200u;
+constexpr Uint32 kEntityLightFlag_Spot                = 0x400u;
+constexpr Uint32 kEntityLightFlag_OwnerCastsNoShadows = 0x800u;
 
 // One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits
 // of MaskAndFlags, its kEntityLightFlag_* bits above, and, for a Spot light, its cone: the direction it shines in

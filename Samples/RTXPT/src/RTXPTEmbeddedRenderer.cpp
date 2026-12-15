@@ -763,6 +763,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.effectInclusionMask              = EffectMask & Frame.EffectMask;
     PT.entityLightInclusionMask         = EffectMask & Frame.EntityLightMask;
     PT.entityLightCount                 = Frame.EntityLightCount;
+    PT.entityLightOwnerInclusionMask    = InstanceMasks.EntityLightOwner;
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;

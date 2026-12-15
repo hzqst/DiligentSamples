@@ -307,9 +307,10 @@ public:
     //
     //InstanceMasks are the TLAS inclusion masks of the frame's rays, neither of them zero: the rays leaving the camera
     //or a view model hit only the instances whose RTXPTInstanceDesc::Mask shares a bit with InstanceMasks.Camera, and
-    //the rays leaving any other surface those that share a bit with InstanceMasks.World. A change of the masks, or of
-    //the instances' masks, does not restart the history by itself: the host resets it (ResetHistory) when what the view
-    //sees changes.
+    //the rays leaving any other surface those that share a bit with InstanceMasks.World.
+    //InstanceMasks.EntityLightOwner, when not zero, takes the place of World for the shadow rays of the entity lights
+    //whose owner casts no shadows (RTXPTViewInstanceMasks). A change of the masks, or of the instances' masks, does not
+    //restart the history by itself: the host resets it (ResetHistory) when what the view sees changes.
     //
     //InstanceMasks.Effects selects the effects the view sees (RTXPTSceneEffectDesc), on a device that supports them
     //(IsRTXPTEffectsSupported). Reference adds them to its samples and restarts its accumulation when they change

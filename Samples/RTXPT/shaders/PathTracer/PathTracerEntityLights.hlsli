@@ -75,12 +75,27 @@ namespace PathTracer
         return EvalSpotConeFalloff(light.spotCosOuterCone, light.spotCosConeSoftness, cosTheta);
     }
 
+    // The TLAS instance mask of the shadow rays that leave the surface for an entity light whose owner casts no shadows
+    // (kEntityLightFlagOwnerCastsNoShadows): the view's owner mask (RTXPTViewInstanceMasks::EntityLightOwner), with the
+    // bits of the view models from a view model, or instanceMask, the mask of the other shadow rays, when the view has
+    // none.
+    uint GetEntityLightOwnerInstanceMask(const bool viewModel, const uint instanceMask)
+    {
+        const uint ownerMask = g_Const.ptConsts.entityLightOwnerInclusionMask;
+        if (ownerMask == 0u)
+            return instanceMask;
+
+        const uint viewModelMask = g_Const.ptConsts.cameraInstanceInclusionMask & ~g_Const.ptConsts.worldInstanceInclusionMask;
+        return viewModel ? ownerMask | viewModelMask : ownerMask;
+    }
+
     // The radiance, in working units and without the path throughput, that the view's entity lights reflect from the
     // surface toward the ray that hit it: for each light, its irradiance pi * color * attenuation (see
     // GetEntityLightAttenuation and GetEntityLightShapeFactor) times the non-delta BSDF, which holds the cosine of
-    // incidence, where a shadow ray reaches the light or the light casts no shadows (kEntityLightFlagNoShadows). Lights
-    // at the position of the last light a shadow ray was traced to take its result, as the ray would be the same:
-    // GoldSrc stacks many dynamic lights at one place. Zero for a surface without non-delta lobes.
+    // incidence, where a shadow ray reaches the light or the light casts no shadows (kEntityLightFlagNoShadows). The
+    // shadow rays of a light whose owner casts no shadows leave the owner out (GetEntityLightOwnerInstanceMask). Lights
+    // at the position of the last light a shadow ray was traced to, with the same mask, take its result, as the ray
+    // would be the same: GoldSrc stacks many dynamic lights at one place. Zero for a surface without non-delta lobes.
     float3 EvalEntityLights(const SurfaceData surfaceData)
     {
         const uint viewMask    = g_Const.ptConsts.entityLightInclusionMask;
@@ -90,9 +105,11 @@ namespace PathTracer
 
         const ShadingData shadingData        = surfaceData.shadingData;
         const uint        instanceMask       = GetInstanceMask(surfaceData.viewModel);
+        const uint        ownerInstanceMask  = GetEntityLightOwnerInstanceMask(surfaceData.viewModel, instanceMask);
         float3            radiance           = float3(0.0, 0.0, 0.0);
         bool              hasTraced          = false;
         float3            lastTracedPosition = float3(0.0, 0.0, 0.0);
+        uint              lastTracedMask     = 0u;
         bool              lastTracedVisible  = false;
         for (uint i = 0u; i < g_Const.ptConsts.entityLightCount; ++i)
         {
@@ -118,12 +135,16 @@ namespace PathTracer
             if (!any(contribution > 0.0))
                 continue;
 
-            const bool castsShadows = (light.maskAndFlags & kEntityLightFlagNoShadows) == 0u;
-            const bool needsTrace   = castsShadows && (!hasTraced || any(light.position != lastTracedPosition));
+            const bool castsShadows   = (light.maskAndFlags & kEntityLightFlagNoShadows) == 0u;
+            const bool skipsOwner     = (light.maskAndFlags & kEntityLightFlagOwnerCastsNoShadows) != 0u;
+            const uint shadowMask     = skipsOwner ? ownerInstanceMask : instanceMask;
+            const bool isNewShadowRay = !hasTraced || any(light.position != lastTracedPosition) || shadowMask != lastTracedMask;
+            const bool needsTrace     = castsShadows && isNewShadowRay;
             if (needsTrace)
             {
-                lastTracedVisible  = IsEntityLightVisible(surfaceData, dir, distance, instanceMask);
+                lastTracedVisible  = IsEntityLightVisible(surfaceData, dir, distance, shadowMask);
                 lastTracedPosition = light.position;
+                lastTracedMask     = shadowMask;
                 hasTraced          = true;
             }
 

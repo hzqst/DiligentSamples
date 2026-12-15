@@ -466,24 +466,27 @@ enum class RTXPTEntityLightShape : Uint32
 // RTXPTEntityLightShape), receives, in the scene's radiance units, the irradiance its Falloff gives (see
 // RTXPTEntityLightFalloff) times the cosine of its incidence. Occluders between them cast hard shadows, unless
 // CastShadows is false: then the light reaches through them, as GoldSrc's entity lights do, which light studio models
-// without shadows. The light reaches no other surface and is never seen. Mask selects the views it lights, as the mask
-// of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius finite and positive, Color finite and not
-// negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff and Shape one of RTXPTEntityLightShape. A Spot light
-// has a finite Direction that is not zero, -1 <= CosOuterCone <= CosInnerCone <= 1 and a finite, positive Range; a
-// Point light ignores them.
+// without shadows. Where OwnerCastsShadows is false, the shadow rays of a view that has an owner mask
+// (RTXPTViewInstanceMasks::EntityLightOwner) take it, which leaves out the instances of the light's owner: a player's
+// body and weapon do not shadow the flashlight it holds. The light reaches no other surface and is never seen. Mask
+// selects the views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius
+// finite and positive, Color finite and not negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff and Shape
+// one of RTXPTEntityLightShape. A Spot light has a finite Direction that is not zero, -1 <= CosOuterCone <=
+// CosInnerCone <= 1 and a finite, positive Range; a Point light ignores them.
 struct RTXPTSceneEntityLightDesc
 {
-    float3                  Position     = float3{0, 0, 0};
-    float                   Radius       = 0.0f;
-    float3                  Color        = float3{0, 0, 0};
-    Uint8                   Mask         = 0;
-    bool                    CastShadows  = true;
-    RTXPTEntityLightFalloff Falloff      = RTXPTEntityLightFalloff::Clamped;
-    RTXPTEntityLightShape   Shape        = RTXPTEntityLightShape::Point;
-    float3                  Direction    = float3{0, 0, 0};
-    float                   CosOuterCone = -1.0f;
-    float                   CosInnerCone = -1.0f;
-    float                   Range        = 0.0f;
+    float3                  Position          = float3{0, 0, 0};
+    float                   Radius            = 0.0f;
+    float3                  Color             = float3{0, 0, 0};
+    Uint8                   Mask              = 0;
+    bool                    CastShadows       = true;
+    bool                    OwnerCastsShadows = true;
+    RTXPTEntityLightFalloff Falloff           = RTXPTEntityLightFalloff::Clamped;
+    RTXPTEntityLightShape   Shape             = RTXPTEntityLightShape::Point;
+    float3                  Direction         = float3{0, 0, 0};
+    float                   CosOuterCone      = -1.0f;
+    float                   CosInnerCone      = -1.0f;
+    float                   Range             = 0.0f;
 };
 
 // Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).
