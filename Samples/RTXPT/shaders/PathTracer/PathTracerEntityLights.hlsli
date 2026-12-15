@@ -19,9 +19,10 @@ namespace PathTracer
     static const float kEntityLightMinAttenuation = 0.004;
     // The squared distance below which a light lies on the surface, which then has no direction to receive it from.
     static const float kEntityLightMinDistanceSquared = 1e-8;
-    // The square of the smallest distance, in scene units, at which a Windowed entity light attenuates. Keep in sync with
+    // The smallest distance, in scene units, at which a Windowed entity light attenuates. Keep in sync with
     // kRTXPTEntityLightWindowedMinDistance in RTXPTSceneRuntime.hpp.
-    static const float kEntityLightWindowedMinDistanceSquared = 0.01 * 0.01;
+    static const float kEntityLightWindowedMinDistance        = 0.01;
+    static const float kEntityLightWindowedMinDistanceSquared = kEntityLightWindowedMinDistance * kEntityLightWindowedMinDistance;
 
     // Whether a shadow ray from the surface reaches a light distance away in direction dir. It traces inline in every
     // variant (see Bridge::traceVisibilityRay).
@@ -68,12 +69,12 @@ namespace PathTracer
         if (viewMask == 0u || !hasNonDelta)
             return float3(0.0, 0.0, 0.0);
 
-        const ShadingData shadingData    = surfaceData.shadingData;
-        const uint        instanceMask   = GetInstanceMask(surfaceData.viewModel);
-        float3            radiance       = float3(0.0, 0.0, 0.0);
-        bool              hasTraced      = false;
-        float3            tracedPosition = float3(0.0, 0.0, 0.0);
-        bool              tracedVisible  = false;
+        const ShadingData shadingData        = surfaceData.shadingData;
+        const uint        instanceMask       = GetInstanceMask(surfaceData.viewModel);
+        float3            radiance           = float3(0.0, 0.0, 0.0);
+        bool              hasTraced          = false;
+        float3            lastTracedPosition = float3(0.0, 0.0, 0.0);
+        bool              lastTracedVisible  = false;
         for (uint i = 0u; i < g_Const.ptConsts.entityLightCount; ++i)
         {
             const EntityLightData light = t_EntityLightData[i];
@@ -99,14 +100,15 @@ namespace PathTracer
                 continue;
 
             const bool castsShadows = (light.maskAndFlags & kEntityLightFlagNoShadows) == 0u;
-            if (castsShadows && (!hasTraced || any(light.position != tracedPosition)))
+            const bool needsTrace   = castsShadows && (!hasTraced || any(light.position != lastTracedPosition));
+            if (needsTrace)
             {
-                tracedVisible  = IsEntityLightVisible(surfaceData, dir, distance, instanceMask);
-                tracedPosition = light.position;
-                hasTraced      = true;
+                lastTracedVisible  = IsEntityLightVisible(surfaceData, dir, distance, instanceMask);
+                lastTracedPosition = light.position;
+                hasTraced          = true;
             }
 
-            if (!castsShadows || tracedVisible)
+            if (!castsShadows || lastTracedVisible)
                 radiance += contribution;
         }
 
