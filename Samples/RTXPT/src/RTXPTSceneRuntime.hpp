@@ -423,8 +423,9 @@ struct RTXPTSceneEffect
 // The most entity lights a scene holds (RTXPTSceneRuntime::SetEntityLights): every pixel's surface loops over them.
 constexpr Uint32 kRTXPTMaxSceneEntityLights = 1024;
 
-// The attenuation below which a Clamped entity light stops (see RTXPTEntityLightFalloff), as GoldSrc's
-// R_StudioEntityLight. Keep in sync with kEntityLightMinAttenuation in PathTracer/PathTracerEntityLights.hlsli.
+// The attenuation below which a Clamped point light stops (see RTXPTEntityLightFalloff), as GoldSrc's
+// R_StudioEntityLight; a spot light stops at its Range instead. Keep in sync with kEntityLightMinAttenuation in
+// PathTracer/PathTracerEntityLights.hlsli.
 constexpr float kRTXPTEntityLightMinAttenuation = 0.004f;
 
 // The smallest distance, in scene units, at which a Windowed entity light attenuates (see RTXPTEntityLightFalloff):
@@ -435,8 +436,9 @@ constexpr float kRTXPTEntityLightWindowedMinDistance = 0.01f;
 // How the irradiance of an entity light falls off with the distance d from its position (RTXPTSceneEntityLightDesc).
 enum class RTXPTEntityLightFalloff : Uint32
 {
-    // pi * Color * min(Radius^2 / d^2, 1), as long as min(Radius^2 / d^2, 1) reaches kRTXPTEntityLightMinAttenuation:
-    // GoldSrc's entity lights, so that a white diffuse surface facing the light within Radius reflects Color.
+    // pi * Color * min(Radius^2 / d^2, 1), for a Point light as long as min(Radius^2 / d^2, 1) reaches
+    // kRTXPTEntityLightMinAttenuation: GoldSrc's entity lights, so that a white diffuse surface facing the light within
+    // Radius reflects Color.
     Clamped,
 
     // pi * Color * saturate(1 - (d^2 / Radius^2)^2) * Radius^2 / max(d^2, kRTXPTEntityLightWindowedMinDistance^2): the
