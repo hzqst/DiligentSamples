@@ -281,9 +281,11 @@ struct EffectData
     uint   _padding0;
 };
 
-// A flag of EntityLightData::maskAndFlags: the light casts no shadows. Keep in sync with
-// Diligent::kEntityLightFlag_NoShadows in RTXPTEffectData.hpp.
-static const uint kEntityLightFlagNoShadows = 0x100u;
+// The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as
+// RTXPTEntityLightFalloff::Windowed rather than Clamped. Keep in sync with Diligent::kEntityLightFlag_NoShadows and
+// Diligent::kEntityLightFlag_WindowedFalloff in RTXPTEffectData.hpp.
+static const uint kEntityLightFlagNoShadows       = 0x100u;
+static const uint kEntityLightFlagWindowedFalloff = 0x200u;
 
 // Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
 // (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits of maskAndFlags, its kEntityLightFlag* bits
