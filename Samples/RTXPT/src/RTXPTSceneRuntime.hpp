@@ -423,27 +423,44 @@ struct RTXPTSceneEffect
 // The most entity lights a scene holds (RTXPTSceneRuntime::SetEntityLights): every pixel's surface loops over them.
 constexpr Uint32 kRTXPTMaxSceneEntityLights = 1024;
 
-// The attenuation below which an entity light stops (RTXPTSceneEntityLightDesc), as GoldSrc's R_StudioEntityLight.
-// Keep in sync with kEntityLightMinAttenuation in PathTracer/PathTracerEntityLights.hlsli.
+// The attenuation below which a Clamped entity light stops (see RTXPTEntityLightFalloff), as GoldSrc's
+// R_StudioEntityLight. Keep in sync with kEntityLightMinAttenuation in PathTracer/PathTracerEntityLights.hlsli.
 constexpr float kRTXPTEntityLightMinAttenuation = 0.004f;
+
+// The smallest distance, in scene units, at which a Windowed entity light attenuates (see RTXPTEntityLightFalloff):
+// closer surfaces receive what this distance does. Keep in sync with kEntityLightWindowedMinDistanceSquared in
+// PathTracer/PathTracerEntityLights.hlsli.
+constexpr float kRTXPTEntityLightWindowedMinDistance = 0.01f;
+
+// How the irradiance of an entity light falls off with the distance d from its position (RTXPTSceneEntityLightDesc).
+enum class RTXPTEntityLightFalloff : Uint32
+{
+    // pi * Color * min(Radius^2 / d^2, 1), as long as min(Radius^2 / d^2, 1) reaches kRTXPTEntityLightMinAttenuation:
+    // GoldSrc's entity lights, so that a white diffuse surface facing the light within Radius reflects Color.
+    Clamped,
+
+    // pi * Color * saturate(1 - (d^2 / Radius^2)^2) * Radius^2 / max(d^2, kRTXPTEntityLightWindowedMinDistance^2): the
+    // inverse square law within a window that reaches zero at Radius, as GoldSrc's dynamic lights end at their radius.
+    // Color is the irradiance over pi the light would give at Radius without the window.
+    Windowed
+};
 
 // A point light that lights the surfaces a view's camera rays reach through delta lobes alone (reflection and
 // transmission by mirrors and glass), without being part of the scene (see RTXPTSceneRuntime::SetEntityLights):
-// GoldSrc's entity lights. A surface at distance d from Position receives, in the scene's radiance units, the irradiance
-//     pi * Color * min(Radius^2 / d^2, 1)
-// times the cosine of its incidence, as long as the attenuation min(Radius^2 / d^2, 1) reaches
-// kRTXPTEntityLightMinAttenuation, so that a white diffuse surface facing the light within Radius reflects Color.
-// Occluders between them cast hard shadows, unless CastShadows is false: then the light reaches through them, as
-// GoldSrc's entity lights do, which light studio models without shadows. The light reaches no other surface and is
-// never seen. Mask selects the views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is
-// finite, Radius finite and positive, Color finite and not negative, Mask not zero.
+// GoldSrc's entity lights and dynamic lights. A surface at distance d from Position receives, in the scene's radiance
+// units, the irradiance its Falloff gives (see RTXPTEntityLightFalloff) times the cosine of its incidence. Occluders
+// between them cast hard shadows, unless CastShadows is false: then the light reaches through them, as GoldSrc's entity
+// lights do, which light studio models without shadows. The light reaches no other surface and is never seen. Mask
+// selects the views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius
+// finite and positive, Color finite and not negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff.
 struct RTXPTSceneEntityLightDesc
 {
-    float3 Position    = float3{0, 0, 0};
-    float  Radius      = 0.0f;
-    float3 Color       = float3{0, 0, 0};
-    Uint8  Mask        = 0;
-    bool   CastShadows = true;
+    float3                  Position    = float3{0, 0, 0};
+    float                   Radius      = 0.0f;
+    float3                  Color       = float3{0, 0, 0};
+    Uint8                   Mask        = 0;
+    bool                    CastShadows = true;
+    RTXPTEntityLightFalloff Falloff     = RTXPTEntityLightFalloff::Clamped;
 };
 
 // Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).

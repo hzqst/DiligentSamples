@@ -31,9 +31,11 @@ static_assert(offsetof(RTXPTEffectData, MaterialID) == 12, "RTXPTEffectData Mate
 static_assert(offsetof(RTXPTEffectData, EmissionScale) == 24, "RTXPTEffectData EmissionScale offset must match PathTracer/PathTracerShared.h");
 
 // The bits of RTXPTEntityLightData::MaskAndFlags above the view mask (kRTXPTEffectMaskBitCount bits): the light casts no
-// shadows (RTXPTSceneEntityLightDesc::CastShadows is false). Keep in sync with kEntityLightFlagNoShadows in
+// shadows (RTXPTSceneEntityLightDesc::CastShadows is false); the light falls off as RTXPTEntityLightFalloff::Windowed
+// rather than Clamped. Keep in sync with kEntityLightFlagNoShadows and kEntityLightFlagWindowedFalloff in
 // PathTracer/PathTracerShared.h.
-constexpr Uint32 kEntityLightFlag_NoShadows = 0x100u;
+constexpr Uint32 kEntityLightFlag_NoShadows       = 0x100u;
+constexpr Uint32 kEntityLightFlag_WindowedFalloff = 0x200u;
 
 // One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits
 // of MaskAndFlags, its kEntityLightFlag_* bits above. Mirrors EntityLightData in PathTracer/PathTracerShared.h.

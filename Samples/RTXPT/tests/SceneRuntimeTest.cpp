@@ -762,6 +762,8 @@ static void TestEntityLightValidation()
     RequireInvalid(Modified([](auto& Light) { Light.Color = float3{1, -1, 1}; }), "a light with a negative color");
     RequireInvalid(Modified([NaN](auto& Light) { Light.Color = float3{1, NaN, 1}; }), "a light with a non-finite color");
     RequireInvalid(Modified([](auto& Light) { Light.Mask = 0; }), "a light no view sees");
+    const auto UnknownFalloff = static_cast<RTXPTEntityLightFalloff>(static_cast<Uint32>(RTXPTEntityLightFalloff::Windowed) + 1);
+    RequireInvalid(Modified([UnknownFalloff](auto& Light) { Light.Falloff = UnknownFalloff; }), "a light of an unknown falloff");
     const std::vector<RTXPTSceneEntityLightDesc> TooMany(kRTXPTMaxSceneEntityLights + 1, Main);
     RequireResult(RTXPTSceneResult::LimitExceeded, Runtime.SetEntityLights(TooMany.data(), static_cast<Uint32>(TooMany.size())),
                   "more entity lights than a scene holds");
@@ -771,6 +773,8 @@ static void TestEntityLightValidation()
     Require(Rejected->EntityLights->empty() && Rejected->EffectRevisions == Empty->EffectRevisions,
             "rejected entity lights are not set");
     Require(IsRTXPTSceneEntityLightValid(Modified([](auto& Light) { Light.Color = float3{0, 0, 0}; })), "a black light is valid");
+    Require(IsRTXPTSceneEntityLightValid(Modified([](auto& Light) { Light.Falloff = RTXPTEntityLightFalloff::Windowed; })),
+            "a windowed light is valid");
 }
 
 // Entity lights are versioned per mask bit like the effects: a bit advances only when the lights that have it change,
@@ -853,6 +857,16 @@ static void TestEntityLightRevisions()
     const RTXPTSceneSnapshotPtr ShadowsBack = Commit(&Remasked, 1, "the light casts shadows again");
     RequireChanges(NoShadows, ShadowsBack, true, false, "turning the shadows back on");
 
+    // A light whose falloff changes lights the surfaces differently: each view seeing it advances.
+    RTXPTSceneEntityLightDesc WindowedLight     = Remasked;
+    WindowedLight.Falloff                       = RTXPTEntityLightFalloff::Windowed;
+    const RTXPTSceneSnapshotPtr WindowedFalloff = Commit(&WindowedLight, 1, "the light falls off within its radius");
+    RequireChanges(ShadowsBack, WindowedFalloff, true, false, "changing the falloff");
+    Require(WindowedFalloff->GetEffectRevision(PortalBit) != ShadowsBack->GetEffectRevision(PortalBit), "the third view's revision advances with the falloff");
+    Require(Commit(&WindowedLight, 1, "the same windowed light")->EffectRevisions == WindowedFalloff->EffectRevisions, "an unchanged windowed light changes no revision");
+    const RTXPTSceneSnapshotPtr ClampedBack = Commit(&Remasked, 1, "the light is clamped again");
+    RequireChanges(WindowedFalloff, ClampedBack, true, false, "changing the falloff back");
+
     // Effects and entity lights advance the same bits; each advances a bit alone or both together.
     const auto CommitBoth = [&](const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount, const RTXPTSceneEntityLightDesc* pLights,
                                 Uint32 LightCount, const char* Text) {
@@ -865,7 +879,7 @@ static void TestEntityLightRevisions()
     };
     const RTXPTSceneEffectDesc  Effect     = MakeEffect(Material, MainBit);
     const RTXPTSceneSnapshotPtr WithEffect = CommitBoth(&Effect, 1, Moved, 2, "an effect joins the main view's light");
-    RequireChanges(ShadowsBack, WithEffect, true, true, "adding an effect and changing the lights");
+    RequireChanges(ClampedBack, WithEffect, true, true, "adding an effect and changing the lights");
 
     const RTXPTSceneSnapshotPtr Steady = CommitBoth(&Effect, 1, Moved, 2, "the same effect and lights");
     Require(Steady->EffectRevisions == WithEffect->EffectRevisions, "an unchanged effect and lights change no revision");

@@ -3,21 +3,25 @@
 
 // The entity lights of a scene (RTXPTSceneEntityLightDesc): point lights apart from light sampling that light, with
 // hard shadows, the surfaces a view's camera rays reach through delta lobes alone, without NEE, MIS or the firefly
-// filters. Reference adds them to its sample where a delta-only path (PathFlags::deltaOnlyPath) meets a surface;
-// BuildDenoisingLayers adds them to u_EffectRadiance where a surface becomes the base of its denoising layer, which the
-// realtime pipeline adds to its HDR after denoising, super resolution and reconstruction. FillDenoisingLayers and SHaRC
-// see none, so nothing counts them twice. PathTracer.hlsli includes this file after the helpers it uses.
+// filters: GoldSrc's entity lights and dynamic lights. Reference adds them to its sample where a delta-only path
+// (PathFlags::deltaOnlyPath) meets a surface; BuildDenoisingLayers adds them to u_EffectRadiance where a surface becomes
+// the base of its denoising layer, which the realtime pipeline adds to its HDR after denoising, super resolution and
+// reconstruction. FillDenoisingLayers and SHaRC see none, so nothing counts them twice. PathTracer.hlsli includes this
+// file after the helpers it uses.
 
 #include "PathTracerEffectResources.hlsli"
 
 #if RTXPT_TRACE_EFFECTS || defined(__INTELLISENSE__)
 namespace PathTracer
 {
-    // The attenuation below which an entity light stops. Keep in sync with kRTXPTEntityLightMinAttenuation in
+    // The attenuation below which a Clamped entity light stops. Keep in sync with kRTXPTEntityLightMinAttenuation in
     // RTXPTSceneRuntime.hpp.
     static const float kEntityLightMinAttenuation = 0.004;
     // The squared distance below which a light lies on the surface, which then has no direction to receive it from.
     static const float kEntityLightMinDistanceSquared = 1e-8;
+    // The square of the smallest distance, in scene units, at which a Windowed entity light attenuates. Keep in sync with
+    // kRTXPTEntityLightWindowedMinDistance in RTXPTSceneRuntime.hpp.
+    static const float kEntityLightWindowedMinDistanceSquared = 0.01 * 0.01;
 
     // Whether a shadow ray from the surface reaches a light distance away in direction dir. It traces inline in every
     // variant (see Bridge::traceVisibilityRay).
@@ -33,10 +37,30 @@ namespace PathTracer
         return ray.TMax > ray.TMin && Bridge::traceVisibilityRay(ray, instanceMask);
     }
 
+    // The factor of pi * color in the irradiance that light gives at distance2 from it, by its falloff (see
+    // RTXPTEntityLightFalloff): min(r^2 / d^2, 1), or 0 below kEntityLightMinAttenuation, for a Clamped light;
+    // saturate(1 - (d^2 / r^2)^2) * r^2 / max(d^2, kEntityLightWindowedMinDistanceSquared), which is 0 from its radius on,
+    // for a Windowed one.
+    float GetEntityLightAttenuation(const EntityLightData light, const float distance2)
+    {
+        const float radius2 = light.radius * light.radius;
+        if ((light.maskAndFlags & kEntityLightFlagWindowedFalloff) != 0u)
+        {
+            const float ratio2 = distance2 / radius2;
+            const float window = saturate(1.0 - ratio2 * ratio2);
+            return window * radius2 / max(distance2, kEntityLightWindowedMinDistanceSquared);
+        }
+
+        const float attenuation = min(radius2 / distance2, 1.0);
+        return attenuation >= kEntityLightMinAttenuation ? attenuation : 0.0;
+    }
+
     // The radiance, in working units and without the path throughput, that the view's entity lights reflect from the
-    // surface toward the ray that hit it: for each light, its irradiance pi * color * min(r^2 / d^2, 1) times the
-    // non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches the light or the light casts no
-    // shadows (kEntityLightFlagNoShadows). Zero for a surface without non-delta lobes.
+    // surface toward the ray that hit it: for each light, its irradiance pi * color * attenuation (see
+    // GetEntityLightAttenuation) times the non-delta BSDF, which holds the cosine of incidence, where a shadow ray reaches
+    // the light or the light casts no shadows (kEntityLightFlagNoShadows). Lights at the position of the last light a
+    // shadow ray was traced to take its result, as the ray would be the same: GoldSrc stacks many dynamic lights at one
+    // place. Zero for a surface without non-delta lobes.
     float3 EvalEntityLights(const SurfaceData surfaceData)
     {
         const uint viewMask    = g_Const.ptConsts.entityLightInclusionMask;
@@ -44,9 +68,12 @@ namespace PathTracer
         if (viewMask == 0u || !hasNonDelta)
             return float3(0.0, 0.0, 0.0);
 
-        const ShadingData shadingData  = surfaceData.shadingData;
-        const uint        instanceMask = GetInstanceMask(surfaceData.viewModel);
-        float3            radiance     = float3(0.0, 0.0, 0.0);
+        const ShadingData shadingData    = surfaceData.shadingData;
+        const uint        instanceMask   = GetInstanceMask(surfaceData.viewModel);
+        float3            radiance       = float3(0.0, 0.0, 0.0);
+        bool              hasTraced      = false;
+        float3            tracedPosition = float3(0.0, 0.0, 0.0);
+        bool              tracedVisible  = false;
         for (uint i = 0u; i < g_Const.ptConsts.entityLightCount; ++i)
         {
             const EntityLightData light = t_EntityLightData[i];
@@ -58,8 +85,8 @@ namespace PathTracer
             if (!(distance2 > kEntityLightMinDistanceSquared))
                 continue;
 
-            const float attenuation = min(light.radius * light.radius / distance2, 1.0);
-            if (attenuation < kEntityLightMinAttenuation)
+            const float attenuation = GetEntityLightAttenuation(light, distance2);
+            if (!(attenuation > 0.0))
                 continue;
 
             const float  distance = sqrt(distance2);
@@ -72,7 +99,14 @@ namespace PathTracer
                 continue;
 
             const bool castsShadows = (light.maskAndFlags & kEntityLightFlagNoShadows) == 0u;
-            if (!castsShadows || IsEntityLightVisible(surfaceData, dir, distance, instanceMask))
+            if (castsShadows && (!hasTraced || any(light.position != tracedPosition)))
+            {
+                tracedVisible  = IsEntityLightVisible(surfaceData, dir, distance, instanceMask);
+                tracedPosition = light.position;
+                hasTraced      = true;
+            }
+
+            if (!castsShadows || tracedVisible)
                 radiance += contribution;
         }
 

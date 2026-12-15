@@ -1041,13 +1041,15 @@ bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc)
     const bool bRadiusValid   = IsFinite(Desc.Radius) && Desc.Radius > 0.0f;
     const bool bColorValid    = IsFinite(Desc.Color.x) && IsFinite(Desc.Color.y) && IsFinite(Desc.Color.z) &&
         Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
-    return bPositionValid && bRadiusValid && bColorValid && Desc.Mask != 0;
+    const bool bFalloffValid = Desc.Falloff == RTXPTEntityLightFalloff::Clamped || Desc.Falloff == RTXPTEntityLightFalloff::Windowed;
+    return bPositionValid && bRadiusValid && bColorValid && bFalloffValid && Desc.Mask != 0;
 }
 
 // Whether a view sees the same light from Current as from New: the masks may differ in the bits of other views.
 static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
 {
-    return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color && Current.CastShadows == New.CastShadows;
+    return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color && Current.CastShadows == New.CastShadows &&
+        Current.Falloff == New.Falloff;
 }
 
 // Whether Current and New are the same light seen by the same views.
