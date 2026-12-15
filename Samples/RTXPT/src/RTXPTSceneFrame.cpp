@@ -1320,16 +1320,18 @@ struct RTXPTSceneFrameBuilder::Impl
         if (EntityLightRecords.Buffer && Snapshot.EntityLights == BuiltEntityLights)
             return RTXPTErrorCode::Ok;
 
+        static_assert(kEntityLightFlag_NoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
+
         std::vector<RTXPTEntityLightData> Records;
         Records.reserve(Snapshot.EntityLights->size());
         Uint8 EntityLightMask = 0;
         for (const RTXPTSceneEntityLightDesc& Light : *Snapshot.EntityLights)
         {
             RTXPTEntityLightData Record;
-            Record.Position = Light.Position;
-            Record.Radius   = Light.Radius;
-            Record.Color    = Light.Color;
-            Record.Mask     = Light.Mask;
+            Record.Position     = Light.Position;
+            Record.Radius       = Light.Radius;
+            Record.Color        = Light.Color;
+            Record.MaskAndFlags = Light.CastShadows ? Light.Mask : Light.Mask | kEntityLightFlag_NoShadows;
             Records.push_back(Record);
             EntityLightMask |= Light.Mask;
         }

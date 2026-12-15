@@ -433,15 +433,17 @@ constexpr float kRTXPTEntityLightMinAttenuation = 0.004f;
 //     pi * Color * min(Radius^2 / d^2, 1)
 // times the cosine of its incidence, as long as the attenuation min(Radius^2 / d^2, 1) reaches
 // kRTXPTEntityLightMinAttenuation, so that a white diffuse surface facing the light within Radius reflects Color.
-// Occluders between them cast hard shadows; the light reaches no other surface and is never seen. Mask selects the
-// views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius finite and
-// positive, Color finite and not negative, Mask not zero.
+// Occluders between them cast hard shadows, unless CastShadows is false: then the light reaches through them, as
+// GoldSrc's entity lights do, which light studio models without shadows. The light reaches no other surface and is
+// never seen. Mask selects the views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is
+// finite, Radius finite and positive, Color finite and not negative, Mask not zero.
 struct RTXPTSceneEntityLightDesc
 {
-    float3 Position = float3{0, 0, 0};
-    float  Radius   = 0.0f;
-    float3 Color    = float3{0, 0, 0};
-    Uint8  Mask     = 0;
+    float3 Position    = float3{0, 0, 0};
+    float  Radius      = 0.0f;
+    float3 Color       = float3{0, 0, 0};
+    Uint8  Mask        = 0;
+    bool   CastShadows = true;
 };
 
 // Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).
