@@ -78,7 +78,10 @@ namespace Bridge
     }
 #endif
 
-#if RTXPT_USE_INLINE_VISIBILITY
+// Also with effects, which need inline ray tracing: the shadow rays of the entity lights trace inline from the hit
+// shaders of every variant, BuildDenoisingLayers' too, whose pipeline has no visibility hit group to recurse into
+// (PathTracerEntityLights.hlsli).
+#if RTXPT_USE_INLINE_VISIBILITY || RTXPT_ENABLE_EFFECTS
     bool traceVisibilityRay(RayDesc ray, uint instanceMask)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;

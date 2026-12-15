@@ -420,6 +420,33 @@ struct RTXPTSceneEffect
     std::shared_ptr<const RTXPTMaterialAsset> Material;
 };
 
+// The most entity lights a scene holds (RTXPTSceneRuntime::SetEntityLights): every pixel's surface loops over them.
+constexpr Uint32 kRTXPTMaxSceneEntityLights = 1024;
+
+// The attenuation below which an entity light stops (RTXPTSceneEntityLightDesc), as GoldSrc's R_StudioEntityLight.
+// Keep in sync with kEntityLightMinAttenuation in PathTracer/PathTracerEntityLights.hlsli.
+constexpr float kRTXPTEntityLightMinAttenuation = 0.004f;
+
+// A point light that lights the surfaces a view's camera rays reach through delta lobes alone (reflection and
+// transmission by mirrors and glass), without being part of the scene (see RTXPTSceneRuntime::SetEntityLights):
+// GoldSrc's entity lights. A surface at distance d from Position receives, in the scene's radiance units, the irradiance
+//     pi * Color * min(Radius^2 / d^2, 1)
+// times the cosine of its incidence, as long as the attenuation min(Radius^2 / d^2, 1) reaches
+// kRTXPTEntityLightMinAttenuation, so that a white diffuse surface facing the light within Radius reflects Color.
+// Occluders between them cast hard shadows; the light reaches no other surface and is never seen. Mask selects the
+// views it lights, as the mask of an effect does (RTXPTSceneEffectDesc::Mask). Position is finite, Radius finite and
+// positive, Color finite and not negative, Mask not zero.
+struct RTXPTSceneEntityLightDesc
+{
+    float3 Position = float3{0, 0, 0};
+    float  Radius   = 0.0f;
+    float3 Color    = float3{0, 0, 0};
+    Uint8  Mask     = 0;
+};
+
+// Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).
+bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc);
+
 // The committed state of one instance. Immutable once published.
 struct RTXPTSceneInstanceState
 {
@@ -454,7 +481,8 @@ struct RTXPTSceneSnapshot
     Uint64 ContentRevision = 0;
     // Changes when the analytic lights change.
     Uint64 LightRevision = 0;
-    // Per bit of an effect mask: changes when the effects that have the bit change, in their order. Revisions only grow.
+    // Per bit of an effect mask: changes when the effects that have the bit change, in their order, or the entity lights
+    // that have it. Revisions only grow.
     std::array<Uint64, kRTXPTEffectMaskBitCount> EffectRevisions = {};
 
     // The live instances, ordered by slot.
@@ -462,9 +490,11 @@ struct RTXPTSceneSnapshot
     std::shared_ptr<const std::vector<RTXPTSceneLight>>         Lights;
     // The effects, in the order SetEffects gave them.
     std::shared_ptr<const std::vector<RTXPTSceneEffect>> Effects;
+    // The entity lights, in the order SetEntityLights gave them.
+    std::shared_ptr<const std::vector<RTXPTSceneEntityLightDesc>> EntityLights;
 
-    // The latest revision of the effects that share a bit with Mask: it changes exactly when those effects change.
-    // Zero for an empty mask.
+    // The latest revision of the effects and entity lights that share a bit with Mask: it changes exactly when those
+    // change. Zero for an empty mask.
     Uint64 GetEffectRevision(Uint8 Mask) const;
 };
 
@@ -508,6 +538,10 @@ public:
     // them (see RTXPTEmbeddedView::Render). The materials of the effects stay resident while they are shown. At most
     // kRTXPTMaxSceneEffects.
     RTXPTSceneResult SetEffects(const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount);
+    // Replaces the entity lights (see RTXPTSceneEntityLightDesc). Like the effects, it is not a content change: only the
+    // revisions of the mask bits whose lights change advance, a light shared by several views changing none of the
+    // others' bits. At most kRTXPTMaxSceneEntityLights.
+    RTXPTSceneResult SetEntityLights(const RTXPTSceneEntityLightDesc* pLights, Uint32 LightCount);
     RTXPTSceneResult CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot);
     void             CancelUpdate();
 

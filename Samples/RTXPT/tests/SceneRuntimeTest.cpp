@@ -718,6 +718,158 @@ static void TestEffects()
             "clearing the effects advances every bit that had some");
 }
 
+static RTXPTSceneEntityLightDesc MakeEntityLight(Uint8 Mask, float X = 0)
+{
+    RTXPTSceneEntityLightDesc Desc;
+    Desc.Position = float3{X, 0, 0};
+    Desc.Radius   = 16;
+    Desc.Color    = float3{1, 0.5f, 0.25f};
+    Desc.Mask     = Mask;
+    return Desc;
+}
+
+// Entity lights are set within an update, validated, and versioned per mask bit like the effects: a bit advances only
+// when the lights that have it change, whatever the other bits of their masks.
+static void TestEntityLights()
+{
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
+    constexpr Uint8           MainBit = 0x1, MirrorBit = 0x2, PortalBit = 0x4;
+
+    const RTXPTSceneEntityLightDesc Main = MakeEntityLight(MainBit);
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetEntityLights(&Main, 1), "entity lights outside an update");
+
+    const auto Commit = [&](const RTXPTSceneEntityLightDesc* pLights, Uint32 Count, const char* Text) {
+        RTXPTSceneSnapshotPtr Snapshot;
+        RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.SetEntityLights(pLights, Count), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Snapshot), Text);
+        return Snapshot;
+    };
+
+    const RTXPTSceneSnapshotPtr Empty = Commit(nullptr, 0, "no entity lights");
+    Require(Empty->EntityLights && Empty->EntityLights->empty() && Empty->GetEffectRevision(0xFF) == 0,
+            "a scene starts without entity lights");
+
+    // Invalid lights are rejected and leave the lights as they were.
+    const float Infinity = std::numeric_limits<float>::infinity();
+    const float NaN      = std::numeric_limits<float>::quiet_NaN();
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin invalid entity lights");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(nullptr, 1), "null entity lights");
+    const auto RequireInvalid = [&](const RTXPTSceneEntityLightDesc& Light, const char* Text) {
+        Require(!IsRTXPTSceneEntityLightValid(Light), Text);
+        RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetEntityLights(&Light, 1), Text);
+    };
+    RTXPTSceneEntityLightDesc Light = Main;
+    Light.Radius                    = 0;
+    RequireInvalid(Light, "a light without radius");
+    Light.Radius = NaN;
+    RequireInvalid(Light, "a light with a non-finite radius");
+    Light          = Main;
+    Light.Position = float3{Infinity, 0, 0};
+    RequireInvalid(Light, "a light at a non-finite position");
+    Light       = Main;
+    Light.Color = float3{1, -1, 1};
+    RequireInvalid(Light, "a light with a negative color");
+    Light.Color = float3{1, NaN, 1};
+    RequireInvalid(Light, "a light with a non-finite color");
+    Light      = Main;
+    Light.Mask = 0;
+    RequireInvalid(Light, "a light no view sees");
+    const std::vector<RTXPTSceneEntityLightDesc> TooMany(kRTXPTMaxSceneEntityLights + 1, Main);
+    RequireResult(RTXPTSceneResult::LimitExceeded, Runtime.SetEntityLights(TooMany.data(), static_cast<Uint32>(TooMany.size())),
+                  "more entity lights than a scene holds");
+    RTXPTSceneSnapshotPtr Rejected;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Rejected), "commit invalid entity lights");
+    Require(Rejected->EntityLights->empty() && Rejected->EffectRevisions == Empty->EffectRevisions,
+            "rejected entity lights are not set");
+    Light       = Main;
+    Light.Color = float3{0, 0, 0};
+    Require(IsRTXPTSceneEntityLightValid(Light), "a black light is valid");
+
+    const RTXPTSceneEntityLightDesc Both[] = {Main, MakeEntityLight(MirrorBit, 1)};
+    const RTXPTSceneSnapshotPtr     First  = Commit(Both, 2, "two views' entity lights");
+    Require(First->EntityLights->size() == 2 && First->ContentRevision == Empty->ContentRevision, "entity lights are not content");
+    Require(First->GetEffectRevision(MainBit) != 0 && First->GetEffectRevision(MirrorBit) != 0, "each bit with new lights advances");
+    Require(First->GetEffectRevision(PortalBit) == 0, "a bit without lights keeps its revision");
+
+    const RTXPTSceneSnapshotPtr Same = Commit(Both, 2, "the same entity lights");
+    Require(Same->EffectRevisions == First->EffectRevisions, "equal entity lights change no revision");
+
+    // Lights of different bits may change places: each bit still sees the same lights in the same order.
+    const RTXPTSceneEntityLightDesc Swapped[] = {Both[1], Both[0]};
+    const RTXPTSceneSnapshotPtr     Reordered = Commit(Swapped, 2, "the entity lights change places");
+    Require(Reordered->EffectRevisions == First->EffectRevisions, "reordering other bits' lights changes no revision");
+
+    // Only the bit whose lights change advances.
+    const RTXPTSceneEntityLightDesc Moved[] = {Main, MakeEntityLight(MirrorBit, 2)};
+    const RTXPTSceneSnapshotPtr     Second  = Commit(Moved, 2, "the mirror's light moves");
+    Require(Second->GetEffectRevision(MainBit) == First->GetEffectRevision(MainBit), "the main view's lights keep their revision");
+    Require(Second->GetEffectRevision(MirrorBit) != First->GetEffectRevision(MirrorBit), "the mirror's lights advance");
+    Require((*First->EntityLights)[1].Position.x == 1, "a snapshot keeps its entity lights");
+
+    const auto RequireChanges = [](const RTXPTSceneSnapshotPtr& Before, const RTXPTSceneSnapshotPtr& After, bool bMain, bool bMirror,
+                                   const char* Text) {
+        Require((Before->GetEffectRevision(MainBit) != After->GetEffectRevision(MainBit)) == bMain,
+                std::string{Text} + ": the main view's revision");
+        Require((Before->GetEffectRevision(MirrorBit) != After->GetEffectRevision(MirrorBit)) == bMirror,
+                std::string{Text} + ": the mirror's revision");
+    };
+
+    // A light both views share. Each view keeps its revision while its own lights stay, whatever happens to the other's.
+    const RTXPTSceneEntityLightDesc SharedLight = MakeEntityLight(MainBit | MirrorBit, 3);
+    const RTXPTSceneSnapshotPtr     Shared      = Commit(&SharedLight, 1, "a light both views share");
+    RequireChanges(Second, Shared, true, true, "sharing one light");
+
+    const RTXPTSceneEntityLightDesc Split[] = {MakeEntityLight(MainBit, 3), MakeEntityLight(MirrorBit, 4)};
+    const RTXPTSceneSnapshotPtr     Apart   = Commit(Split, 2, "the mirror's copy of the shared light moves");
+    RequireChanges(Shared, Apart, false, true, "moving the mirror's copy");
+
+    const RTXPTSceneSnapshotPtr Rejoined = Commit(&SharedLight, 1, "the views share the light again");
+    RequireChanges(Apart, Rejoined, false, true, "rejoining the light");
+
+    RTXPTSceneEntityLightDesc Remasked   = SharedLight;
+    Remasked.Mask                        = MainBit;
+    const RTXPTSceneSnapshotPtr MainOnly = Commit(&Remasked, 1, "the mirror stops seeing the shared light");
+    RequireChanges(Rejoined, MainOnly, false, true, "dropping the mirror's bit");
+
+    Remasked.Mask                      = MainBit | PortalBit;
+    const RTXPTSceneSnapshotPtr Portal = Commit(&Remasked, 1, "a third view starts seeing the light");
+    RequireChanges(MainOnly, Portal, false, false, "adding another view's bit");
+    Require(Portal->GetEffectRevision(PortalBit) != MainOnly->GetEffectRevision(PortalBit), "the third view's revision advances");
+
+    // Effects and entity lights advance the same bits; each advances a bit alone or both together.
+    const auto CommitBoth = [&](const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount, const RTXPTSceneEntityLightDesc* pLights,
+                                Uint32 LightCount, const char* Text) {
+        RTXPTSceneSnapshotPtr Snapshot;
+        RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.SetEffects(pEffects, EffectCount), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.SetEntityLights(pLights, LightCount), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Snapshot), Text);
+        return Snapshot;
+    };
+    const RTXPTSceneEffectDesc  Effect     = MakeEffect(Material, MainBit);
+    const RTXPTSceneSnapshotPtr WithEffect = CommitBoth(&Effect, 1, Moved, 2, "an effect joins the main view's light");
+    RequireChanges(Portal, WithEffect, true, true, "adding an effect and changing the lights");
+
+    const RTXPTSceneSnapshotPtr Steady = CommitBoth(&Effect, 1, Moved, 2, "the same effect and lights");
+    Require(Steady->EffectRevisions == WithEffect->EffectRevisions, "an unchanged effect and lights change no revision");
+
+    const RTXPTSceneEntityLightDesc MainMoved[] = {MakeEntityLight(MainBit, 5), Moved[1]};
+    const RTXPTSceneSnapshotPtr     LightOnly   = CommitBoth(&Effect, 1, MainMoved, 2, "only the main view's light moves");
+    RequireChanges(Steady, LightOnly, true, false, "moving a light beside an unchanged effect");
+
+    const RTXPTSceneEffectDesc  EffectMoved = MakeEffect(Material, MainBit, 6);
+    const RTXPTSceneSnapshotPtr EffectOnly  = CommitBoth(&EffectMoved, 1, MainMoved, 2, "only the main view's effect moves");
+    RequireChanges(LightOnly, EffectOnly, true, false, "moving an effect beside unchanged lights");
+    Require(EffectOnly->EntityLights == LightOnly->EntityLights, "unchanged entity lights are shared between snapshots");
+
+    const RTXPTSceneSnapshotPtr Cleared = CommitBoth(&EffectMoved, 1, nullptr, 0, "clear the entity lights");
+    Require(Cleared->EntityLights->empty(), "cleared entity lights are empty");
+    RequireChanges(EffectOnly, Cleared, true, true, "clearing the lights advances every bit that had some");
+    Require(Cleared->GetEffectRevision(PortalBit) == EffectOnly->GetEffectRevision(PortalBit), "a bit without lights keeps its revision");
+}
+
 int main()
 {
     try
@@ -733,6 +885,7 @@ int main()
         TestIndependentSurfaceLifetimes();
         TestSkinnedVertexHistory();
         TestEffects();
+        TestEntityLights();
     }
     catch (const std::exception& Error)
     {

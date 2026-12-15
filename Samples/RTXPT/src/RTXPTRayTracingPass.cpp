@@ -92,7 +92,8 @@ constexpr const char* kDynamicResourceNames[] = {
 // None of these buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
 constexpr const char* kNoDynamicBufferNames[] = {
     "t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
-    "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer", "t_EffectData"};
+    "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer", "t_EffectData",
+    "t_EntityLightData"};
 
 // HLSL declares the index buffer as Buffer<uint>, which reflection reports as a plain buffer SRV.
 constexpr char kIndexBufferName[] = "t_IndexBuffer";
@@ -543,7 +544,8 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pEnvironmentSampler == m_Bound.pEnvironmentSampler &&
         Bindings.pEnvironmentImportanceSampler == m_Bound.pEnvironmentImportanceSampler &&
         Bindings.pEffectTLAS == m_Bound.pEffectTLAS &&
-        Bindings.pEffectBuffer == m_Bound.pEffectBuffer;
+        Bindings.pEffectBuffer == m_Bound.pEffectBuffer &&
+        Bindings.pEntityLightBuffer == m_Bound.pEntityLightBuffer;
 
     if (!ObjectsEqual && !CreateBindings(Bindings))
     {
@@ -636,6 +638,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"s_EnvironmentImportanceSampler", Bindings.pEnvironmentImportanceSampler, false},
         {"t_EffectBVH", Bindings.pEffectTLAS, false},
         {"t_EffectData", BufferSRV(Bindings.pEffectBuffer), false},
+        {"t_EntityLightData", BufferSRV(Bindings.pEntityLightBuffer), false},
     };
 
     bool EnvironmentReflected = false;

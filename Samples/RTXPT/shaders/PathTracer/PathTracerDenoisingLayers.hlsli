@@ -90,7 +90,9 @@ namespace PathTracer
 #endif
 
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_REFERENCE
-    inline void DenoisingLayersHandleHit(inout PathState path,
+    // Returns whether the surface became the base of its denoising layer, which BuildDenoisingLayers stores; never in
+    // another mode.
+    inline bool DenoisingLayersHandleHit(inout PathState path,
                                       const float3 rayOrigin,
                                       const float3 rayDir,
                                       const float rayTCurrent,
@@ -265,6 +267,9 @@ namespace PathTracer
 
             path.terminate();
         }
+        return setAsBase;
+#else
+        return false;
 #endif
     }
 

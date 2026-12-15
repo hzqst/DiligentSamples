@@ -30,4 +30,17 @@ static_assert(sizeof(RTXPTEffectData) == 32, "RTXPTEffectData layout must match 
 static_assert(offsetof(RTXPTEffectData, MaterialID) == 12, "RTXPTEffectData MaterialID offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEffectData, EmissionScale) == 24, "RTXPTEffectData EmissionScale offset must match PathTracer/PathTracerShared.h");
 
+// One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units. Mirrors EntityLightData in
+// PathTracer/PathTracerShared.h.
+struct RTXPTEntityLightData
+{
+    float3 Position = float3{0, 0, 0};
+    float  Radius   = 0.0f;
+    float3 Color    = float3{0, 0, 0};
+    Uint32 Mask     = 0;
+};
+static_assert(sizeof(RTXPTEntityLightData) == 32, "RTXPTEntityLightData layout must match EntityLightData in PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTEntityLightData, Radius) == 12, "RTXPTEntityLightData Radius offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTEntityLightData, Mask) == 28, "RTXPTEntityLightData Mask offset must match PathTracer/PathTracerShared.h");
+
 } // namespace Diligent

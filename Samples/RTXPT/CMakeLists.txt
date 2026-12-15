@@ -129,6 +129,8 @@ set(SHADERS
     shaders/PathTracer/BSDFs/StandardBSDFData.hlsli
     shaders/PathTracer/PathTracerSample.rgen
     shaders/PathTracer/PathTracerEffects.hlsli
+    shaders/PathTracer/PathTracerEffectResources.hlsli
+    shaders/PathTracer/PathTracerEntityLights.hlsli
     shaders/PathTracer/PathTracerMiss.rmiss
     shaders/PathTracer/PathTracerVisibilityMiss.rmiss
     shaders/PathTracer/PathTracerClosestHit.rchit
