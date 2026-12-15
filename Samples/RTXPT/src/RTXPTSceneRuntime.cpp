@@ -265,14 +265,15 @@ struct RTXPTSceneRuntime::Impl
     // The instance table of a scene version, indexed by slot. A freed slot keeps its last generation.
     struct SceneState
     {
-        std::vector<std::shared_ptr<const RTXPTSceneInstanceState>> Instances;
-        std::vector<Uint32>                                         Generations;
-        std::vector<Uint32>                                         FreeSlots;
-        std::shared_ptr<const std::vector<RTXPTSceneLight>>         Lights;
-        Uint64                                                      LightRevision = 0;
-        Uint32                                                      LiveCount     = 0;
-        std::shared_ptr<const std::vector<RTXPTSceneEffect>>        Effects;
-        std::array<Uint64, kRTXPTEffectMaskBitCount>                EffectRevisions = {};
+        std::vector<std::shared_ptr<const RTXPTSceneInstanceState>>   Instances;
+        std::vector<Uint32>                                           Generations;
+        std::vector<Uint32>                                           FreeSlots;
+        std::shared_ptr<const std::vector<RTXPTSceneLight>>           Lights;
+        Uint64                                                        LightRevision = 0;
+        Uint32                                                        LiveCount     = 0;
+        std::shared_ptr<const std::vector<RTXPTSceneEffect>>          Effects;
+        std::shared_ptr<const std::vector<RTXPTSceneEntityLightDesc>> EntityLights;
+        std::array<Uint64, kRTXPTEffectMaskBitCount>                  EffectRevisions = {};
     };
 
     RTXPTSlotTable<const RTXPTGeometryAsset> Geometries;
@@ -511,12 +512,14 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
 RTXPTSceneRuntime::RTXPTSceneRuntime() :
     m_Impl{std::make_unique<Impl>()}
 {
-    auto pSnapshot            = std::make_shared<RTXPTSceneSnapshot>();
-    pSnapshot->Lights         = std::make_shared<const std::vector<RTXPTSceneLight>>();
-    pSnapshot->Effects        = std::make_shared<const std::vector<RTXPTSceneEffect>>();
-    m_Impl->Committed.Lights  = pSnapshot->Lights;
-    m_Impl->Committed.Effects = pSnapshot->Effects;
-    m_Impl->Snapshot          = std::move(pSnapshot);
+    auto pSnapshot                 = std::make_shared<RTXPTSceneSnapshot>();
+    pSnapshot->Lights              = std::make_shared<const std::vector<RTXPTSceneLight>>();
+    pSnapshot->Effects             = std::make_shared<const std::vector<RTXPTSceneEffect>>();
+    pSnapshot->EntityLights        = std::make_shared<const std::vector<RTXPTSceneEntityLightDesc>>();
+    m_Impl->Committed.Lights       = pSnapshot->Lights;
+    m_Impl->Committed.Effects      = pSnapshot->Effects;
+    m_Impl->Committed.EntityLights = pSnapshot->EntityLights;
+    m_Impl->Snapshot               = std::move(pSnapshot);
 }
 
 RTXPTSceneRuntime::~RTXPTSceneRuntime() = default;
@@ -1032,6 +1035,81 @@ RTXPTSceneResult RTXPTSceneRuntime::SetEffects(const RTXPTSceneEffectDesc* pEffe
     });
 }
 
+bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc)
+{
+    const bool bPositionValid = IsFinite(Desc.Position.x) && IsFinite(Desc.Position.y) && IsFinite(Desc.Position.z);
+    const bool bRadiusValid   = IsFinite(Desc.Radius) && Desc.Radius > 0.0f;
+    const bool bColorValid    = IsFinite(Desc.Color.x) && IsFinite(Desc.Color.y) && IsFinite(Desc.Color.z) &&
+        Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
+    return bPositionValid && bRadiusValid && bColorValid && Desc.Mask != 0;
+}
+
+// Whether a view sees the same light from Current as from New: the masks may differ in the bits of other views.
+static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
+{
+    return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color;
+}
+
+// Whether Current and New are the same light seen by the same views.
+static bool IsIdenticalEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
+{
+    return IsSameEntityLight(Current, New) && Current.Mask == New.Mask;
+}
+
+// Whether the entity lights of Current and New that have mask bit Bit are the same, in the same order.
+static bool HaveSameEntityLights(const std::vector<RTXPTSceneEntityLightDesc>& Current, const std::vector<RTXPTSceneEntityLightDesc>& New, Uint32 Bit)
+{
+    const Uint8 Mask   = static_cast<Uint8>(1u << Bit);
+    const auto  HasBit = [Mask](const RTXPTSceneEntityLightDesc& Light) {
+        return (Light.Mask & Mask) != 0;
+    };
+    auto CurrentIt = std::find_if(Current.begin(), Current.end(), HasBit);
+    auto NewIt     = std::find_if(New.begin(), New.end(), HasBit);
+    while (CurrentIt != Current.end() && NewIt != New.end())
+    {
+        if (!IsSameEntityLight(*CurrentIt, *NewIt))
+            return false;
+        CurrentIt = std::find_if(std::next(CurrentIt), Current.end(), HasBit);
+        NewIt     = std::find_if(std::next(NewIt), New.end(), HasBit);
+    }
+    return CurrentIt == Current.end() && NewIt == New.end();
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetEntityLights(const RTXPTSceneEntityLightDesc* pLights, Uint32 LightCount)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    if (LightCount > 0 && pLights == nullptr)
+        return RTXPTSceneResult::InvalidArgument;
+    if (LightCount > kRTXPTMaxSceneEntityLights)
+        return RTXPTSceneResult::LimitExceeded;
+    for (Uint32 i = 0; i < LightCount; ++i)
+    {
+        if (!IsRTXPTSceneEntityLightValid(pLights[i]))
+            return RTXPTSceneResult::InvalidArgument;
+    }
+
+    const std::vector<RTXPTSceneEntityLightDesc>& Current = *I.Pending.EntityLights;
+    bool                                          bSame   = Current.size() == LightCount;
+    for (Uint32 i = 0; bSame && i < LightCount; ++i)
+        bSame = IsIdenticalEntityLight(Current[i], pLights[i]);
+    if (bSame)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pNew = std::make_shared<const std::vector<RTXPTSceneEntityLightDesc>>(pLights, pLights + LightCount);
+        // A bit whose lights did not change keeps its revision, so the views that see only it keep their history.
+        for (Uint32 Bit = 0; Bit < kRTXPTEffectMaskBitCount; ++Bit)
+        {
+            if (!HaveSameEntityLights(Current, *pNew, Bit))
+                I.Pending.EffectRevisions[Bit] = I.NewRevision();
+        }
+        I.Pending.EntityLights = std::move(pNew);
+        return RTXPTSceneResult::Ok;
+    });
+}
+
 Uint64 RTXPTSceneSnapshot::GetEffectRevision(Uint8 Mask) const
 {
     // Revisions come from one growing counter, so the latest of the bits changes whenever one of them does.
@@ -1059,6 +1137,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CommitUpdate(RTXPTSceneSnapshotPtr& Snapshot
         pSnapshot->EffectRevisions = I.Pending.EffectRevisions;
         pSnapshot->Lights          = I.Pending.Lights;
         pSnapshot->Effects         = I.Pending.Effects;
+        pSnapshot->EntityLights    = I.Pending.EntityLights;
         pSnapshot->Instances.reserve(I.Pending.LiveCount);
         for (const std::shared_ptr<const RTXPTSceneInstanceState>& pState : I.Pending.Instances)
         {

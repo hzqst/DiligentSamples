@@ -48,6 +48,7 @@ constexpr Uint32 kMinMaterialRows         = 256;
 constexpr Uint32 kMinTLASInstances        = 64;
 constexpr Uint32 kMinSubInstances         = 256;
 constexpr Uint32 kMinEffects              = 16;
+constexpr Uint32 kMinEntityLights         = 16;
 constexpr Uint32 kEffectHitGroupIndex     = 0;   // The effect TLAS binds no hit groups: only inline rays trace it.
 constexpr Uint64 kBLASRetainPrepares      = 120; // Unused BLASes survive this many prepares, so toggled instances reuse them.
 constexpr Uint32 kTextureTableSizes[]     = {256, 1024, 4096};
@@ -242,6 +243,9 @@ struct UploadBuffer
         }
         if (!Data.empty() && (Uploaded.size() != Data.size() || std::memcmp(Uploaded.data(), Data.data(), Data.size() * sizeof(T)) != 0))
         {
+            // Forgotten before the buffer changes: when copying Data fails, the next upload finds nothing to match
+            // and updates the buffer again.
+            Uploaded.clear();
             pContext->UpdateBuffer(Buffer, 0, Data.size() * sizeof(T), Data.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             Uploaded = Data;
         }
@@ -427,6 +431,11 @@ struct RTXPTSceneFrameBuilder::Impl
     std::shared_ptr<const std::vector<RTXPTSceneEffect>> BuiltEffects;
     Uint8                                                BuiltEffectMask         = 0;
     Uint32                                               BuiltDroppedEffectCount = 0;
+    // The records of the entity lights last uploaded (RTXPTSceneFrame::pEntityLightBuffer), on the same devices, and
+    // their mask.
+    UploadBuffer<RTXPTEntityLightData>                            EntityLightRecords;
+    std::shared_ptr<const std::vector<RTXPTSceneEntityLightDesc>> BuiltEntityLights;
+    Uint8                                                         BuiltEntityLightMask = 0;
 
     RTXPTLights                        Lights;
     RTXPTEmissiveTrianglePass          EmissivePass;
@@ -1305,6 +1314,34 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
+    // Uploads the records of the entity lights of Snapshot when they changed.
+    RTXPTErrorCode PrepareEntityLights(IDeviceContext* pContext, const RTXPTSceneSnapshot& Snapshot, bool& BindingsChanged)
+    {
+        if (EntityLightRecords.Buffer && Snapshot.EntityLights == BuiltEntityLights)
+            return RTXPTErrorCode::Ok;
+
+        std::vector<RTXPTEntityLightData> Records;
+        Records.reserve(Snapshot.EntityLights->size());
+        Uint8 EntityLightMask = 0;
+        for (const RTXPTSceneEntityLightDesc& Light : *Snapshot.EntityLights)
+        {
+            RTXPTEntityLightData Record;
+            Record.Position = Light.Position;
+            Record.Radius   = Light.Radius;
+            Record.Color    = Light.Color;
+            Record.Mask     = Light.Mask;
+            Records.push_back(Record);
+            EntityLightMask |= Light.Mask;
+        }
+
+        BuiltEntityLights.reset();
+        if (!EntityLightRecords.Upload(Device, pContext, Records, BindingsChanged))
+            return RTXPTErrorCode::SceneTablesFailed;
+        BuiltEntityLights    = Snapshot.EntityLights;
+        BuiltEntityLightMask = EntityLightMask;
+        return RTXPTErrorCode::Ok;
+    }
+
     bool UploadMaterials(IDeviceContext* pContext, bool& BindingsChanged)
     {
         if (MaterialData.empty())
@@ -1561,6 +1598,9 @@ struct RTXPTSceneFrameBuilder::Impl
             const RTXPTErrorCode EffectCode = PrepareEffects(pContext, *Snapshot, BindingsChanged);
             if (EffectCode != RTXPTErrorCode::Ok)
                 return EffectCode;
+            const RTXPTErrorCode EntityLightCode = PrepareEntityLights(pContext, *Snapshot, BindingsChanged);
+            if (EntityLightCode != RTXPTErrorCode::Ok)
+                return EntityLightCode;
         }
 
         if (!ReserveTextureTable(1u, BindingsChanged) || !UploadMaterials(pContext, BindingsChanged) ||
@@ -1627,6 +1667,9 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pEffectTLAS                 = EffectsSupported ? EffectTLAS.TLAS.RawPtr() : nullptr;
         Frame.pEffectBuffer               = EffectsSupported ? EffectRecords.Buffer.RawPtr() : nullptr;
         Frame.EffectMask                  = EffectsSupported ? BuiltEffectMask : Uint8{0};
+        Frame.pEntityLightBuffer          = EffectsSupported ? EntityLightRecords.Buffer.RawPtr() : nullptr;
+        Frame.EntityLightCount            = EffectsSupported ? static_cast<Uint32>(Snapshot->EntityLights->size()) : 0u;
+        Frame.EntityLightMask             = EffectsSupported ? BuiltEntityLightMask : Uint8{0};
         Frame.pVertexBuffer               = Vertices.Buffer;
         Frame.pSkinnedVertexBuffer        = SkinnedVertices.Buffer;
         Frame.pDirectionBuffer            = Directions.Buffer;
@@ -1656,6 +1699,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Stats.EmissiveTriangleCount         = EmissiveTriangles;
         Stats.EffectCount                   = EffectsSupported ? static_cast<Uint32>(Snapshot->Effects->size()) - BuiltDroppedEffectCount : 0u;
         Stats.DroppedEffectCount            = BuiltDroppedEffectCount;
+        Stats.EntityLightCount              = Frame.EntityLightCount;
         Stats.ValidPreviousRigidInstances   = ValidPreviousRigidInstances;
         Stats.ValidPreviousSkinnedInstances = ValidPreviousSkinnedInstances;
         Stats.InvalidHistoryInstances       = Frame.InvalidHistoryInstances;
@@ -1760,6 +1804,9 @@ struct RTXPTSceneFrameBuilder::Impl
         BuiltEffects.reset();
         BuiltEffectMask         = 0;
         BuiltDroppedEffectCount = 0;
+        EntityLightRecords.Clear();
+        BuiltEntityLights.reset();
+        BuiltEntityLightMask = 0;
         Lights.Reset();
         EmissivePass.Reset();
         EmissivePassTextureCount = 0;
@@ -1836,6 +1883,8 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
     I.EffectTLAS.BindingMode        = HIT_GROUP_BINDING_MODE_USER_DEFINED;
     I.EffectRecords.Name            = "RTXPT effect buffer";
     I.EffectRecords.Minimum         = kMinEffects;
+    I.EntityLightRecords.Name       = "RTXPT entity light buffer";
+    I.EntityLightRecords.Minimum    = kMinEntityLights;
     I.EffectsSupported              = IsRTXPTEffectsSupported(pDevice);
 
     if (!I.CreatePlaceholderTexture())

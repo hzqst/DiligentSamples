@@ -5,32 +5,14 @@
 // that continue them straight through glass (PathFlags::deltaTransmissionPath), see without hitting them. Each segment
 // of such a ray adds the radiance of the effects it crosses before the surface it hits, times the throughput the
 // segment starts with; the effects hide nothing, light nothing and cast no shadow. Ray generation traces them inline
-// in the effect TLAS: Reference adds them to its sample, BuildDenoisingLayers writes them to u_EffectRadiance, which the
+// in the effect TLAS: Reference adds them to its sample, BuildDenoisingLayers adds them to u_EffectRadiance, which the
 // realtime pipeline adds to its HDR after denoising, super resolution and reconstruction. FillDenoisingLayers replays
 // what Build traced from the camera and sees none, nor does SHaRC training.
 
 #include "PathTracer.hlsli"
-
-#ifndef RTXPT_ENABLE_EFFECTS
-#    define RTXPT_ENABLE_EFFECTS 0
-#endif
-
-#if RTXPT_ENABLE_EFFECTS && !RTXPT_SHARC_TRAIN && \
-    (PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE || PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS)
-#    define RTXPT_TRACE_EFFECTS 1
-#else
-#    define RTXPT_TRACE_EFFECTS 0
-#endif
+#include "PathTracerEffectResources.hlsli"
 
 #if RTXPT_TRACE_EFFECTS || defined(__INTELLISENSE__)
-RaytracingAccelerationStructure t_EffectBVH;
-StructuredBuffer<EffectData>    t_EffectData;
-#    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-// The radiance of the effects of each pixel's camera rays, in working units; written for every pixel of a frame whose
-// view sees effects (ptConsts.effectInclusionMask).
-VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_EffectRadiance;
-#    endif
-
 namespace PathTracer
 {
     // A texel with less alpha emits nothing (RTXPTSceneEffectDesc).

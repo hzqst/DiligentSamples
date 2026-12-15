@@ -1404,6 +1404,8 @@ void RTXPTSample::UpdateFrameConstants(double CurrTime)
     PtConsts.denoisingLayersSplitStopThreshold = m_RealtimeUI.DenoisingLayersSplitStopThreshold;
     PtConsts.radianceScale                     = 1.0f;
     PtConsts.effectInclusionMask               = 0u;
+    PtConsts.entityLightInclusionMask          = 0u;
+    PtConsts.entityLightCount                  = 0u;
     PtConsts.denoisingLayersSuppressPrimaryIndirectSpecularK =
         m_RealtimeUI.DenoisingLayersSuppressPrimaryIndirectSpecular ?
         m_RealtimeUI.DenoisingLayersSuppressPrimaryIndirectSpecularK :

@@ -75,6 +75,7 @@ struct RTXPTSceneFrameStats
     // see an effect left out do not reset their history when it shows again.
     Uint32 EffectCount                   = 0;
     Uint32 DroppedEffectCount            = 0;
+    Uint32 EntityLightCount              = 0;
     Uint32 ValidPreviousRigidInstances   = 0;
     Uint32 ValidPreviousSkinnedInstances = 0;
     Uint32 InvalidHistoryInstances       = 0;
@@ -125,6 +126,12 @@ struct RTXPTSceneFrame
     ITopLevelAS* pEffectTLAS   = nullptr;
     IBuffer*     pEffectBuffer = nullptr;
     Uint8        EffectMask    = 0;
+    // The entity lights of the snapshot (RTXPTSceneSnapshot::EntityLights) on the same devices, null on another one:
+    // their records (RTXPTEntityLightData), in their order, their count and the union of their masks. The buffer is
+    // bound even without lights.
+    IBuffer* pEntityLightBuffer = nullptr;
+    Uint32   EntityLightCount   = 0;
+    Uint8    EntityLightMask    = 0;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;

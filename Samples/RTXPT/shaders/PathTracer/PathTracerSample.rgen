@@ -199,8 +199,14 @@ void main()
     uint referenceLoopIterations = 0u;
 #endif
 
-    // The radiance of the effects the pixel's camera rays see, across every branch Build explores.
+    // The radiance of the effects the pixel's camera rays see, across every branch Build explores. Build clears the
+    // pixel's effect radiance first: its hit shaders add the entity lights to it (PathTracerEntityLights.hlsli).
     float3 effectRadiance = float3(0.0, 0.0, 0.0);
+#if RTXPT_TRACE_EFFECTS && PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+    const bool writesEffectRadiance = (g_Const.ptConsts.effectInclusionMask | g_Const.ptConsts.entityLightInclusionMask) != 0u;
+    if (writesEffectRadiance)
+        u_EffectRadiance[pixelPos] = float4(0.0, 0.0, 0.0, 0.0);
+#endif
     while (path.isActive())
     {
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
@@ -220,8 +226,8 @@ void main()
     if (!all(isfinite(effectRadiance)))
         effectRadiance = float3(0.0, 0.0, 0.0);
 #    if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-    if (g_Const.ptConsts.effectInclusionMask != 0u)
-        u_EffectRadiance[pixelPos] = float4(effectRadiance, 0.0);
+    if (writesEffectRadiance)
+        AddEffectRadiance(pixelPos, effectRadiance);
 #    else
     // The effects join the sample, and accumulate with it.
     path.SetL(path.GetL() + float4(effectRadiance, 0.0));

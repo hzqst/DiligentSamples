@@ -83,9 +83,10 @@ struct RTXPTRayTracingDispatch
     // The sun shadow denoiser inputs of RTXPTRenderTargets, required by the realtime variants.
     ITextureView* pSunDirectLightingUAV = nullptr;
     ITextureView* pSunHitDistanceUAV    = nullptr;
-    // The render-size RGBA16F target where BuildDenoisingLayers writes the radiance of the effects its camera rays see,
-    // in working units (ptConsts.radianceScale), when ptConsts.effectInclusionMask is not zero; required by that variant
-    // of a pass compiled with effects.
+    // The render-size RGBA16F target where BuildDenoisingLayers writes the radiance of the effects its camera rays see
+    // and of the entity lights on the surfaces they reach, in working units (ptConsts.radianceScale), when
+    // ptConsts.effectInclusionMask or ptConsts.entityLightInclusionMask is not zero; required by that variant of a pass
+    // compiled with effects.
     ITextureView* pEffectRadianceUAV = nullptr;
 };
 
@@ -152,9 +153,11 @@ struct RTXPTRayTracingBindings
     ITextureView*           pEnvironmentRadianceMapSRV    = nullptr;
     ISampler*               pEnvironmentSampler           = nullptr;
     ISampler*               pEnvironmentImportanceSampler = nullptr;
-    // The effect TLAS and records of the scene frame (RTXPTSceneFrame::pEffectTLAS), for a pass compiled with effects.
-    ITopLevelAS* pEffectTLAS   = nullptr;
-    IBuffer*     pEffectBuffer = nullptr;
+    // The effect TLAS and records of the scene frame (RTXPTSceneFrame::pEffectTLAS), and its entity light records
+    // (RTXPTSceneFrame::pEntityLightBuffer), for a pass compiled with effects.
+    ITopLevelAS* pEffectTLAS        = nullptr;
+    IBuffer*     pEffectBuffer      = nullptr;
+    IBuffer*     pEntityLightBuffer = nullptr;
 };
 
 struct RTXPTRayTracingVariantStats

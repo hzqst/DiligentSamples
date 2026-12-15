@@ -225,9 +225,12 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     PT.maxDenoisingLayerVertexDepth = std::min(PT.bounceCount, kMaxLayerVertexDepth);
     PT.genericTSLineStride          = static_cast<Uint32>(ComputeRTXPTLayerLineStride(Width));
     PT.genericTSPlaneStride         = static_cast<Uint32>(ComputeRTXPTLayerPlaneStride(Width, Height));
-    //A pipeline without the effect radiance target traces no effects.
+    //A pipeline without the effect radiance target traces no effects and lights no surface with entity lights.
     if (!m_EffectRadiance)
-        PT.effectInclusionMask = 0;
+    {
+        PT.effectInclusionMask      = 0;
+        PT.entityLightInclusionMask = 0;
+    }
     //The clamps of the traced radiance use a fixed reference, not the display exposure (RTXPTTraceClampExposure).
     RTXPTToneMappingParameters TraceClamp = ToneParameters;
     TraceClamp.ExposureCompensation       = std::log2(RTXPTTraceClampExposure);
@@ -348,9 +351,10 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     //of its own state. It meters the HDR of the mode before Bloom, and leaves that HDR as the frame's
     //captures publish it.
     const bool bDisplayHDR = m_SuperResolution || bReconstruction;
-    //The effects of the camera rays join the HDR after it has been denoised, upscaled or reconstructed, so that no
-    //history keeps them.
-    if (PT.effectInclusionMask != 0u)
+    //The effects of the camera rays, and the entity lights on the surfaces they reach, join the HDR after it has been
+    //denoised, upscaled or reconstructed, so that no history keeps them.
+    const bool bCompositeEffects = PT.effectInclusionMask != 0u || PT.entityLightInclusionMask != 0u;
+    if (bCompositeEffects)
     {
         ITextureView* HDRUAV  = bDisplayHDR ? m_Targets.GetProcessedOutputColorUAV() : m_Targets.GetOutputColorUAV();
         const auto&   HDRDesc = HDRUAV->GetTexture()->GetDesc();

@@ -101,15 +101,26 @@ namespace PathTracer
         Bridge::ExportSurface(path, surfaceData, path.GetSceneLength(), float3(0.0, 0.0, 0.0));
 #endif
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-        DenoisingLayersHandleHit(path,
-                              rayOrigin,
-                              rayDir,
-                              rayTCurrent,
-                              workingContext,
-                              surfaceData,
-                              volumeAbsorption,
-                              surfaceEmission,
-                              pathStopping);
+        // The throughput that reaches the surface, before its delta lobes split the path.
+        const float3 surfaceThp = path.GetThp();
+        const bool   layerBase  = DenoisingLayersHandleHit(path,
+                                                        rayOrigin,
+                                                        rayDir,
+                                                        rayTCurrent,
+                                                        workingContext,
+                                                        surfaceData,
+                                                        volumeAbsorption,
+                                                        surfaceEmission,
+                                                        pathStopping);
+#    if RTXPT_TRACE_EFFECTS
+        // The base of a layer is the end of a camera path through delta lobes alone (PathTracerEntityLights.hlsli).
+        if (layerBase)
+        {
+            const float3 entityLightRadiance = surfaceThp * EvalEntityLights(surfaceData);
+            if (any(entityLightRadiance > 0.0))
+                AddEffectRadiance(path.GetPixelPos(), entityLightRadiance);
+        }
+#    endif
 #endif
 
         if (pathStopping || !path.isActive())

@@ -332,6 +332,17 @@ namespace PathTracer
                                    ShouldCollectGISecondaryRadiance(path));
         }
 
+#if RTXPT_TRACE_EFFECTS
+        // The entity lights light the surfaces the camera path reaches through delta lobes alone, beside NEE
+        // (PathTracerEntityLights.hlsli).
+        if (path.isDeltaOnlyPath())
+        {
+            const float3 entityLightRadiance = path.GetThp() * EvalEntityLights(surfaceData);
+            if (any(entityLightRadiance > 0.0))
+                AccumulatePathRadiance(workingContext, path, entityLightRadiance, Average(entityLightRadiance), false, false);
+        }
+#endif
+
         const bool pathStopping = path.isTerminatingAtNextBounce();
         Bridge::ExportSurface(path, surfaceData, path.GetSceneLength(), float3(0.0, 0.0, 0.0));
 

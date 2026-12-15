@@ -433,6 +433,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pEnvironmentImportanceSampler = S.Environment.GetImportanceSampler();
         Bindings.pEffectTLAS                   = Frame.pEffectTLAS;
         Bindings.pEffectBuffer                 = Frame.pEffectBuffer;
+        Bindings.pEntityLightBuffer            = Frame.pEntityLightBuffer;
         return Rays.Bind(Context, Bindings);
     }
 
@@ -725,9 +726,9 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         if (BeginCode != RTXPTErrorCode::Ok)
             return BeginCode;
     }
-    //The effects the view sees; none on a device without them. Effects shown for a single frame would otherwise stay in
-    //the accumulation as a ghost, so Reference restarts when they change, the realtime modes, which add them after
-    //their history, never.
+    //The effects the view sees, and the entity lights that light its surfaces; none on a device without them. Effects
+    //shown for a single frame would otherwise stay in the accumulation as a ghost, so Reference restarts when they
+    //change, the realtime modes, which add them after their history, never.
     const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
     //Reference accumulation restarts on any camera/projection, scene content or effect change. The host additionally
@@ -760,6 +761,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.cameraInstanceInclusionMask      = InstanceMasks.Camera;
     PT.worldInstanceInclusionMask       = InstanceMasks.World;
     PT.effectInclusionMask              = EffectMask & Frame.EffectMask;
+    PT.entityLightInclusionMask         = EffectMask & Frame.EntityLightMask;
+    PT.entityLightCount                 = Frame.EntityLightCount;
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;

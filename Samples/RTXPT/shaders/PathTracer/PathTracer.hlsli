@@ -931,6 +931,7 @@ namespace PathTracer
 
 } // namespace PathTracer
 
+#include "PathTracerEntityLights.hlsli"
 #include "PathTracerHandleHit.hlsli"
 
 #endif // __PATH_TRACER_HLSLI__

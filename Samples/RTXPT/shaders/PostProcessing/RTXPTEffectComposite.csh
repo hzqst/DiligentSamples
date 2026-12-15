@@ -15,6 +15,10 @@ cbuffer g_Const
 Texture2D<float4>                          t_InputColor;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_Output;
 
+// The largest finite value of the RGBA16F output (HLF_MAX of PathTracerHelpers.hlsli): dividing by a radiance scale
+// below 1 can carry a bright effect radiance past it.
+static const float kOutputMax = 6.5504e+4;
+
 float3 LoadEffectRadiance(int2 Texel, int2 Size)
 {
     return t_InputColor.Load(int3(clamp(Texel, int2(0, 0), Size - 1), 0)).rgb;
@@ -50,5 +54,5 @@ void main(uint2 Pixel : SV_DispatchThreadID)
     t_InputColor.GetDimensions(InputSize.x, InputSize.y);
     const float3 Radiance = SampleEffectRadiance(Pixel, InputSize, OutputSize);
     const float4 Color    = u_Output[Pixel];
-    u_Output[Pixel]       = float4(Color.rgb + Radiance / g_Frame.ptConsts.radianceScale, Color.a);
+    u_Output[Pixel]       = float4(min(Color.rgb + Radiance / g_Frame.ptConsts.radianceScale, kOutputMax), Color.a);
 }

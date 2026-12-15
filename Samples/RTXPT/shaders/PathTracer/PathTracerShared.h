@@ -120,6 +120,13 @@ struct PathTracerConstants
     PathTracerCameraData camera;
     PathTracerCameraData prevCamera;
 
+    // The entity lights that light the view's surfaces (RTXPTViewInstanceMasks::Effects), 0 for none, and the number of
+    // records of t_EntityLightData.
+    uint entityLightInclusionMask;
+    uint entityLightCount;
+    uint _padding0;
+    uint _padding1;
+
     uint GetActiveDenoisingLayerCount()
     {
 #if defined(RTXPT_ACTIVE_DENOISING_LAYER_COUNT)
@@ -272,6 +279,16 @@ struct EffectData
     float  blendShift;
     float  emissionScale;
     uint   _padding0;
+};
+
+// Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
+// (RTXPTSceneEntityLightDesc), in scene units.
+struct EntityLightData
+{
+    float3 position;
+    float  radius;
+    float3 color;
+    uint   mask;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.
