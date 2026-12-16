@@ -90,14 +90,14 @@ static Bytes MakeTriangleBin()
 // Material order in the glTF; each has a .material.json case of its own.
 enum MaterialCase : Uint32
 {
-    MaterialNoJson = 0, // no .material.json: the glTF material as it is
-    MaterialDDS,        // BaseTexture textures/dds.png, beside which textures/dds.dds exists
-    MaterialPNG,        // BaseTexture textures/png.png without a .dds
-    MaterialMissing,    // BaseTexture textures/missing.png is absent: the glTF binding is kept
-    MaterialCorrupt,    // BaseTexture textures/corrupt.png is not an image, and the glTF material has no texture
+    MaterialNoJson = 0,  // no .material.json: the glTF material as it is
+    MaterialDDS,         // BaseTexture textures/dds.png, beside which textures/dds.dds exists
+    MaterialPNG,         // BaseTexture textures/png.png without a .dds
+    MaterialMissing,     // BaseTexture textures/missing.png is absent: the glTF binding is kept
+    MaterialCorrupt,     // BaseTexture textures/corrupt.png is not an image, and the glTF material has no texture
     MaterialDoubleSided, // doubleSided: true keeps back faces
-    MaterialThinSurface, // transmission without volume: a single-sided thin surface
-    MaterialVolume,      // transmission + positive thickness: a volume boundary
+    MaterialThinSurface, // transmission without volume: a thin surface; the material callback culls its back faces
+    MaterialVolume,      // transmission + positive thickness: a volume boundary; the material callback culls its back faces
     MaterialCount
 };
 constexpr float  BaseColor[]   = {0.5f, 0.25f, 0.125f, 1.0f};
@@ -239,12 +239,21 @@ struct UploadResult
     std::vector<Uint32>         TextureWidths;
 };
 
+// The material callback of the upload: it culls the back faces of the thin surface and the volume, which glTF
+// doubleSided no longer does, so that the test sees which culls the upload keeps.
+static void CullTransmissiveBackFaces(const RTXPTModelAsset&, Uint32 MaterialIndex, MaterialPTData& Data)
+{
+    if (MaterialIndex == MaterialThinSurface || MaterialIndex == MaterialVolume)
+        Data.flags |= kMaterialFlag_CullBackFaces;
+}
+
 static UploadResult LoadAndUpload(IRenderDevice* Device, IDeviceContext* Context, const std::string& Root, const RTXPTSceneLoadOptions& Options)
 {
     RTXPTScene Scene;
     Require(Scene.LoadScene(Device, Context, Root, SceneFile, Options), "scene load");
     RTXPTMaterials Materials;
-    Require(Materials.Upload(Device, Context, Scene.GetSceneGraphData(), Scene.GetAssetsRoot(), Options.FileSource), "material upload");
+    Require(Materials.Upload(Device, Context, Scene.GetSceneGraphData(), Scene.GetAssetsRoot(), Options.FileSource, CullTransmissiveBackFaces),
+            "material upload");
     Require(Materials.GetStats().MaterialCount == MaterialCount, "one material record per glTF material");
 
     UploadResult Result;
@@ -308,13 +317,13 @@ static void TestMaterials(IRenderDevice* Device, IDeviceContext* Context, const 
 
     Require(!HasBaseColorTexture(M[MaterialCorrupt]) && M[MaterialCorrupt].baseColorTextureIndex == 0, "a texture that cannot be decoded leaves the slot to the factors");
 
-    // glTF doubleSided=false (the default) culls back faces; doubleSided=true keeps them.
-    Require((M[MaterialNoJson].flags & kMaterialFlag_CullBackFaces) != 0u, "doubleSided=false culls back faces");
+    // glTF doubleSided culls no back faces, whatever its value (HLND2T#2472 moves the cull to the hardware first).
+    Require((M[MaterialNoJson].flags & kMaterialFlag_CullBackFaces) == 0u, "doubleSided=false keeps back faces");
     Require((M[MaterialDoubleSided].flags & kMaterialFlag_CullBackFaces) == 0u, "doubleSided=true keeps back faces");
 
-    // A single-sided thin surface respects doubleSided and still culls back faces.
+    // The material callback culls the back faces of the thin surface and the volume (CullTransmissiveBackFaces).
     Require((M[MaterialThinSurface].flags & kMaterialFlag_ThinSurface) != 0u, "transmission without volume is a thin surface");
-    Require((M[MaterialThinSurface].flags & kMaterialFlag_CullBackFaces) != 0u, "a single-sided thin surface culls back faces");
+    Require((M[MaterialThinSurface].flags & kMaterialFlag_CullBackFaces) != 0u, "a thin surface keeps the cull of the material callback");
 
     // A volume boundary needs its exit (back) face, so the volume exemption clears CullBackFaces.
     Require((M[MaterialVolume].flags & kMaterialFlag_HasVolume) != 0u, "positive thickness is a volume boundary");
