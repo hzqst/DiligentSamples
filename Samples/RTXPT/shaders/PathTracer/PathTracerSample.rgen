@@ -176,6 +176,7 @@ void main()
     PathState path = PathTracer::EmptyPathInitialize(pixelPos,
                                                      g_Const.ptConsts.camera.PixelConeSpreadAngle);
     PathTracer::SetupPathPrimaryRay(path, primaryRay);
+    PathTracer::InitializeCameraMedium(path);
 
     PathTracer::WorkingContext workingContext = GetWorkingContext();
 #if !RTXPT_SHARC_TRAIN

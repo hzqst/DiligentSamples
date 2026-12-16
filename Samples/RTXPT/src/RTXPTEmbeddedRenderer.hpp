@@ -316,7 +316,11 @@ public:
     //(IsRTXPTEffectsSupported). Reference adds them to its samples and restarts its accumulation when they change
     //(RTXPTSceneSnapshot::GetEffectRevision); the realtime modes add them to their HDR after denoising, super resolution
     //and reconstruction, so they keep no history of them and need no restart.
-    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {});
+    //
+    //pInitialMedia, when not null, lists the medium the camera starts inside, resolved to shader material IDs
+    //(RTXPTInitialMedium), in descending nested priority. A change of the initial medium restarts the history like a
+    //camera change; the interior list holds at most kRTXPTInitialMediumCapacity media.
+    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {}, const RTXPTInitialMedium* pInitialMedia = nullptr, Uint32 InitialMediumCount = 0);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.
     void InvalidateOutput();

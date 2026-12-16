@@ -220,6 +220,21 @@ struct RTXPTSunConstants
 static_assert(sizeof(RTXPTSunConstants) == 48, "RTXPTSunConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTSunConstants, Enabled) == 32, "RTXPTSunConstants Enabled offset must match PathTracer/PathTracerShared.h");
 
+// The medium a view's camera starts inside, already resolved to the shader's material ID (the material table row of
+// SubInstanceData::MaterialID), not the opaque RTXPTMaterialHandle.
+struct RTXPTInitialMedium
+{
+    Uint32 MaterialID     = 0;
+    Uint32 NestedPriority = 0; // Authored priority; 0 means the highest, like InteriorList::handleIntersection.
+};
+
+// Keep in sync with InteriorList::kMaterialBits / kNestedPriorityBits / kMaxNestedPriority in
+// PathTracer/BSDFs/InteriorList.hlsli.
+constexpr Uint32 kRTXPTInitialMediumCapacity = 2; // InteriorList has INTERIOR_LIST_SLOT_COUNT slots.
+constexpr Uint32 kRTXPTMaterialIDBits        = 28;
+constexpr Uint32 kRTXPTMaterialIDMask        = (1u << kRTXPTMaterialIDBits) - 1;
+constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 0 packs to this.
+
 struct SampleConstants
 {
     float4x4             viewProj                  = float4x4::Identity();
@@ -235,8 +250,15 @@ struct SampleConstants
     // The radiance, in scene units, that a camera ray sees where it leaves the scene directly or only through delta
     // lobes, in place of the environment and the sun disk, when w is nonzero. Other rays still see the environment.
     float4 backgroundColor = {};
+
+    // The packed InteriorList slots of the medium the camera starts inside (material ID low 28 bits, nested priority
+    // high 4 bits), ordered by descending nested priority. initialMediumCount is at most kRTXPTInitialMediumCapacity;
+    // empty when zero.
+    Uint32 initialMediumSlots[kRTXPTInitialMediumCapacity] = {};
+    Uint32 initialMediumCount                             = 0;
+    Uint32 _padding                                      = 0;
 };
-static_assert(sizeof(SampleConstants) == 1616, "SampleConstants layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SampleConstants) == 1632, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, view) == 160, "SampleConstants view offset must match PathTracer/PathTracerShared.h");
@@ -246,6 +268,8 @@ static_assert(offsetof(SampleConstants, ptConsts) == 1008, "SampleConstants ptCo
 static_assert(offsetof(SampleConstants, envMap) == 1424, "SampleConstants envMap offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, sun) == 1552, "SampleConstants sun offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, backgroundColor) == 1600, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, initialMediumSlots) == 1616, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, initialMediumCount) == 1624, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants
 {
