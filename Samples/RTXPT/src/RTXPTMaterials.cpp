@@ -162,9 +162,16 @@ RTXPTMaterialUVTransform GetMaterialUVTransform(const GLTF::Material& Material, 
     return {{Matrix._11, Matrix._21, Attribs.UBias, 0}, {Matrix._12, Matrix._22, Attribs.VBias, 0}};
 }
 
-// A glTF volume is a real medium boundary only when it changes the light path: a nonzero thickness, a
-// finite attenuation distance, or a non-white attenuation color. The KHR_materials_volume defaults
-// (thickness 0, infinite distance, white color) still describe a thin-walled surface.
+// KHR_materials_volume: only a positive thickness makes the material a volume boundary; a thickness of
+// 0 is thin-walled and the attenuation parameters are ignored. This is the glTF import rule.
+bool RTXPTMaterialIsVolumeBoundary(const MaterialPTData& Data)
+{
+    return Data.thicknessFactor > 0.0f;
+}
+
+// The .material.json extension is more permissive than the glTF spec: its volume assets (glass, liquid,
+// ice, nested dielectrics) author a finite attenuation distance or a non-white attenuation color without
+// a positive thickness. Any non-default volume parameter therefore marks the material as an active medium.
 bool RTXPTMaterialVolumeIsActive(const MaterialPTData& Data)
 {
     return Data.thicknessFactor > 0.0f ||
@@ -247,7 +254,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         Data.volumeAttenuationColor    = Material.Volume->AttenuationColor;
         Data.volumeAttenuationDistance = std::max(Material.Volume->AttenuationDistance, 0.0f);
 
-        if (RTXPTMaterialVolumeIsActive(Data))
+        if (RTXPTMaterialIsVolumeBoundary(Data))
             Data.flags |= kMaterialFlag_HasVolume;
 
         const int ThicknessTextureId = Material.GetTextureId(GLTF::DefaultThicknessTextureAttribId);
