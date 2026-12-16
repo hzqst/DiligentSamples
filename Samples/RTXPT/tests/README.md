@@ -1990,17 +1990,26 @@ which put the shader's `initialMediumCount` at 1636 (DXIL) or 1648 (SPIR-V), pas
 `FrameConstantsLayoutTest.cpp` compiles the shader header as the path tracer does
 (DXC, HLSL 6.5, row-major matrices, with and without 16-bit types) and compares the
 reflected offset of every `SampleConstants` member, and the buffer size, with the
-host's `offsetof` and `sizeof`. Build it with
+host's `offsetof` and `sizeof`. It also requires the shader to declare
+`initialMediumSlots` as a `uint2` and `initialMediumCount` as a `uint`, which a type
+change of the same size would otherwise slip past. Build it with
 `tests/build_frame_constants_layout_test.bat <DiligentEngine install> <configuration>`
 in a VS 2022 x64 Native Tools prompt, then run, with `WinPixEventRuntime.dll` on
 `PATH` for D3D12:
 
 ```bat
 %TEMP%\FrameConstantsLayoutTest\FrameConstantsLayoutTest.exe D3D12 <engine DLL> <RTXPT shaders> [dxcompiler.dll]
-%TEMP%\FrameConstantsLayoutTest\FrameConstantsLayoutTest.exe Vk <engine DLL> <RTXPT shaders> [dxcompiler.dll]
+%TEMP%\FrameConstantsLayoutTest\FrameConstantsLayoutTest.exe Vk <engine DLL> <RTXPT shaders> [SPIR-V-capable dxcompiler.dll]
 ```
+
+The compiler argument is optional when the default compiler DLL is available
+(`dxcompiler.dll` for D3D12, `spv_dxcompiler.dll` for Vulkan). When Diligent cannot
+load it, it compiles with FXC or GLSLang instead; the test then fails, since it
+checks DXC's packing.
 
 Results (2026-12-16, RelWithDebInfo install): D3D12 and Vulkan pass. With the
 `uint initialMediumSlots[2]` header the test fails on both, reporting
 `initialMediumCount is at 1636 in the shader and at 1624 on the host` (D3D12) and
-`at 1648` (Vulkan).
+`at 1648` (Vulkan). With `float2 initialMediumSlots` it fails on both with
+`initialMediumSlots is not a uint with 2 component(s) in the shader`, and with no
+loadable DX compiler with `the probe compiles with DXC, not a fallback compiler`.

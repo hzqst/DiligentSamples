@@ -15,11 +15,18 @@
 #include "GraphicsAccessories.hpp"
 #include "../src/RTXPTFrameConstants.hpp"
 using namespace Diligent;
-static unsigned                Errors = 0;
+
+// When the DX compiler is not loaded, Diligent compiles with GLSLang (Vulkan) or FXC (D3D12) instead and only warns
+// with this text (ShaderVkImpl.cpp, ShaderD3DBase.cpp). The probe checks DXC's packing, so a fallback fails it.
+static constexpr char s_CompilerFallbackWarning[] = "Using default shader compiler";
+
+static unsigned                Errors           = 0;
+static bool                    CompilerFellBack = false;
 static void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Char* Text, const Char*, const Char*, int)
 {
     if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR) ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING) std::cerr << Text << '\n';
+    if (std::strstr(Text, s_CompilerFallbackWarning) != nullptr) CompilerFellBack = true;
 }
 static void Require(bool OK, const std::string& Text)
 {
@@ -49,6 +56,9 @@ struct ExpectedMember
 {
     const char* Name;
     size_t      Offset;
+    // Nonzero for a member the shader must declare as a uint (1) or a uintN vector of this many components: a float or
+    // a vector of another type in its place would keep every offset and still misread the host's values.
+    Uint32 UintComponents = 0;
 };
 
 // Every member of SampleConstants, in declaration order, at its host offset.
@@ -64,10 +74,20 @@ static constexpr ExpectedMember s_Members[] = {
     {"envMap", offsetof(SampleConstants, envMap)},
     {"sun", offsetof(SampleConstants, sun)},
     {"backgroundColor", offsetof(SampleConstants, backgroundColor)},
-    {"initialMediumSlots", offsetof(SampleConstants, initialMediumSlots)},
-    {"initialMediumCount", offsetof(SampleConstants, initialMediumCount)},
+    {"initialMediumSlots", offsetof(SampleConstants, initialMediumSlots), kRTXPTInitialMediumCapacity},
+    {"initialMediumCount", offsetof(SampleConstants, initialMediumCount), 1},
     {"_padding", offsetof(SampleConstants, _padding)},
 };
+
+// Whether the shader declares Member as a uint (Components 1) or a uintN vector, not an array.
+static bool IsUintOfComponents(const ShaderCodeVariableDesc& Member, Uint32 Components)
+{
+    if (Member.BasicType != SHADER_CODE_BASIC_TYPE_UINT || Member.ArraySize != 0)
+        return false;
+    if (Components == 1)
+        return Member.Class == SHADER_CODE_VARIABLE_CLASS_SCALAR;
+    return Member.Class == SHADER_CODE_VARIABLE_CLASS_VECTOR && Member.NumColumns == Components;
+}
 
 // The reflected members of SampleConstants and the offset they are relative to.
 struct ReflectedMembers
@@ -119,6 +139,7 @@ static void TestLayout(IRenderDevice* pDevice, IShaderSourceInputStreamFactory* 
 
     RefCntAutoPtr<IShader> pShader;
     pDevice->CreateShader(ShaderCI, &pShader);
+    Require(!CompilerFellBack, Variant + ": the probe compiles with DXC, not a fallback compiler (is the DX compiler DLL loadable?)");
     Require(pShader != nullptr, Variant + ": the probe shader compiles");
 
     const ShaderCodeBufferDesc* pBuffer = FindConstantBufferDesc(pShader, s_ConstantBufferName);
@@ -146,12 +167,24 @@ static void TestLayout(IRenderDevice* pDevice, IShaderSourceInputStreamFactory* 
     Require(pBuffer->Size == sizeof(SampleConstants),
             Variant + ": the shader's SampleConstants is " + std::to_string(pBuffer->Size) + " bytes, the host's " +
                 std::to_string(sizeof(SampleConstants)) + Reflected);
+
+    // The types last: only a type change of the same size gets past the offsets and the size.
+    for (Uint32 i = 0; i < Members.Count; ++i)
+    {
+        const ExpectedMember& Expected = s_Members[i];
+        if (Expected.UintComponents != 0)
+            Require(IsUintOfComponents(Members.pMembers[i], Expected.UintComponents),
+                    Variant + ": " + Expected.Name + " is not a uint with " + std::to_string(Expected.UintComponents) +
+                        " component(s) in the shader" + Reflected);
+    }
 }
 
 int main(int argc, char** argv)
 try
 {
     Require(argc == 4 || argc == 5, "FrameConstantsLayoutTest <D3D12|Vk> <engine DLL> <RTXPT shader directory> [DX compiler DLL]");
+    const std::string Backend = argv[1];
+    Require(Backend == "D3D12" || Backend == "Vk", "the backend is D3D12 or Vk, not " + Backend);
     SetDebugMessageCallback(Message);
 
     std::string DLL = argv[2];
@@ -161,7 +194,7 @@ try
     RefCntAutoPtr<IRenderDevice>  Device;
     RefCntAutoPtr<IDeviceContext> Context;
     IEngineFactory*               Factory = nullptr;
-    if (std::string{argv[1]} == "Vk")
+    if (Backend == "Vk")
     {
         auto Get = reinterpret_cast<IEngineFactoryVk* (*)()>(GetProcAddress(Lib, "GetEngineFactoryVk"));
         Require(Get != nullptr, "Vk factory");
@@ -198,7 +231,7 @@ try
     Context->Flush();
     Context->WaitForIdle();
     Require(Errors == 0, "errors were reported");
-    std::cout << "PASS: the shader's SampleConstants matches the host's layout, with and without 16-bit types\n";
+    std::cout << "PASS (" << Backend << "): the shader's SampleConstants matches the host's layout, with and without 16-bit types\n";
     return 0;
 }
 catch (const std::exception& E)

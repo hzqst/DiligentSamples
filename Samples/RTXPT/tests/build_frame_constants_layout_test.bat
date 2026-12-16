@@ -1,9 +1,9 @@
 @echo off
 rem Run in a VS 2022 x64 Native Tools prompt. %1 is a DiligentEngine install directory (the target of its install
-rem build), %2 its configuration, Debug or Release.
+rem build), %2 its configuration, Debug, Release or RelWithDebInfo.
 setlocal
 if "%~2"=="" (
- echo usage: build_frame_constants_layout_test.bat ^<DiligentEngine install directory^> ^<Debug^|Release^>
+ echo usage: build_frame_constants_layout_test.bat ^<DiligentEngine install directory^> ^<Debug^|Release^|RelWithDebInfo^>
  exit /b 1
 )
 set RTXPT_TEST_INSTALL=%~f1
