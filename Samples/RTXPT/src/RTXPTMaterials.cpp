@@ -476,14 +476,6 @@ bool RTXPTMaterialIsExcludedFromNEE(const RTXPTMaterialExtension* pExtension)
     return pExtension != nullptr && pExtension->Loaded && pExtension->ExcludeFromNEE;
 }
 
-bool RTXPTMaterialNeedsAnyHit(const GLTF::Material&         Material,
-                              const RTXPTMaterialExtension* pExtension,
-                              bool                          HasBaseColorTexture)
-{
-    return RTXPTMaterialIsAlphaTested(Material, pExtension, HasBaseColorTexture) ||
-        RTXPTMaterialIsExcludedFromNEE(pExtension);
-}
-
 bool RTXPTMaterialIsEmissiveAreaLight(const GLTF::Material&         Material,
                                       const RTXPTMaterialExtension* pExtension)
 {

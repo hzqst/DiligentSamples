@@ -128,13 +128,13 @@ try
     Require(!RTXPTMaterialIsAlphaTested(Classification, nullptr, false), "Missing texture disables alpha test");
     Extension.Loaded = true;
     Require(!RTXPTMaterialIsAlphaTested(Classification, &Extension, true), "Authored extension overrides glTF MASK");
-    Classification.Attribs.AlphaMode = GLTF::Material::ALPHA_MODE_BLEND;
-    Require(!RTXPTMaterialNeedsAnyHit(Classification, nullptr, true), "BLEND alone is opaque to traversal");
     Extension.EnableAlphaTesting = true;
-    Require(RTXPTMaterialNeedsAnyHit(Classification, &Extension, true), "Explicit alpha-test override");
+    Require(RTXPTMaterialIsAlphaTested(Classification, &Extension, true), "The extension's alpha-test override applies");
     Extension.EnableAlphaTesting = false;
     Extension.ExcludeFromNEE     = true;
-    Require(RTXPTMaterialNeedsAnyHit(Classification, &Extension, false), "ExcludeFromNEE needs non-opaque geometry without textures");
+    Require(RTXPTMaterialIsExcludedFromNEE(&Extension), "The extension excludes the material from NEE");
+    Extension.ExcludeFromNEE = false;
+    Require(!RTXPTMaterialIsExcludedFromNEE(&Extension), "The default keeps the material in NEE");
     HMODULE Library = LoadLibraryA(Argv[1]);
     Require(Library != nullptr, "Cannot load engine");
     RefCntAutoPtr<IRenderDevice>  Device;
