@@ -18,6 +18,7 @@
 #include "../../../../DiligentCore/Graphics/GraphicsAccessories/interface/GraphicsAccessories.hpp"
 #include "../src/RTXPTShaderSource.hpp"
 #include "../src/RTXPTSuperResolutionInputs.hpp"
+#include "DXCompilerFallback.hpp"
 
 using namespace Diligent;
 
@@ -27,7 +28,7 @@ std::atomic<Uint32> ValidationErrors{0};
 
 void DILIGENT_CALL_TYPE TestMessageCallback(DEBUG_MESSAGE_SEVERITY Severity, const Char* Message, const Char*, const Char*, int)
 {
-    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR)
+    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR || IsDXCompilerFallbackMessage(Message))
         ++ValidationErrors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
         std::cerr << (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR ? "ERROR: " : "Warning: ") << Message << '\n';

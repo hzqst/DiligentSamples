@@ -7,6 +7,16 @@ policy and the regression commands.
 Per-layer NRD distance collection, Prepare GPU regression and debug views are
 documented in [NRD_HIT_DISTANCE.md](NRD_HIT_DISTANCE.md).
 
+## DX compiler
+
+The GPU tests ask Diligent for DXC, as the path tracer does. When the DX compiler
+cannot be loaded, Diligent compiles with FXC (D3D12) or GLSLang (Vulkan) instead and
+only warns `... Using default shader compiler`. The message callbacks of the tests
+count that warning as an error (`DXCompilerFallback.hpp`), so a test fails instead of
+passing on another compiler. D3D12 loads `dxcompiler.dll` and Vulkan
+`spv_dxcompiler.dll` from the DLL search path, unless the test takes a compiler DLL
+argument; for Vulkan that DLL must be SPIR-V-capable.
+
 ## Shared pipeline instance resource regression
 
 On Windows, build the opt-in `RTXPTInstanceResourceBindingTest` target in a Debug

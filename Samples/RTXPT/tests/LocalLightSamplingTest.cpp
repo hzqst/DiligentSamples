@@ -17,6 +17,7 @@
 #include "../../../../DiligentCore/Common/interface/RefCntAutoPtr.hpp"
 #include "../src/RTXPTFrameConstants.hpp"
 #include "../src/RTXPTLightPacking.hpp"
+#include "DXCompilerFallback.hpp"
 
 using namespace Diligent;
 using uint     = Uint32;
@@ -29,7 +30,7 @@ namespace
 std::atomic<unsigned>   Errors{0};
 void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Char* Text, const Char*, const Char*, int)
 {
-    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR)
+    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR || IsDXCompilerFallbackMessage(Text))
         ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
         std::cerr << Text << '\n';

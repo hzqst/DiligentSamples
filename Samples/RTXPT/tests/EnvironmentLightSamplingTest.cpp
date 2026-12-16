@@ -18,6 +18,7 @@
 #include "../src/RTXPTEnvCubeBakeConstants.hpp"
 #include "Float16.hpp"
 #include "ShaderMacroHelper.hpp"
+#include "DXCompilerFallback.hpp"
 using namespace Diligent;
 using uint     = Uint32;
 using float3x4 = std::array<float4, 3>;
@@ -28,7 +29,7 @@ namespace
 std::atomic<unsigned>   Errors{0};
 void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Char* Text, const Char*, const Char*, int)
 {
-    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR) ++Errors;
+    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR || IsDXCompilerFallbackMessage(Text)) ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING) std::cerr << Text << '\n';
 }
 void Require(bool Condition, const char* Text)

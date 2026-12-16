@@ -14,11 +14,8 @@
 #include "../../../../DiligentCore/Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
 #include "GraphicsAccessories.hpp"
 #include "../src/RTXPTFrameConstants.hpp"
+#include "DXCompilerFallback.hpp"
 using namespace Diligent;
-
-// When the DX compiler is not loaded, Diligent compiles with GLSLang (Vulkan) or FXC (D3D12) instead and only warns
-// with this text (ShaderVkImpl.cpp, ShaderD3DBase.cpp). The probe checks DXC's packing, so a fallback fails it.
-static constexpr char s_CompilerFallbackWarning[] = "Using default shader compiler";
 
 static unsigned                Errors           = 0;
 static bool                    CompilerFellBack = false;
@@ -26,7 +23,7 @@ static void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Ch
 {
     if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR) ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING) std::cerr << Text << '\n';
-    if (std::strstr(Text, s_CompilerFallbackWarning) != nullptr) CompilerFellBack = true;
+    if (IsDXCompilerFallbackMessage(Text)) CompilerFellBack = true;
 }
 static void Require(bool OK, const std::string& Text)
 {
