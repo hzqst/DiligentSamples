@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,12 @@ namespace Diligent
 struct RTXPTSceneGraphData;
 struct RTXPTModelAsset;
 struct RTXPTMaterialExtension;
+
+// Invoked for every imported material after the glTF data and .material.json overrides are applied, so the
+// caller can adjust MaterialPTData (for example, set kMaterialFlag_ExcludeFromNEE on water surfaces) before
+// the material buffer and BLAS/any-hit attributes are built. Asset is the model the material belongs to and
+// MaterialIndex is the material's index within that model.
+using RTXPTMaterialDataCallback = std::function<void(const RTXPTModelAsset& Asset, Uint32 MaterialIndex, MaterialPTData& Data)>;
 
 // A material is alpha tested only when it uses ALPHA_MODE_MASK and actually has a base-color texture to
 // sample the alpha from. This compatibility overload preserves the single-GLTF path behavior.
@@ -94,7 +101,8 @@ public:
                 IDeviceContext*            pContext,
                 const RTXPTSceneGraphData& SceneData,
                 const std::string&         AssetsRoot,
-                const RTXPTFileSource&     FileSource = {});
+                const RTXPTFileSource&     FileSource          = {},
+                RTXPTMaterialDataCallback  AdjustMaterialData = {});
 
     const RTXPTMaterialStats& GetStats() const { return m_Stats; }
     IBuffer*                  GetMaterialBuffer() const { return m_MaterialBuffer; }
