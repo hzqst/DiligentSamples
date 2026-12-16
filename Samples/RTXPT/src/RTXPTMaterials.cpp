@@ -270,6 +270,12 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
     if ((Data.flags & kMaterialFlag_HasTransmission) != 0u && (Data.flags & kMaterialFlag_HasVolume) == 0u)
         Data.flags |= kMaterialFlag_ThinSurface;
 
+    // glTF doubleSided=false culls back faces. Volume boundaries are the exception: their far
+    // side is a back face that must stay hittable, so Upload reopens them after the
+    // .material.json override and the material callback have run.
+    if (!Material.DoubleSided)
+        Data.flags |= kMaterialFlag_CullBackFaces;
+
     if (RTXPTMaterialIsAlphaTested(Material) && (Data.flags & kMaterialFlag_HasBaseColorTexture) != 0u)
         Data.flags |= kMaterialFlag_AlphaTested;
 
@@ -721,6 +727,12 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
 
             if (AdjustMaterialData)
                 AdjustMaterialData(Asset, MatIdx, Data);
+
+            // A dielectric volume boundary needs both its entry and exit faces; the exit surface
+            // is a back face, so never cull it, regardless of the glTF doubleSided flag, the
+            // .material.json override or the material callback.
+            if ((Data.flags & kMaterialFlag_HasVolume) != 0u)
+                Data.flags &= ~kMaterialFlag_CullBackFaces;
 
             // Match MaterialsBaker::UpdateSubInstanceData's packed UNORM8 cutoff.
             Data.alphaCutoff = RTXPTQuantizeAlphaCutoff(Data.alphaCutoff);
