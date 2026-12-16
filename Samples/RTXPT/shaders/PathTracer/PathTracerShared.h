@@ -124,7 +124,9 @@ struct PathTracerConstants
     // records of t_EntityLightData.
     uint entityLightInclusionMask;
     uint entityLightCount;
-    uint _padding0;
+    // The TLAS instance mask of the shadow rays of the entity lights whose owner casts no shadows, leaving any surface
+    // but a view model (RTXPTViewInstanceMasks::EntityLightOwner), 0 for none.
+    uint entityLightOwnerInclusionMask;
     uint _padding1;
 
     uint GetActiveDenoisingLayerCount()
@@ -282,20 +284,29 @@ struct EffectData
 };
 
 // The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as
-// RTXPTEntityLightFalloff::Windowed rather than Clamped. Keep in sync with Diligent::kEntityLightFlag_NoShadows and
-// Diligent::kEntityLightFlag_WindowedFalloff in RTXPTEffectData.hpp.
-static const uint kEntityLightFlagNoShadows       = 0x100u;
-static const uint kEntityLightFlagWindowedFalloff = 0x200u;
+// RTXPTEntityLightFalloff::Windowed rather than Clamped; the light is a RTXPTEntityLightShape::Spot; its owner casts no
+// shadows of it (RTXPTSceneEntityLightDesc::OwnerCastsShadows). Keep in sync with Diligent::kEntityLightFlag_NoShadows,
+// Diligent::kEntityLightFlag_WindowedFalloff, Diligent::kEntityLightFlag_Spot and
+// Diligent::kEntityLightFlag_OwnerCastsNoShadows in RTXPTEffectData.hpp.
+static const uint kEntityLightFlagNoShadows           = 0x100u;
+static const uint kEntityLightFlagWindowedFalloff     = 0x200u;
+static const uint kEntityLightFlagSpot                = 0x400u;
+static const uint kEntityLightFlagOwnerCastsNoShadows = 0x800u;
 
 // Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
 // (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits of maskAndFlags, its kEntityLightFlag* bits
-// above.
+// above, and, for a Spot light, its cone: the direction it shines in (UnpackLightDirection), the cosine of its outer
+// cone, how much greater the cosine of its inner cone is, and its range.
 struct EntityLightData
 {
     float3 position;
     float  radius;
     float3 color;
     uint   maskAndFlags;
+    uint   spotAxis;
+    float  spotCosOuterCone;
+    float  spotCosConeSoftness;
+    float  spotRange;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.

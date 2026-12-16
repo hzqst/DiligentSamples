@@ -89,11 +89,15 @@ constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 // World the mask of the rays leaving any other surface. Neither may be zero. Effects is the mask of the effects the
 // view sees (RTXPTSceneEffectDesc::Mask), 0 for none: its camera rays, and the rays that continue them straight
 // through glass (delta transmission), see the effects in front of the first surface they hit; no other ray sees them.
+// EntityLightOwner, 0 for none, replaces World for the shadow rays of the entity lights whose owner casts no shadows
+// (RTXPTSceneEntityLightDesc::OwnerCastsShadows): the host leaves the instances of that owner out of it. From a view
+// model those rays also include the bits of Camera that World lacks. Without it the lights shadow as the others.
 struct RTXPTViewInstanceMasks
 {
-    Uint8 Camera  = kRTXPTDefaultInstanceMask;
-    Uint8 World   = kRTXPTDefaultInstanceMask;
-    Uint8 Effects = 0;
+    Uint8 Camera           = kRTXPTDefaultInstanceMask;
+    Uint8 World            = kRTXPTDefaultInstanceMask;
+    Uint8 Effects          = 0;
+    Uint8 EntityLightOwner = 0;
 };
 
 // The light sampling techniques of PathTracerConstants::NEEType and RTXPTLightsBakerSettings::ImportanceSamplingType.
@@ -161,10 +165,10 @@ struct PathTracerConstants
     PathTracerCameraData camera     = {};
     PathTracerCameraData prevCamera = {};
 
-    Uint32 entityLightInclusionMask = 0; // The entity lights that light the view's surfaces (RTXPTViewInstanceMasks::Effects).
-    Uint32 entityLightCount         = 0;
-    Uint32 _padding0                = 0;
-    Uint32 _padding1                = 0;
+    Uint32 entityLightInclusionMask      = 0; // The entity lights that light the view's surfaces (RTXPTViewInstanceMasks::Effects).
+    Uint32 entityLightCount              = 0;
+    Uint32 entityLightOwnerInclusionMask = 0; // RTXPTViewInstanceMasks::EntityLightOwner.
+    Uint32 _padding1                     = 0;
 };
 static_assert(sizeof(PathTracerConstants) == 416, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, sampleBaseIndex) == 8, "PathTracerConstants sampleBaseIndex offset must match PathTracer/PathTracerShared.h");
@@ -181,6 +185,7 @@ static_assert(offsetof(PathTracerConstants, worldInstanceInclusionMask) == 172, 
 static_assert(offsetof(PathTracerConstants, camera) == 176, "PathTracerConstants camera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConstants prevCamera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, entityLightInclusionMask) == 400, "PathTracerConstants entityLightInclusionMask offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, entityLightOwnerInclusionMask) == 408, "PathTracerConstants entityLightOwnerInclusionMask offset must match PathTracer/PathTracerShared.h");
 
 struct RTXPTEnvMapConstants
 {

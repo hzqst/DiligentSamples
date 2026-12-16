@@ -102,6 +102,14 @@ bool IsInDirectionalLightDisk(AnalyticLightData light, float3 axis, float3 direc
     return 0.5 * dot(offset, offset) <= GetDirectionalLightOneMinusCosRadius(light);
 }
 
+// The share of a spot light's intensity in a direction at cosTheta to its axis: smoothstep from the cosine of its outer
+// cone over cosSoftness, how much greater the cosine of its inner cone is, or a hard edge at its outer cone where
+// cosSoftness is 0.
+float EvalSpotConeFalloff(float cosOuterCone, float cosSoftness, float cosTheta)
+{
+    return cosSoftness > 0.0 ? smoothstep(cosOuterCone, cosOuterCone + cosSoftness, cosTheta) : (cosTheta >= cosOuterCone ? 1.0 : 0.0);
+}
+
 float EvalSpotFalloff(AnalyticLightData light, float3 dirToLight)
 {
     if (light.shaping.x < -0.5)
@@ -111,9 +119,7 @@ float EvalSpotFalloff(AnalyticLightData light, float3 dirToLight)
     if (!tryNormalize(light.directionRange.xyz, lightDir))
         return 0.0;
 
-    const float cosTheta = dot(lightDir, -dirToLight);
-    return light.shaping.y > 0.0 ? smoothstep(light.shaping.x, light.shaping.x + light.shaping.y, cosTheta) :
-                                  (cosTheta >= light.shaping.x ? 1.0 : 0.0);
+    return EvalSpotConeFalloff(light.shaping.x, light.shaping.y, dot(lightDir, -dirToLight));
 }
 
 LightSample SampleSphereLight(AnalyticLightData light, float2 random, float3 surfacePos)

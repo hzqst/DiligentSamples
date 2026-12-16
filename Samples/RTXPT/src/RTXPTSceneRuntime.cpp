@@ -1035,6 +1035,17 @@ RTXPTSceneResult RTXPTSceneRuntime::SetEffects(const RTXPTSceneEffectDesc* pEffe
     });
 }
 
+// Whether the cone of Desc, a Spot entity light, is valid (see RTXPTSceneEntityLightDesc).
+static bool IsEntityLightSpotValid(const RTXPTSceneEntityLightDesc& Desc)
+{
+    const bool bDirectionFinite = IsFinite(Desc.Direction.x) && IsFinite(Desc.Direction.y) && IsFinite(Desc.Direction.z);
+    const bool bDirectionValid  = bDirectionFinite && Desc.Direction != float3{0, 0, 0};
+    const bool bConeValid       = IsFinite(Desc.CosOuterCone) && IsFinite(Desc.CosInnerCone) && Desc.CosOuterCone >= -1.0f &&
+        Desc.CosOuterCone <= Desc.CosInnerCone && Desc.CosInnerCone <= 1.0f;
+    const bool bRangeValid = IsFinite(Desc.Range) && Desc.Range > 0.0f;
+    return bDirectionValid && bConeValid && bRangeValid;
+}
+
 bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc)
 {
     const bool bPositionValid = IsFinite(Desc.Position.x) && IsFinite(Desc.Position.y) && IsFinite(Desc.Position.z);
@@ -1042,14 +1053,23 @@ bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc)
     const bool bColorValid    = IsFinite(Desc.Color.x) && IsFinite(Desc.Color.y) && IsFinite(Desc.Color.z) &&
         Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
     const bool bFalloffValid = Desc.Falloff == RTXPTEntityLightFalloff::Clamped || Desc.Falloff == RTXPTEntityLightFalloff::Windowed;
-    return bPositionValid && bRadiusValid && bColorValid && bFalloffValid && Desc.Mask != 0;
+    const bool bShapeValid   = Desc.Shape == RTXPTEntityLightShape::Point || (Desc.Shape == RTXPTEntityLightShape::Spot && IsEntityLightSpotValid(Desc));
+    return bPositionValid && bRadiusValid && bColorValid && bFalloffValid && bShapeValid && Desc.Mask != 0;
+}
+
+// Whether Current and New light the same directions (see RTXPTEntityLightShape): the cone matters to Spot lights alone.
+static bool IsSameEntityLightShape(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
+{
+    const bool bSameCone = Current.Direction == New.Direction && Current.CosOuterCone == New.CosOuterCone && Current.CosInnerCone == New.CosInnerCone &&
+        Current.Range == New.Range;
+    return Current.Shape == New.Shape && (Current.Shape != RTXPTEntityLightShape::Spot || bSameCone);
 }
 
 // Whether a view sees the same light from Current as from New: the masks may differ in the bits of other views.
 static bool IsSameEntityLight(const RTXPTSceneEntityLightDesc& Current, const RTXPTSceneEntityLightDesc& New)
 {
     return Current.Position == New.Position && Current.Radius == New.Radius && Current.Color == New.Color && Current.CastShadows == New.CastShadows &&
-        Current.Falloff == New.Falloff;
+        Current.OwnerCastsShadows == New.OwnerCastsShadows && Current.Falloff == New.Falloff && IsSameEntityLightShape(Current, New);
 }
 
 // Whether Current and New are the same light seen by the same views.

@@ -728,6 +728,17 @@ static RTXPTSceneEntityLightDesc MakeEntityLight(Uint8 Mask, float X = 0)
     return Desc;
 }
 
+// Light made a spot light shining along +X: full within 18.2 degrees of its axis, none beyond 25.8, out to 100 units.
+static RTXPTSceneEntityLightDesc MakeSpotEntityLight(RTXPTSceneEntityLightDesc Light)
+{
+    Light.Shape        = RTXPTEntityLightShape::Spot;
+    Light.Direction    = float3{1, 0, 0};
+    Light.CosOuterCone = 0.9f;
+    Light.CosInnerCone = 0.95f;
+    Light.Range        = 100;
+    return Light;
+}
+
 // Entity lights are set within an update and validated; rejected lights leave the lights and their revisions as they
 // were.
 static void TestEntityLightValidation()
@@ -764,6 +775,22 @@ static void TestEntityLightValidation()
     RequireInvalid(Modified([](auto& Light) { Light.Mask = 0; }), "a light no view sees");
     const auto UnknownFalloff = static_cast<RTXPTEntityLightFalloff>(static_cast<Uint32>(RTXPTEntityLightFalloff::Windowed) + 1);
     RequireInvalid(Modified([UnknownFalloff](auto& Light) { Light.Falloff = UnknownFalloff; }), "a light of an unknown falloff");
+    const auto Spot = [&Modified](auto Modify) {
+        return Modified([Modify](auto& Light) {
+            Light = MakeSpotEntityLight(Light);
+            Modify(Light);
+        });
+    };
+    const auto UnknownShape = static_cast<RTXPTEntityLightShape>(static_cast<Uint32>(RTXPTEntityLightShape::Spot) + 1);
+    RequireInvalid(Spot([UnknownShape](auto& Light) { Light.Shape = UnknownShape; }), "a light of an unknown shape");
+    RequireInvalid(Spot([](auto& Light) { Light.Direction = float3{0, 0, 0}; }), "a spot light without a direction");
+    RequireInvalid(Spot([NaN](auto& Light) { Light.Direction = float3{1, NaN, 0}; }), "a spot light with a non-finite direction");
+    RequireInvalid(Spot([](auto& Light) { Light.CosOuterCone = 0.96f; }), "a spot light whose outer cone lies inside its inner cone");
+    RequireInvalid(Spot([](auto& Light) { Light.CosOuterCone = -1.5f; }), "a spot light whose outer cone cosine is below -1");
+    RequireInvalid(Spot([](auto& Light) { Light.CosInnerCone = 1.5f; }), "a spot light whose inner cone cosine is above 1");
+    RequireInvalid(Spot([NaN](auto& Light) { Light.CosInnerCone = NaN; }), "a spot light with a non-finite cone");
+    RequireInvalid(Spot([](auto& Light) { Light.Range = 0; }), "a spot light without range");
+    RequireInvalid(Spot([Infinity](auto& Light) { Light.Range = Infinity; }), "a spot light with a non-finite range");
     const std::vector<RTXPTSceneEntityLightDesc> TooMany(kRTXPTMaxSceneEntityLights + 1, Main);
     RequireResult(RTXPTSceneResult::LimitExceeded, Runtime.SetEntityLights(TooMany.data(), static_cast<Uint32>(TooMany.size())),
                   "more entity lights than a scene holds");
@@ -775,6 +802,18 @@ static void TestEntityLightValidation()
     Require(IsRTXPTSceneEntityLightValid(Modified([](auto& Light) { Light.Color = float3{0, 0, 0}; })), "a black light is valid");
     Require(IsRTXPTSceneEntityLightValid(Modified([](auto& Light) { Light.Falloff = RTXPTEntityLightFalloff::Windowed; })),
             "a windowed light is valid");
+    Require(IsRTXPTSceneEntityLightValid(MakeSpotEntityLight(Main)), "a spot light is valid");
+    Require(IsRTXPTSceneEntityLightValid(Spot([](auto& Light) { Light.CosOuterCone = Light.CosInnerCone; })), "a hard-edged spot light is valid");
+    const RTXPTSceneEntityLightDesc WholeSphere = Spot([](auto& Light) {
+        Light.CosOuterCone = -1;
+        Light.CosInnerCone = 1;
+    });
+    Require(IsRTXPTSceneEntityLightValid(WholeSphere), "a spot light over the whole sphere is valid");
+    const RTXPTSceneEntityLightDesc PointWithoutCone = Modified([NaN](auto& Light) {
+        Light.Direction = float3{NaN, 0, 0};
+        Light.Range     = 0;
+    });
+    Require(IsRTXPTSceneEntityLightValid(PointWithoutCone), "a point light ignores the cone");
 }
 
 // Entity lights are versioned per mask bit like the effects: a bit advances only when the lights that have it change,
@@ -857,15 +896,56 @@ static void TestEntityLightRevisions()
     const RTXPTSceneSnapshotPtr ShadowsBack = Commit(&Remasked, 1, "the light casts shadows again");
     RequireChanges(NoShadows, ShadowsBack, true, false, "turning the shadows back on");
 
+    // A light whose owner stops casting shadows lights the owner's surfaces: each view seeing it advances.
+    RTXPTSceneEntityLightDesc OwnerShadowless  = Remasked;
+    OwnerShadowless.OwnerCastsShadows          = false;
+    const RTXPTSceneSnapshotPtr NoOwnerShadows = Commit(&OwnerShadowless, 1, "the light's owner stops casting shadows");
+    RequireChanges(ShadowsBack, NoOwnerShadows, true, false, "turning the owner's shadows off");
+    Require(NoOwnerShadows->GetEffectRevision(PortalBit) != ShadowsBack->GetEffectRevision(PortalBit),
+            "the third view's revision advances with the owner's shadows");
+    Require(Commit(&OwnerShadowless, 1, "the same light without its owner's shadows")->EffectRevisions == NoOwnerShadows->EffectRevisions,
+            "an unchanged light without its owner's shadows changes no revision");
+    const RTXPTSceneSnapshotPtr OwnerShadowsBack = Commit(&Remasked, 1, "the light's owner casts shadows again");
+    RequireChanges(NoOwnerShadows, OwnerShadowsBack, true, false, "turning the owner's shadows back on");
+
     // A light whose falloff changes lights the surfaces differently: each view seeing it advances.
     RTXPTSceneEntityLightDesc WindowedLight     = Remasked;
     WindowedLight.Falloff                       = RTXPTEntityLightFalloff::Windowed;
     const RTXPTSceneSnapshotPtr WindowedFalloff = Commit(&WindowedLight, 1, "the light falls off within its radius");
-    RequireChanges(ShadowsBack, WindowedFalloff, true, false, "changing the falloff");
-    Require(WindowedFalloff->GetEffectRevision(PortalBit) != ShadowsBack->GetEffectRevision(PortalBit), "the third view's revision advances with the falloff");
+    RequireChanges(OwnerShadowsBack, WindowedFalloff, true, false, "changing the falloff");
+    Require(WindowedFalloff->GetEffectRevision(PortalBit) != OwnerShadowsBack->GetEffectRevision(PortalBit), "the third view's revision advances with the falloff");
     Require(Commit(&WindowedLight, 1, "the same windowed light")->EffectRevisions == WindowedFalloff->EffectRevisions, "an unchanged windowed light changes no revision");
     const RTXPTSceneSnapshotPtr ClampedBack = Commit(&Remasked, 1, "the light is clamped again");
     RequireChanges(WindowedFalloff, ClampedBack, true, false, "changing the falloff back");
+
+    // A light that becomes a spot light, or whose cone changes, lights other directions: each view seeing it advances.
+    const RTXPTSceneEntityLightDesc SpotLight = MakeSpotEntityLight(Remasked);
+    const RTXPTSceneSnapshotPtr     SpotShape = Commit(&SpotLight, 1, "the light becomes a spot light");
+    RequireChanges(ClampedBack, SpotShape, true, false, "changing the shape");
+    Require(SpotShape->GetEffectRevision(PortalBit) != ClampedBack->GetEffectRevision(PortalBit), "the third view's revision advances with the shape");
+    Require(Commit(&SpotLight, 1, "the same spot light")->EffectRevisions == SpotShape->EffectRevisions, "an unchanged spot light changes no revision");
+    using ModifyLight               = void (*)(RTXPTSceneEntityLightDesc&);
+    const ModifyLight ConeChanges[] = {
+        [](RTXPTSceneEntityLightDesc& Light) { Light.Direction = float3{0, 1, 0}; },
+        [](RTXPTSceneEntityLightDesc& Light) { Light.CosOuterCone = 0.8f; },
+        [](RTXPTSceneEntityLightDesc& Light) { Light.CosInnerCone = 0.99f; },
+        [](RTXPTSceneEntityLightDesc& Light) { Light.Range = 50; },
+    };
+    RTXPTSceneSnapshotPtr Before = SpotShape;
+    for (const ModifyLight Modify : ConeChanges)
+    {
+        RTXPTSceneEntityLightDesc Changed = SpotLight;
+        Modify(Changed);
+        const RTXPTSceneSnapshotPtr After = Commit(&Changed, 1, "the spot light's cone changes");
+        RequireChanges(Before, After, true, false, "changing the cone");
+        Before = Commit(&SpotLight, 1, "the spot light's cone changes back");
+    }
+    const RTXPTSceneSnapshotPtr PointBack = Commit(&Remasked, 1, "the light is a point light again");
+    RequireChanges(Before, PointBack, true, false, "changing the shape back");
+    RTXPTSceneEntityLightDesc IgnoredCone = SpotLight;
+    IgnoredCone.Shape                     = RTXPTEntityLightShape::Point;
+    Require(Commit(&IgnoredCone, 1, "a point light with a cone")->EffectRevisions == PointBack->EffectRevisions,
+            "the cone of a point light changes no revision");
 
     // Effects and entity lights advance the same bits; each advances a bit alone or both together.
     const auto CommitBoth = [&](const RTXPTSceneEffectDesc* pEffects, Uint32 EffectCount, const RTXPTSceneEntityLightDesc* pLights,
@@ -879,7 +959,7 @@ static void TestEntityLightRevisions()
     };
     const RTXPTSceneEffectDesc  Effect     = MakeEffect(Material, MainBit);
     const RTXPTSceneSnapshotPtr WithEffect = CommitBoth(&Effect, 1, Moved, 2, "an effect joins the main view's light");
-    RequireChanges(ClampedBack, WithEffect, true, true, "adding an effect and changing the lights");
+    RequireChanges(PointBack, WithEffect, true, true, "adding an effect and changing the lights");
 
     const RTXPTSceneSnapshotPtr Steady = CommitBoth(&Effect, 1, Moved, 2, "the same effect and lights");
     Require(Steady->EffectRevisions == WithEffect->EffectRevisions, "an unchanged effect and lights change no revision");
