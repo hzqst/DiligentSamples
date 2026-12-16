@@ -78,10 +78,6 @@ inline float                  RTXPTQuantizeAlphaCutoff(float AlphaCutoff)
 {
     return static_cast<float>(static_cast<Uint32>(std::clamp(AlphaCutoff, 0.0f, 1.0f) * 255.0f + 0.5f)) / 255.0f;
 }
-bool RTXPTMaterialNeedsAnyHit(const GLTF::Material&         Material,
-                              const RTXPTMaterialExtension* pExtension,
-                              bool                          HasBaseColorTexture);
-
 struct RTXPTMaterialStats
 {
     Uint32 MaterialCount = 0;
