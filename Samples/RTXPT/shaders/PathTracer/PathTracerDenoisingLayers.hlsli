@@ -18,6 +18,16 @@ namespace PathTracer
             all(current[2] == previous[2]) && all(current[3] == previous[3]);
     }
 
+    // Stores the interior list of a path whose layer Build stores, hit or miss, when it is layer 0: Fill replays only
+    // the ray to that layer inside these media (FirstHitFromVBuffer), and traces the rays after it itself.
+    inline void StoreDenoisingLayerInteriorList(const PathState path, const WorkingContext workingContext)
+    {
+#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
+        if (path.getDenoisingLayerIndex() == 0u)
+            workingContext.DenoisingLayers.StoreBaseInteriorList(path.GetPixelPos(), path.interiorList.slots);
+#endif
+    }
+
     inline PathState SplitDeltaPath(const PathState oldPath,
                                     const float3 rayDir,
                                     const SurfaceData surfaceData,
@@ -258,11 +268,7 @@ namespace PathTracer
                                                          path.flagsAndVertexIndex,
                                                          path.packedCounters,
                                                          float4(previousVirtualPos, historyValid ? 1.0 : 0.0));
-#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
-            // Fill replays only the ray to the surface of layer 0, and traces the rays after it itself.
-            if (currentSPIndex == 0u)
-                workingContext.DenoisingLayers.StoreBaseInteriorList(pixelPos, path.interiorList.slots);
-#endif
+            StoreDenoisingLayerInteriorList(path, workingContext);
 
             if (isDominant)
             {
@@ -382,6 +388,7 @@ namespace PathTracer
                                                      path.flagsAndVertexIndex,
                                                      path.packedCounters,
                                                      float4(virtualWorldPos, 0.0));
+        StoreDenoisingLayerInteriorList(path, workingContext);
 
         if (isDominant)
             Bridge::ExportNonSurface(path, virtualWorldPos, motionVectors);

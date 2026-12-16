@@ -61,6 +61,9 @@ float2 FirstHitFromVBuffer(inout PathState path,
 
     const uint dominantSPIndex = workingContext.DenoisingLayers.LoadDominantIndex(pixelPos);
     path.setFlag(PathFlags::denoisingLayerOnDominantBranch, dominantSPIndex == basePlaneIndex);
+    // Build's counters, with the dielectric boundaries it rejected: with them and its interior list, the replay accepts
+    // the hit Build stored, which Build may have accepted only because its rejection budget was spent.
+    path.packedCounters = sp.PackedCounters;
     path.setCounter(PackedCounters::BouncesFromDenoisingLayer, 0);
 
     if (PathTracer::HasFinishedSurfaceBounces(path.getVertexIndex() + 1,
