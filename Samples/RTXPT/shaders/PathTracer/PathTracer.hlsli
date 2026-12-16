@@ -426,6 +426,20 @@ namespace PathTracer
         return path;
     }
 
+    // Fills the camera path's interior list with the medium the camera starts inside and marks the path as inside a
+    // dielectric volume. Visibility paths start at a surface, so only the camera path calls this.
+    inline void InitializeCameraMedium(inout PathState path)
+    {
+#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
+        const uint initialCount = min(g_Const.initialMediumCount, uint(INTERIOR_LIST_SLOT_COUNT));
+        for (uint i = 0; i < initialCount; ++i)
+            path.interiorList.slots[i] = g_Const.initialMediumSlots[i];
+        if (initialCount > 0u)
+            path.interiorList.sortSlots();
+        path.setInsideDielectricVolume(!path.interiorList.isEmpty());
+#endif
+    }
+
     inline void StartPixel(const PathState path, const WorkingContext workingContext)
     {
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_REFERENCE || defined(__INTELLISENSE__)

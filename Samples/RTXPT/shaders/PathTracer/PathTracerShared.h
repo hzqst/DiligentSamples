@@ -163,6 +163,10 @@ struct RTXPTSunConstants
     uint  _padding1;
 };
 
+// Keep in sync with kRTXPTInitialMediumCapacity in RTXPTFrameConstants.hpp and INTERIOR_LIST_SLOT_COUNT in
+// PathTracer/BSDFs/InteriorList.hlsli.
+static const uint kRTXPTInitialMediumCapacity = 2u;
+
 // Mirrors Diligent::SampleConstants in RTXPTFrameConstants.hpp.
 struct SampleConstants
 {
@@ -178,6 +182,13 @@ struct SampleConstants
     RTXPTSunConstants    sun;
     // The radiance a camera ray sees where it leaves the scene directly or only through delta lobes, when w is nonzero.
     float4 backgroundColor;
+
+    // The packed InteriorList slots of the medium the camera starts inside (material ID low 28 bits, nested priority
+    // high 4 bits), ordered by descending nested priority. initialMediumCount is at most kRTXPTInitialMediumCapacity;
+    // empty when zero.
+    uint initialMediumSlots[kRTXPTInitialMediumCapacity];
+    uint initialMediumCount;
+    uint _padding;
 };
 
 struct SampleMiniConstants
