@@ -258,6 +258,11 @@ namespace PathTracer
                                                          path.flagsAndVertexIndex,
                                                          path.packedCounters,
                                                          float4(previousVirtualPos, historyValid ? 1.0 : 0.0));
+#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
+            // Fill replays only the ray to the surface of layer 0, and traces the rays after it itself.
+            if (currentSPIndex == 0u)
+                workingContext.DenoisingLayers.StoreBaseInteriorList(pixelPos, path.interiorList.slots);
+#endif
 
             if (isDominant)
             {

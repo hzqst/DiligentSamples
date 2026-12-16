@@ -168,6 +168,19 @@ namespace PathTracer
         const bool bInDisk = IsInDirectionalLightDisk(sun, axis, rayDir);
         return bInDisk ? max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
     }
+
+    // Whether the path is at the surface of layer 0, where Fill starts: on the ray Fill replays to it
+    // (FirstHitFromVBuffer) or at its hit, before a scatter leaves the layer. Never outside Fill.
+    bool IsAtLayer0Surface(const PathState path)
+    {
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
+        return path.hasFlag(PathFlags::denoisingLayerOnPlane) && path.getDenoisingLayerIndex() == 0u &&
+            path.getCounter(PackedCounters::BouncesFromDenoisingLayer) == 0u;
+#else
+        return false;
+#endif
+    }
+
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
     float ComputeLightVsBSDFMISForLightSample(DirectLightSample sample, uint fullSamples, uint candidates, float thisPdf, float otherPdf, float bsdfPdf)
     {
@@ -271,9 +284,7 @@ namespace PathTracer
     // Whether the sun shadow denoiser takes the diffuse sunlight of this NEE vertex: the surface of layer 0 itself.
     bool IsSunShadowDenoiserSurface(const PathState preScatterPath)
     {
-        const bool bLayer0Surface = preScatterPath.hasFlag(PathFlags::denoisingLayerOnPlane) && preScatterPath.getDenoisingLayerIndex() == 0u &&
-            preScatterPath.getCounter(PackedCounters::BouncesFromDenoisingLayer) == 0u;
-        return Bridge::getSun().ShadowDenoising != 0u && bLayer0Surface;
+        return Bridge::getSun().ShadowDenoising != 0u && IsAtLayer0Surface(preScatterPath);
     }
 
     // Stores the diffuse inputs of the sun shadow denoiser; SampleSunNEE keeps the specular of the same sun sample:

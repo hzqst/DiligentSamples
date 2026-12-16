@@ -20,7 +20,8 @@ namespace PathTracer
 
         float volumeAbsorption = 0.0;
 #if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
-        if (!path.interiorList.isEmpty())
+        // Fill replays the ray to layer 0 with the throughput Build stored, which holds the absorption along it.
+        if (!path.interiorList.isEmpty() && !IsAtLayer0Surface(path))
         {
             const HomogeneousVolumeData volume = Bridge::loadHomogeneousVolumeData(path.interiorList.getTopMaterialID());
             const float3 transmittance = HomogeneousVolumeSampler::evalTransmittance(volume, rayTCurrent);

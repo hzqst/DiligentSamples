@@ -69,8 +69,9 @@ bool FormatsMatch(const RTXPTRenderTargetFormats& Lhs, const RTXPTRenderTargetFo
         Lhs.DenoiserAvgLayerRadianceHalfRes == Rhs.DenoiserAvgLayerRadianceHalfRes;
 }
 
-// Array slices of DenoisingLayersHeader, one branch ID plane each (see DenoisingLayers.hlsli).
-constexpr Uint32 kDenoisingLayersHeaderPlaneCount = 4;
+// Array slices of DenoisingLayersHeader (see DenoisingLayers.hlsli): the branch ID of each layer, the first hit length
+// and dominant layer, and the two interior list slots of layer 0 (cDenoisingLayersHeaderBaseInteriorListSlice).
+constexpr Uint32 kDenoisingLayersHeaderPlaneCount = 6;
 
 // A single-mip, single-sample 2D target; callers adjust the type and array size of texture arrays.
 TextureDesc MakeTargetDesc(const char* Name, Uint32 Width, Uint32 Height, TEXTURE_FORMAT Format, BIND_FLAGS BindFlags)
