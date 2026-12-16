@@ -95,6 +95,9 @@ enum MaterialCase : Uint32
     MaterialPNG,        // BaseTexture textures/png.png without a .dds
     MaterialMissing,    // BaseTexture textures/missing.png is absent: the glTF binding is kept
     MaterialCorrupt,    // BaseTexture textures/corrupt.png is not an image, and the glTF material has no texture
+    MaterialDoubleSided, // doubleSided: true keeps back faces
+    MaterialThinSurface, // transmission without volume: a single-sided thin surface
+    MaterialVolume,      // transmission + positive thickness: a volume boundary
     MaterialCount
 };
 constexpr float  BaseColor[]   = {0.5f, 0.25f, 0.125f, 1.0f};
@@ -112,14 +115,17 @@ constexpr Uint32 GLTFTextures  = 1;
 
 static std::map<std::string, Bytes> MakeSceneFiles()
 {
-    const std::string Model = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+    const std::string Model = R"({"asset": {"version": "2.0"}, "extensionsUsed": ["KHR_materials_transmission", "KHR_materials_volume"], "scene": 0, "scenes": [{"nodes": [0]}],
     "nodes": [{"name": "triangle", "mesh": 0}],
     "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
     "materials": [
         {"name": "nojson", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.25, 0.125, 1], "baseColorTexture": {"index": 0}}},
         {"name": "dds"}, {"name": "png"},
         {"name": "missing", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
-        {"name": "corrupt"}],
+        {"name": "corrupt"},
+        {"name": "doublesided", "doubleSided": true},
+        {"name": "thinsurface", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}}},
+        {"name": "volume", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}, "KHR_materials_volume": {"thicknessFactor": 1.0}}}],
     "textures": [{"source": 0}], "images": [{"uri": "white.png"}],
     "buffers": [{"uri": "triangle.bin", "byteLength": 44}],
     "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
@@ -301,6 +307,18 @@ static void TestMaterials(IRenderDevice* Device, IDeviceContext* Context, const 
     Require(HasBaseColorTexture(M[MaterialMissing]) && M[MaterialMissing].baseColorTextureIndex == 0, "a texture that cannot be read keeps the glTF binding");
 
     Require(!HasBaseColorTexture(M[MaterialCorrupt]) && M[MaterialCorrupt].baseColorTextureIndex == 0, "a texture that cannot be decoded leaves the slot to the factors");
+
+    // glTF doubleSided=false (the default) culls back faces; doubleSided=true keeps them.
+    Require((M[MaterialNoJson].flags & kMaterialFlag_CullBackFaces) != 0u, "doubleSided=false culls back faces");
+    Require((M[MaterialDoubleSided].flags & kMaterialFlag_CullBackFaces) == 0u, "doubleSided=true keeps back faces");
+
+    // A single-sided thin surface respects doubleSided and still culls back faces.
+    Require((M[MaterialThinSurface].flags & kMaterialFlag_ThinSurface) != 0u, "transmission without volume is a thin surface");
+    Require((M[MaterialThinSurface].flags & kMaterialFlag_CullBackFaces) != 0u, "a single-sided thin surface culls back faces");
+
+    // A volume boundary needs its exit (back) face, so the volume exemption clears CullBackFaces.
+    Require((M[MaterialVolume].flags & kMaterialFlag_HasVolume) != 0u, "positive thickness is a volume boundary");
+    Require((M[MaterialVolume].flags & kMaterialFlag_CullBackFaces) == 0u, "a volume boundary hits back faces");
 
     // The same files on disk, read by the default source, give the same materials.
     const std::filesystem::path DiskRoot = Temp / "RTXPTMaterialFileSourceTest-disk";
