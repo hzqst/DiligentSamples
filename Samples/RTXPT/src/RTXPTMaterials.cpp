@@ -270,11 +270,8 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
     if ((Data.flags & kMaterialFlag_HasTransmission) != 0u && (Data.flags & kMaterialFlag_HasVolume) == 0u)
         Data.flags |= kMaterialFlag_ThinSurface;
 
-    // glTF doubleSided=false culls back faces. Volume boundaries are the exception: their far
-    // side is a back face that must stay hittable, so Upload reopens them after the
-    // .material.json override and the material callback have run.
-    if (!Material.DoubleSided)
-        Data.flags |= kMaterialFlag_CullBackFaces;
+    // glTF doubleSided=false does not cull back faces: kMaterialFlag_CullBackFaces is tested in any-hit, so it would take
+    // every single-sided opaque geometry off the opaque BLAS path. HLND2T#2472 moves back-face culling to the hardware.
 
     if (RTXPTMaterialIsAlphaTested(Material) && (Data.flags & kMaterialFlag_HasBaseColorTexture) != 0u)
         Data.flags |= kMaterialFlag_AlphaTested;
@@ -721,8 +718,7 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
                 AdjustMaterialData(Asset, MatIdx, Data);
 
             // A dielectric volume boundary needs both its entry and exit faces; the exit surface
-            // is a back face, so never cull it, regardless of the glTF doubleSided flag, the
-            // .material.json override or the material callback.
+            // is a back face, so never cull it, even when the material callback asks to.
             if ((Data.flags & kMaterialFlag_HasVolume) != 0u)
                 Data.flags &= ~kMaterialFlag_CullBackFaces;
 
