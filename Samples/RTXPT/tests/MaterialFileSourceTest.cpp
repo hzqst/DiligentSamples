@@ -19,6 +19,7 @@
 #include "../src/RTXPTScene.hpp"
 #include "../src/RTXPTSceneGraph.hpp"
 #include "../src/RTXPTSceneJson.hpp"
+#include "DXCompilerFallback.hpp"
 using namespace Diligent;
 
 static unsigned                Errors = 0;
@@ -26,7 +27,7 @@ static void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Ch
 {
     // The corrupt texture is expected to make the texture loader report errors; any other error fails the test.
     const bool TextureLoader = File != nullptr && std::strstr(File, "TextureLoader") != nullptr;
-    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR && !TextureLoader) ++Errors;
+    if ((Severity >= DEBUG_MESSAGE_SEVERITY_ERROR && !TextureLoader) || IsDXCompilerFallbackMessage(Text)) ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING) std::cerr << Text << '\n';
 }
 static void Require(bool OK, const std::string& Text)

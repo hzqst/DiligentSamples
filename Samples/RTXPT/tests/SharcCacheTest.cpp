@@ -11,13 +11,14 @@
 #include "../../../../DiligentCore/Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
 #include "RefCntAutoPtr.hpp"
 #include "BasicMath.hpp"
+#include "DXCompilerFallback.hpp"
 using namespace Diligent;
 using uint = Uint32;
 #include "../shaders/PathTracer/SharcConstants.h"
 static std::atomic<unsigned>   Errors{0};
 static void DILIGENT_CALL_TYPE Message(DEBUG_MESSAGE_SEVERITY Severity, const Char* Text, const Char*, const Char*, int)
 {
-    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR) ++Errors;
+    if (Severity >= DEBUG_MESSAGE_SEVERITY_ERROR || IsDXCompilerFallbackMessage(Text)) ++Errors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING) std::cerr << Text << '\n';
 }
 static void Require(bool Ok, const char* Text)

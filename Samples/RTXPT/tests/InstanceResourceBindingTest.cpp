@@ -37,6 +37,7 @@
 #include "RTXPTSuperResolutionInputPass.hpp"
 #include "RTXPTTemporalAAPass.hpp"
 #include "RTXPTToneMappingPass.hpp"
+#include "DXCompilerFallback.hpp"
 
 using namespace Diligent;
 
@@ -73,6 +74,8 @@ void DILIGENT_CALL_TYPE TestMessageCallback(DEBUG_MESSAGE_SEVERITY Severity, con
         }
         ++ValidationErrors;
     }
+    else if (IsDXCompilerFallbackMessage(Message))
+        ++ValidationErrors;
     if (Severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
         std::cerr << Message << '\n';
 }
