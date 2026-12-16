@@ -543,7 +543,8 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
                             IDeviceContext*            pContext,
                             const RTXPTSceneGraphData& SceneData,
                             const std::string&         AssetsRoot,
-                            const RTXPTFileSource&     FileSource)
+                            const RTXPTFileSource&     FileSource,
+                            RTXPTMaterialDataCallback  AdjustMaterialData)
 {
     Reset();
     if (!pDevice || !pContext)
@@ -698,6 +699,9 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
             Data.flags &= ~kMaterialFlag_EmissiveAreaLight;
             if (RTXPTMaterialIsEmissiveAreaLight(Material, pExtension))
                 Data.flags |= kMaterialFlag_EmissiveAreaLight;
+
+            if (AdjustMaterialData)
+                AdjustMaterialData(Asset, MatIdx, Data);
 
             // Match MaterialsBaker::UpdateSubInstanceData's packed UNORM8 cutoff.
             Data.alphaCutoff = RTXPTQuantizeAlphaCutoff(Data.alphaCutoff);
