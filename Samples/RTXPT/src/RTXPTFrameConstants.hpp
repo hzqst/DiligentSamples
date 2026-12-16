@@ -229,8 +229,9 @@ struct RTXPTInitialMedium
 };
 
 // Keep in sync with InteriorList::kMaterialBits / kNestedPriorityBits / kMaxNestedPriority in
-// PathTracer/BSDFs/InteriorList.hlsli.
-constexpr Uint32 kRTXPTInitialMediumCapacity = 2; // InteriorList has INTERIOR_LIST_SLOT_COUNT slots.
+// PathTracer/BSDFs/InteriorList.hlsli. kRTXPTInitialMediumCapacity is the component count of the uint2
+// SampleConstants::initialMediumSlots in PathTracer/PathTracerShared.h, and InteriorList's INTERIOR_LIST_SLOT_COUNT.
+constexpr Uint32 kRTXPTInitialMediumCapacity = 2;
 constexpr Uint32 kRTXPTMaterialIDBits        = 28;
 constexpr Uint32 kRTXPTMaterialIDMask        = (1u << kRTXPTMaterialIDBits) - 1;
 constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 0 packs to this.
@@ -253,11 +254,13 @@ struct SampleConstants
 
     // The packed InteriorList slots of the medium the camera starts inside (material ID low 28 bits, nested priority
     // high 4 bits), ordered by descending nested priority. initialMediumCount is at most kRTXPTInitialMediumCapacity;
-    // empty when zero.
+    // empty when zero. The shader declares the slots as a uint2: a constant buffer array would start every element on
+    // a 16-byte boundary and not match this packed array.
     Uint32 initialMediumSlots[kRTXPTInitialMediumCapacity] = {};
-    Uint32 initialMediumCount                             = 0;
-    Uint32 _padding                                      = 0;
+    Uint32 initialMediumCount                              = 0;
+    Uint32 _padding                                        = 0;
 };
+// These check the host side only; tests/FrameConstantsLayoutTest.cpp compares the compiled shader's layout with it.
 static_assert(sizeof(SampleConstants) == 1632, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
@@ -270,6 +273,7 @@ static_assert(offsetof(SampleConstants, sun) == 1552, "SampleConstants sun offse
 static_assert(offsetof(SampleConstants, backgroundColor) == 1600, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, initialMediumSlots) == 1616, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, initialMediumCount) == 1624, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SampleConstants::initialMediumSlots) == sizeof(uint2), "SampleConstants initialMediumSlots must match the uint2 of PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants
 {

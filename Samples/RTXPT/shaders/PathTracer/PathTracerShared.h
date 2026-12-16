@@ -163,10 +163,6 @@ struct RTXPTSunConstants
     uint  _padding1;
 };
 
-// Keep in sync with kRTXPTInitialMediumCapacity in RTXPTFrameConstants.hpp and INTERIOR_LIST_SLOT_COUNT in
-// PathTracer/BSDFs/InteriorList.hlsli.
-static const uint kRTXPTInitialMediumCapacity = 2u;
-
 // Mirrors Diligent::SampleConstants in RTXPTFrameConstants.hpp.
 struct SampleConstants
 {
@@ -184,11 +180,15 @@ struct SampleConstants
     float4 backgroundColor;
 
     // The packed InteriorList slots of the medium the camera starts inside (material ID low 28 bits, nested priority
-    // high 4 bits), ordered by descending nested priority. initialMediumCount is at most kRTXPTInitialMediumCapacity;
-    // empty when zero.
-    uint initialMediumSlots[kRTXPTInitialMediumCapacity];
-    uint initialMediumCount;
-    uint _padding;
+    // high 4 bits), ordered by descending nested priority. initialMediumCount is at most 2, the components of
+    // initialMediumSlots: keep in sync with kRTXPTInitialMediumCapacity in RTXPTFrameConstants.hpp and
+    // INTERIOR_LIST_SLOT_COUNT in PathTracer/BSDFs/InteriorList.hlsli. Empty when zero.
+    // A uint2 rather than a uint array: a constant buffer array starts every element on a 16-byte boundary, in DXIL
+    // and SPIR-V alike, so it would not match the host's packed Uint32 array, and initialMediumCount would land past
+    // the end of the host's struct.
+    uint2 initialMediumSlots;
+    uint  initialMediumCount;
+    uint  _padding;
 };
 
 struct SampleMiniConstants
