@@ -162,6 +162,18 @@ RTXPTMaterialUVTransform GetMaterialUVTransform(const GLTF::Material& Material, 
     return {{Matrix._11, Matrix._21, Attribs.UBias, 0}, {Matrix._12, Matrix._22, Attribs.VBias, 0}};
 }
 
+// A glTF volume is a real medium boundary only when it changes the light path: a nonzero thickness, a
+// finite attenuation distance, or a non-white attenuation color. The KHR_materials_volume defaults
+// (thickness 0, infinite distance, white color) still describe a thin-walled surface.
+bool RTXPTMaterialVolumeIsActive(const MaterialPTData& Data)
+{
+    return Data.thicknessFactor > 0.0f ||
+        Data.volumeAttenuationDistance < 3.402823466e+38f ||
+        Data.volumeAttenuationColor.x != 1.0f ||
+        Data.volumeAttenuationColor.y != 1.0f ||
+        Data.volumeAttenuationColor.z != 1.0f;
+}
+
 void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& Data)
 {
     const GLTF::Material::ShaderAttribs& Attribs = Material.Attribs;
@@ -217,6 +229,8 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         if (Data.transmissionFactor > 0.0f)
             Data.flags |= kMaterialFlag_HasTransmission;
 
+        Data.ior = std::max(Material.Transmission->IOR, 1.0f);
+
         const int TransmissionTextureId = Material.GetTextureId(GLTF::DefaultTransmissionTextureAttribId);
         if (TransmissionTextureId >= 0)
         {
@@ -229,10 +243,12 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
 
     if (Material.Volume != nullptr)
     {
-        Data.flags |= kMaterialFlag_HasVolume;
         Data.thicknessFactor           = std::max(Material.Volume->ThicknessFactor, 0.0f);
         Data.volumeAttenuationColor    = Material.Volume->AttenuationColor;
         Data.volumeAttenuationDistance = std::max(Material.Volume->AttenuationDistance, 0.0f);
+
+        if (RTXPTMaterialVolumeIsActive(Data))
+            Data.flags |= kMaterialFlag_HasVolume;
 
         const int ThicknessTextureId = Material.GetTextureId(GLTF::DefaultThicknessTextureAttribId);
         if (ThicknessTextureId >= 0)
@@ -244,7 +260,7 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
         }
     }
 
-    if ((Data.flags & kMaterialFlag_HasTransmission) != 0u && Material.Volume == nullptr)
+    if ((Data.flags & kMaterialFlag_HasTransmission) != 0u && (Data.flags & kMaterialFlag_HasVolume) == 0u)
         Data.flags |= kMaterialFlag_ThinSurface;
 
     if (RTXPTMaterialIsAlphaTested(Material) && (Data.flags & kMaterialFlag_HasBaseColorTexture) != 0u)
@@ -622,11 +638,7 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
                 else
                     Data.flags &= ~kMaterialFlag_ThinSurface;
 
-                if (Data.thicknessFactor > 0.0f ||
-                    Data.volumeAttenuationDistance < 3.402823466e+38f ||
-                    Data.volumeAttenuationColor.x != 1.0f ||
-                    Data.volumeAttenuationColor.y != 1.0f ||
-                    Data.volumeAttenuationColor.z != 1.0f)
+                if (RTXPTMaterialVolumeIsActive(Data))
                     Data.flags |= kMaterialFlag_HasVolume;
                 else
                 {
