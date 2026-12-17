@@ -43,6 +43,11 @@ float2 FirstHitFromVBuffer(inout PathState path,
     path.setVertexIndex(vertexIndex - 1);
     path.SetDir(sp.RayDir);
     path.SetOrigin(sp.RayOrigin);
+#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
+    // The replayed ray is inside the media Build's ray was in (Build stores them for layer 0, the only one Fill replays).
+    path.interiorList.slots = workingContext.DenoisingLayers.LoadBaseInteriorList(pixelPos);
+    path.setInsideDielectricVolume(!path.interiorList.isEmpty());
+#endif
     // Build stored the layer with the path as its ray left the origin, and the replay sees what that ray saw.
     const uint seesViewModelsBit = ((uint)PathFlags::seesViewModels) << kVertexIndexBitCount;
     path.setFlag(PathFlags::seesViewModels, (sp.FlagsAndVertexIndex & seesViewModelsBit) != 0u);
@@ -56,6 +61,9 @@ float2 FirstHitFromVBuffer(inout PathState path,
 
     const uint dominantSPIndex = workingContext.DenoisingLayers.LoadDominantIndex(pixelPos);
     path.setFlag(PathFlags::denoisingLayerOnDominantBranch, dominantSPIndex == basePlaneIndex);
+    // Build's counters, with the dielectric boundaries it rejected: with them and its interior list, the replay accepts
+    // the hit Build stored, which Build may have accepted only because its rejection budget was spent.
+    path.packedCounters = sp.PackedCounters;
     path.setCounter(PackedCounters::BouncesFromDenoisingLayer, 0);
 
     if (PathTracer::HasFinishedSurfaceBounces(path.getVertexIndex() + 1,
@@ -176,7 +184,10 @@ void main()
     PathState path = PathTracer::EmptyPathInitialize(pixelPos,
                                                      g_Const.ptConsts.camera.PixelConeSpreadAngle);
     PathTracer::SetupPathPrimaryRay(path, primaryRay);
+#if PATH_TRACER_MODE != PATH_TRACER_MODE_FILL_DENOISING_LAYERS
+    // Fill starts inside the media Build stored for layer 0 instead (FirstHitFromVBuffer).
     PathTracer::InitializeCameraMedium(path);
+#endif
 
     PathTracer::WorkingContext workingContext = GetWorkingContext();
 #if !RTXPT_SHARC_TRAIN

@@ -13,6 +13,10 @@ static const uint cDenoisingLayerMaxVertexIndex   = 15;
 static const uint cDenoisingLayerInvalidBranchID  = 0xFFFFFFFF;
 static const uint cDenoisingLayerEnqueuedBranchID = 0xFFFFFFFE;
 static const uint cDenoisingLayerJustStartedID    = 0;
+// DenoisingLayersHeader slices 4 and 5: the interior list slots of Build's path where it reached the surface of layer
+// 0 (slices 0 to 2 hold the branch IDs, 3 the first hit length and dominant layer; kDenoisingLayersHeaderPlaneCount in
+// RTXPTRenderTargets.cpp counts them).
+static const uint cDenoisingLayersHeaderBaseInteriorListSlice = 4;
 
 uint DenoisingLayersAdvanceBranchID(const uint prevStableBranchID, const uint deltaLobeID);
 uint DenoisingLayersGetParentLobeID(const uint stableBranchID);
@@ -202,6 +206,22 @@ struct DenoisingLayersContext
     uint LoadDominantIndex(uint2 pixelPos)
     {
         return DenoisingLayersHeaderUAV[uint3(pixelPos, 3)] & 0x3;
+    }
+
+    // The interior list of Build's ray to the surface of layer 0: the camera's media as the dielectric boundaries Build
+    // rejected on the way changed them. Fill replays that ray inside them (FirstHitFromVBuffer).
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+    void StoreBaseInteriorList(uint2 pixelPos, uint2 slots)
+    {
+        DenoisingLayersHeaderUAV[uint3(pixelPos, cDenoisingLayersHeaderBaseInteriorListSlice)]      = slots.x;
+        DenoisingLayersHeaderUAV[uint3(pixelPos, cDenoisingLayersHeaderBaseInteriorListSlice + 1u)] = slots.y;
+    }
+#endif
+
+    uint2 LoadBaseInteriorList(uint2 pixelPos)
+    {
+        return uint2(DenoisingLayersHeaderUAV[uint3(pixelPos, cDenoisingLayersHeaderBaseInteriorListSlice)],
+                     DenoisingLayersHeaderUAV[uint3(pixelPos, cDenoisingLayersHeaderBaseInteriorListSlice + 1u)]);
     }
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
