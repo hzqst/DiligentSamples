@@ -142,6 +142,14 @@ enum class RTXPTOutputEncoding
     SRGB,
 };
 
+//A medium a view's camera starts inside (RTXPTEmbeddedView::Render): a material of the scene's runtime, which Render
+//resolves to the row the shaders read it by in the prepared frame (RTXPTSceneFrameBuilder::FindResidentMaterial). Its
+//nested priority is the material's, as at its surfaces.
+struct RTXPTInitialMedium
+{
+    RTXPTMaterialHandle Material;
+};
+
 //A borrowed result of the latest Render. Texture is null unless that Render succeeded. It remains usable until the
 //next Render or Initialize, or destruction of the view. Deferred consumers must hold their own resource references.
 //FrameIndex is a one-based successful render count, not a scene frame ID. Realtime guides are debug inputs; their
@@ -317,9 +325,12 @@ public:
     //(RTXPTSceneSnapshot::GetEffectRevision); the realtime modes add them to their HDR after denoising, super resolution
     //and reconstruction, so they keep no history of them and need no restart.
     //
-    //pInitialMedia, when not null, lists the medium the camera starts inside, resolved to shader material IDs
-    //(RTXPTInitialMedium), in descending nested priority. A change of the initial medium restarts the history like a
-    //camera change; the interior list holds at most kRTXPTInitialMediumCapacity media.
+    //pInitialMedia, when not null, lists the media the camera starts inside (RTXPTInitialMedium), in descending nested
+    //priority. Render resolves each material to its row in the prepared frame and leaves out a medium whose material the
+    //runtime no longer has, or that no prepared snapshot has made resident: no enabled primitive and no shown effect has
+    //used it. It also leaves out a material the shaders treat as a thin surface, which bounds no medium. The interior
+    //list holds the first kRTXPTInitialMediumCapacity media resolved. A change of the resolved media restarts the
+    //history like a camera change.
     RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {}, const RTXPTInitialMedium* pInitialMedia = nullptr, Uint32 InitialMediumCount = 0);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.

@@ -627,6 +627,16 @@ RTXPTSceneResult RTXPTSceneRuntime::GetGeometryInfo(RTXPTGeometryHandle Handle, 
     return RTXPTSceneResult::Ok;
 }
 
+RTXPTSceneResult RTXPTSceneRuntime::GetMaterialAssetId(RTXPTMaterialHandle Handle, Uint64& AssetId) const
+{
+    AssetId                                                     = 0;
+    const std::shared_ptr<const RTXPTMaterialAsset>* ppMaterial = m_Impl->Materials.Find(Handle);
+    if (ppMaterial == nullptr)
+        return RTXPTSceneResult::InvalidHandle;
+    AssetId = (*ppMaterial)->AssetId;
+    return RTXPTSceneResult::Ok;
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::BeginUpdate()
 {
     if (m_Impl->bUpdating)

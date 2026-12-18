@@ -220,21 +220,13 @@ struct RTXPTSunConstants
 static_assert(sizeof(RTXPTSunConstants) == 48, "RTXPTSunConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTSunConstants, Enabled) == 32, "RTXPTSunConstants Enabled offset must match PathTracer/PathTracerShared.h");
 
-// The medium a view's camera starts inside, already resolved to the shader's material ID (the material table row of
-// SubInstanceData::MaterialID), not the opaque RTXPTMaterialHandle.
-struct RTXPTInitialMedium
-{
-    Uint32 MaterialID     = 0;
-    Uint32 NestedPriority = 0; // Authored priority; 0 means the highest, like InteriorList::handleIntersection.
-};
-
 // Keep in sync with InteriorList::kMaterialBits / kNestedPriorityBits / kMaxNestedPriority in
 // PathTracer/BSDFs/InteriorList.hlsli. kRTXPTInitialMediumCapacity is the component count of the uint2
 // SampleConstants::initialMediumSlots in PathTracer/PathTracerShared.h, and InteriorList's INTERIOR_LIST_SLOT_COUNT.
 constexpr Uint32 kRTXPTInitialMediumCapacity = 2;
 constexpr Uint32 kRTXPTMaterialIDBits        = 28;
 constexpr Uint32 kRTXPTMaterialIDMask        = (1u << kRTXPTMaterialIDBits) - 1;
-constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 0 packs to this.
+constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 14 and above pack to this.
 
 struct SampleConstants
 {
