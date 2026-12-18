@@ -229,14 +229,27 @@ static void TestMaterialValidation()
 
 static void TestMaterialAssetIds()
 {
+    //Geometries take asset ids from the same sequence, so a material's id is not its slot's.
     RTXPTSceneRuntime         Runtime;
+    const RTXPTGeometryHandle Geometry = RegisterTriangle(Runtime);
     const RTXPTMaterialHandle First    = RegisterMaterial(Runtime);
+    RegisterTriangle(Runtime);
     const RTXPTMaterialHandle Second   = RegisterMaterial(Runtime);
     Uint64                    FirstId  = 0;
     Uint64                    SecondId = 0;
     RequireResult(RTXPTSceneResult::Ok, Runtime.GetMaterialAssetId(First, FirstId), "asset id of a registered material");
     RequireResult(RTXPTSceneResult::Ok, Runtime.GetMaterialAssetId(Second, SecondId), "asset id of a second material");
     Require(FirstId != 0 && SecondId != 0 && FirstId != SecondId, "registered materials have distinct asset ids");
+
+    RTXPTInstanceHandle   FirstInstance, SecondInstance;
+    RTXPTSceneSnapshotPtr Snapshot;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Geometry, First, 1), FirstInstance), "instance of the first material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Geometry, Second, 2), SecondInstance), "instance of the second material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Snapshot), "commit");
+    Require(Snapshot->Instances.size() == 2, "both instances committed");
+    Require(Snapshot->Instances[0]->Materials[0]->AssetId == FirstId, "the first material's id is the asset id its instance holds");
+    Require(Snapshot->Instances[1]->Materials[0]->AssetId == SecondId, "the second material's id is the asset id its instance holds");
 
     RequireResult(RTXPTSceneResult::Ok, Runtime.ReleaseMaterial(First), "release the first material");
     Uint64 ReleasedId = FirstId;
@@ -245,6 +258,13 @@ static void TestMaterialAssetIds()
     Uint64 NullId = FirstId;
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.GetMaterialAssetId(RTXPTMaterialHandle{}, NullId), "asset id of a null handle");
     Require(NullId == 0, "a null handle reports no asset id");
+
+    const RTXPTMaterialHandle Reused   = RegisterMaterial(Runtime);
+    Uint64                    ReusedId = 0;
+    Require(Reused.Slot == First.Slot, "the next material takes the released slot");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.GetMaterialAssetId(Reused, ReusedId), "asset id of the material in the released slot");
+    Require(ReusedId != FirstId && ReusedId != SecondId, "a material in a released slot gets a new asset id");
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.GetMaterialAssetId(First, ReleasedId), "the released handle stays invalid");
 }
 
 static void TestTransformValidation()

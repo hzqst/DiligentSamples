@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 namespace Diligent
@@ -230,6 +231,22 @@ ITextureView*               RTXPTEmbeddedScene::GetEnvironmentMapSRV() const { r
 RTXPTPreparedSceneToken     RTXPTEmbeddedScene::GetPreparedToken() const { return m_Impl->Frames.GetFrame().Prepared; }
 RTXPTGpuProfiler&           RTXPTEmbeddedScene::GetProfiler() { return m_Impl->Profiler; }
 
+//The initial media of a view's frame: Count slots in the InteriorList format (material ID low 28 bits, nested priority
+//high 4 bits), and the asset IDs of their materials, which tell apart two materials that took the same row in turn.
+struct RTXPTPackedInitialMedia
+{
+    Uint32 Slots[kRTXPTInitialMediumCapacity]{};
+    Uint64 AssetIds[kRTXPTInitialMediumCapacity]{};
+    Uint32 Count{};
+
+    bool operator==(const RTXPTPackedInitialMedia& Other) const
+    {
+        return Count == Other.Count && std::equal(std::begin(Slots), std::end(Slots), std::begin(Other.Slots)) &&
+            std::equal(std::begin(AssetIds), std::end(AssetIds), std::begin(Other.AssetIds));
+    }
+    bool operator!=(const RTXPTPackedInitialMedia& Other) const { return !(*this == Other); }
+};
+
 struct RTXPTEmbeddedView::Impl
 {
     //Declared first, so they are released last (see RTXPTEmbeddedScene::Impl).
@@ -264,8 +281,7 @@ struct RTXPTEmbeddedView::Impl
     PathTracerViewData       PreviousView{};
     float4                   PreviousBackgroundColor{};
     double                   PreviousTime{};
-    Uint32                   PreviousInitialMediumSlots[kRTXPTInitialMediumCapacity]{};
-    Uint32                   PreviousInitialMediumCount{};
+    RTXPTPackedInitialMedia  PreviousInitialMedia{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
     Uint64 LightingRevision{}, EmissiveRevision{}, ContentRevision{}, EnvironmentRevision{};
@@ -314,7 +330,7 @@ struct RTXPTEmbeddedView::Impl
         return false;
     }
 
-    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& BackgroundColor, double Time, Uint32 SampleCount, Uint64 Revision, const RTXPTPreparedSceneToken& Prepared, const Uint32* pInitialMediumSlots, Uint32 InitialMediumCount)
+    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& BackgroundColor, double Time, Uint32 SampleCount, Uint64 Revision, const RTXPTPreparedSceneToken& Prepared, const RTXPTPackedInitialMedia& InitialMedia)
     {
         History.Scene                         = Prepared;
         History.PreviousViewScene             = LastScene;
@@ -331,8 +347,7 @@ struct RTXPTEmbeddedView::Impl
         PreviousView                          = View;
         PreviousBackgroundColor               = BackgroundColor;
         PreviousTime                          = Time;
-        PreviousInitialMediumCount            = InitialMediumCount;
-        std::memcpy(PreviousInitialMediumSlots, pInitialMediumSlots, sizeof(PreviousInitialMediumSlots));
+        PreviousInitialMedia                  = InitialMedia;
         Samples                               = SampleCount;
         ContentRevision                       = Revision;
         if (DeferredFrameCommit)
@@ -672,27 +687,38 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
     return RTXPTErrorCode::Ok;
 }
 
-// The row of the material of Medium in the prepared frame of Frames, the material ID the shaders read it by. False when
-// Runtime no longer has the material, or no prepared snapshot has made it resident.
-static bool FindRTXPTInitialMediumRow(const RTXPTSceneRuntime& Runtime, const RTXPTSceneFrameBuilder& Frames, const RTXPTInitialMedium& Medium, Uint32& Row)
+// Whether the shaders treat a surface of Data as thin, which bounds no medium; like isThinSurface in
+// PathTracer/BSDFs/MaterialBridge.hlsli.
+static bool IsRTXPTThinSurface(const MaterialPTData& Data)
 {
-    Uint64 AssetId = 0;
-    return Runtime.GetMaterialAssetId(Medium.Material, AssetId) == RTXPTSceneResult::Ok && Frames.FindMaterialRow(AssetId, Row);
+    return (Data.flags & kMaterialFlag_ThinSurface) != 0u || (Data.flags & kMaterialFlag_HasTransmission) == 0u;
 }
 
-// Packs the first kRTXPTInitialMediumCapacity media of the view's list that resolve to a row of the prepared frame into
-// the InteriorList slot format (material ID low 28 bits, nested priority high 4 bits). Authored priority 0 means the
-// highest, like InteriorList::handleIntersection.
-static void PackRTXPTInitialMediumSlots(const RTXPTSceneRuntime& Runtime, const RTXPTSceneFrameBuilder& Frames, const RTXPTInitialMedium* pMedia, Uint32 Count, Uint32 (&Slots)[kRTXPTInitialMediumCapacity], Uint32& PackedCount)
+// The nested priority a surface of Data enters the interior list with: one above the authored priority, so that
+// authored 0 is the lowest, at most kRTXPTNestedPriorityMax; like the closest-hit shader
+// (PathTracer/PathTracerClosestHit.rchit). Never 0, which marks an empty slot.
+static Uint32 GetRTXPTInteriorNestedPriority(const MaterialPTData& Data)
 {
-    PackedCount = 0;
-    for (Uint32 i = 0; i < Count && PackedCount < kRTXPTInitialMediumCapacity; ++i)
+    return Data.nestedPriority < kRTXPTNestedPriorityMax ? Data.nestedPriority + 1u : kRTXPTNestedPriorityMax;
+}
+
+// Packs the first kRTXPTInitialMediumCapacity media of the view's list that resolve to a material of the prepared frame
+// bounding a medium. A medium whose material Runtime no longer has, no prepared snapshot has made resident, or the
+// shaders treat as a thin surface is left out.
+static void PackRTXPTInitialMedia(const RTXPTSceneRuntime& Runtime, const RTXPTSceneFrameBuilder& Frames, const RTXPTInitialMedium* pMedia, Uint32 Count, RTXPTPackedInitialMedia& Packed)
+{
+    Packed = {};
+    for (Uint32 i = 0; i < Count && Packed.Count < kRTXPTInitialMediumCapacity; ++i)
     {
-        Uint32 Row = 0;
-        if (!FindRTXPTInitialMediumRow(Runtime, Frames, pMedia[i], Row))
+        Uint64         AssetId = 0;
+        Uint32         Row     = 0;
+        MaterialPTData Data;
+        if (Runtime.GetMaterialAssetId(pMedia[i].Material, AssetId) != RTXPTSceneResult::Ok || !Frames.FindResidentMaterial(AssetId, Row, Data))
             continue;
-        const Uint32 Priority = pMedia[i].NestedPriority == 0u ? kRTXPTNestedPriorityMax : (pMedia[i].NestedPriority & kRTXPTNestedPriorityMax);
-        Slots[PackedCount++]  = (Priority << kRTXPTMaterialIDBits) | (Row & kRTXPTMaterialIDMask);
+        if (IsRTXPTThinSurface(Data))
+            continue;
+        Packed.AssetIds[Packed.Count] = AssetId;
+        Packed.Slots[Packed.Count++]  = (GetRTXPTInteriorNestedPriority(Data) << kRTXPTMaterialIDBits) | (Row & kRTXPTMaterialIDMask);
     }
 }
 
@@ -741,14 +767,12 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         return RTXPTErrorCode::FrameNotPrepared;
     if (!S.Environment.GetStats().Ready)
         return RTXPTErrorCode::EnvironmentFailed;
-    Uint32 InitialMediumSlots[kRTXPTInitialMediumCapacity] = {};
-    Uint32 PackedInitialMediumCount                        = 0;
-    PackRTXPTInitialMediumSlots(S.Runtime, S.Frames, pInitialMedia, InitialMediumCount, InitialMediumSlots, PackedInitialMediumCount);
+    RTXPTPackedInitialMedia InitialMedia;
+    PackRTXPTInitialMedia(S.Runtime, S.Frames, pInitialMedia, InitialMediumCount, InitialMedia);
     const bool CameraCorrespondenceValid = !ResetHistory && R.LastScene.IsPreviousOf(Frame.Prepared);
     //Pixels that saw the previous background, or the environment, have no history for this one.
     const bool BackgroundColorChanged = FrameBackgroundColor != R.PreviousBackgroundColor;
-    const bool InitialMediumChanged   = PackedInitialMediumCount != R.PreviousInitialMediumCount ||
-        std::memcmp(InitialMediumSlots, R.PreviousInitialMediumSlots, sizeof(InitialMediumSlots)) != 0;
+    const bool InitialMediumChanged   = InitialMedia != R.PreviousInitialMedia;
     if (R.IsRealtime())
         ResetHistory = !CameraCorrespondenceValid || BackgroundColorChanged || InitialMediumChanged;
     if (!R.BindFrame(Frame))
@@ -803,8 +827,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;
-    Constants.initialMediumCount        = PackedInitialMediumCount;
-    std::memcpy(Constants.initialMediumSlots, InitialMediumSlots, sizeof(InitialMediumSlots));
+    Constants.initialMediumCount        = InitialMedia.Count;
+    std::memcpy(Constants.initialMediumSlots, InitialMedia.Slots, sizeof(InitialMedia.Slots));
     //The light proposals are screen-space feedback reprojected with the previous frame's depth and motion, so every
     //history reset of either mode restarts them; Reference feedback thus follows its accumulation. Realtime also resets
     //them conservatively when actual scene instances lack correspondence (including missing/recovered parts).
@@ -851,7 +875,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
             R.RayReconstruction.Executes     = Stats.RayReconstructionExecutes;
             R.RayReconstruction.Resets       = Stats.RayReconstructionResets;
         }
-        R.AcceptFrame(FrameCamera, FrameView, FrameBackgroundColor, Time, 0, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMediumSlots, PackedInitialMediumCount);
+        R.AcceptFrame(FrameCamera, FrameView, FrameBackgroundColor, Time, 0, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
         R.PublishAutoExposure(FrameAutoExposure);
         UpscalerFrame.Succeed(!R.DeferredFrameCommit);
         AutoExposureGuard.Succeed();
@@ -888,7 +912,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const auto PostCode = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
-    R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMediumSlots, PackedInitialMediumCount);
+    R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
     R.EffectMask                 = EffectMask;
     R.EffectRevision             = EffectRevision;
     R.History.LightFeedbackReset = FeedbackReset;

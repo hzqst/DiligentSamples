@@ -226,7 +226,7 @@ static_assert(offsetof(RTXPTSunConstants, Enabled) == 32, "RTXPTSunConstants Ena
 constexpr Uint32 kRTXPTInitialMediumCapacity = 2;
 constexpr Uint32 kRTXPTMaterialIDBits        = 28;
 constexpr Uint32 kRTXPTMaterialIDMask        = (1u << kRTXPTMaterialIDBits) - 1;
-constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 0 packs to this.
+constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 14 and above pack to this.
 
 struct SampleConstants
 {

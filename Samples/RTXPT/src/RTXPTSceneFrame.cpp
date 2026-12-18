@@ -1963,12 +1963,16 @@ const RTXPTSceneFrameStats& RTXPTSceneFrameBuilder::GetStats() const
     return m_Impl->Stats;
 }
 
-bool RTXPTSceneFrameBuilder::FindMaterialRow(Uint64 AssetId, Uint32& Row) const
+bool RTXPTSceneFrameBuilder::FindResidentMaterial(Uint64 AssetId, Uint32& Row, MaterialPTData& Data) const
 {
+    //A failed Prepare keeps the residency of the materials it added before failing, which no frame uploaded.
+    if (!m_Impl->Frame.Prepared.IsValid())
+        return false;
     const auto It = m_Impl->Materials.find(AssetId);
     if (It == m_Impl->Materials.end())
         return false;
-    Row = It->second.Row;
+    Row  = It->second.Row;
+    Data = m_Impl->MaterialData[Row];
     return true;
 }
 
