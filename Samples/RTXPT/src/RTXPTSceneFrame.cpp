@@ -1963,4 +1963,13 @@ const RTXPTSceneFrameStats& RTXPTSceneFrameBuilder::GetStats() const
     return m_Impl->Stats;
 }
 
+bool RTXPTSceneFrameBuilder::FindMaterialRow(Uint64 AssetId, Uint32& Row) const
+{
+    const auto It = m_Impl->Materials.find(AssetId);
+    if (It == m_Impl->Materials.end())
+        return false;
+    Row = It->second.Row;
+    return true;
+}
+
 } // namespace Diligent

@@ -227,6 +227,26 @@ static void TestMaterialValidation()
     Require(Reused.Slot == Handle.Slot && Reused.Generation != Handle.Generation, "a reused slot gets a new generation");
 }
 
+static void TestMaterialAssetIds()
+{
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle First    = RegisterMaterial(Runtime);
+    const RTXPTMaterialHandle Second   = RegisterMaterial(Runtime);
+    Uint64                    FirstId  = 0;
+    Uint64                    SecondId = 0;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.GetMaterialAssetId(First, FirstId), "asset id of a registered material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.GetMaterialAssetId(Second, SecondId), "asset id of a second material");
+    Require(FirstId != 0 && SecondId != 0 && FirstId != SecondId, "registered materials have distinct asset ids");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.ReleaseMaterial(First), "release the first material");
+    Uint64 ReleasedId = FirstId;
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.GetMaterialAssetId(First, ReleasedId), "asset id of a released material");
+    Require(ReleasedId == 0, "a released material reports no asset id");
+    Uint64 NullId = FirstId;
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.GetMaterialAssetId(RTXPTMaterialHandle{}, NullId), "asset id of a null handle");
+    Require(NullId == 0, "a null handle reports no asset id");
+}
+
 static void TestTransformValidation()
 {
     Require(IsValidRTXPTInstanceTransform(float4x4::Scale(0.0254f) * Translation(3)), "scaled translation is valid");
@@ -822,7 +842,7 @@ static void TestEntityLightRevisions()
 {
     RTXPTSceneRuntime         Runtime;
     const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
-    constexpr Uint8           MainBit = 0x1, MirrorBit = 0x2, PortalBit = 0x4;
+    static constexpr Uint8    MainBit = 0x1, MirrorBit = 0x2, PortalBit = 0x4;
 
     const auto Commit = [&](const RTXPTSceneEntityLightDesc* pLights, Uint32 Count, const char* Text) {
         RTXPTSceneSnapshotPtr Snapshot;
@@ -986,6 +1006,7 @@ int main()
         TestGeometryValidation();
         TestExternalVertices();
         TestMaterialValidation();
+        TestMaterialAssetIds();
         TestTransformValidation();
         TestUpdateRules();
         TestInstanceLifecycle();

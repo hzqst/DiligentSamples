@@ -166,6 +166,10 @@ public:
 
     const RTXPTSceneFrame&      GetFrame() const;
     const RTXPTSceneFrameStats& GetStats() const;
+    // The row of the material asset AssetId (RTXPTMaterialAsset::AssetId) in the material buffer of the prepared frame:
+    // the material ID the shaders read it by. False when no prepared snapshot has made the material resident: no
+    // enabled primitive and no shown effect has used it since its asset was registered.
+    bool FindMaterialRow(Uint64 AssetId, Uint32& Row) const;
 
 private:
     struct Impl;

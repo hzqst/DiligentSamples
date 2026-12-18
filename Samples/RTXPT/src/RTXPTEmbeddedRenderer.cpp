@@ -672,15 +672,27 @@ RTXPTErrorCode RTXPTEmbeddedView::Initialize(IRenderDevice* Device, IDeviceConte
     return RTXPTErrorCode::Ok;
 }
 
-// Packs the view's initial medium list into the InteriorList slot format (material ID low 28 bits, nested priority
-// high 4 bits). Authored priority 0 means the highest, like InteriorList::handleIntersection.
-static void PackRTXPTInitialMediumSlots(const RTXPTInitialMedium* pMedia, Uint32 Count, Uint32 (&Slots)[kRTXPTInitialMediumCapacity], Uint32& PackedCount)
+// The row of the material of Medium in the prepared frame of Frames, the material ID the shaders read it by. False when
+// Runtime no longer has the material, or no prepared snapshot has made it resident.
+static bool FindRTXPTInitialMediumRow(const RTXPTSceneRuntime& Runtime, const RTXPTSceneFrameBuilder& Frames, const RTXPTInitialMedium& Medium, Uint32& Row)
 {
-    PackedCount = Count < kRTXPTInitialMediumCapacity ? Count : kRTXPTInitialMediumCapacity;
-    for (Uint32 i = 0; i < PackedCount; ++i)
+    Uint64 AssetId = 0;
+    return Runtime.GetMaterialAssetId(Medium.Material, AssetId) == RTXPTSceneResult::Ok && Frames.FindMaterialRow(AssetId, Row);
+}
+
+// Packs the first kRTXPTInitialMediumCapacity media of the view's list that resolve to a row of the prepared frame into
+// the InteriorList slot format (material ID low 28 bits, nested priority high 4 bits). Authored priority 0 means the
+// highest, like InteriorList::handleIntersection.
+static void PackRTXPTInitialMediumSlots(const RTXPTSceneRuntime& Runtime, const RTXPTSceneFrameBuilder& Frames, const RTXPTInitialMedium* pMedia, Uint32 Count, Uint32 (&Slots)[kRTXPTInitialMediumCapacity], Uint32& PackedCount)
+{
+    PackedCount = 0;
+    for (Uint32 i = 0; i < Count && PackedCount < kRTXPTInitialMediumCapacity; ++i)
     {
+        Uint32 Row = 0;
+        if (!FindRTXPTInitialMediumRow(Runtime, Frames, pMedia[i], Row))
+            continue;
         const Uint32 Priority = pMedia[i].NestedPriority == 0u ? kRTXPTNestedPriorityMax : (pMedia[i].NestedPriority & kRTXPTNestedPriorityMax);
-        Slots[i]              = (Priority << kRTXPTMaterialIDBits) | (pMedia[i].MaterialID & kRTXPTMaterialIDMask);
+        Slots[PackedCount++]  = (Priority << kRTXPTMaterialIDBits) | (Row & kRTXPTMaterialIDMask);
     }
 }
 
@@ -709,10 +721,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         return RTXPTErrorCode::InvalidArgument;
     const float4 FrameBackgroundColor = BackgroundColor ? float4{*BackgroundColor, 1.0f} : float4{0, 0, 0, 0};
 
-    Uint32 InitialMediumSlots[kRTXPTInitialMediumCapacity] = {};
-    Uint32 PackedInitialMediumCount                        = 0;
-    PackRTXPTInitialMediumSlots(pInitialMedia, InitialMediumCount, InitialMediumSlots, PackedInitialMediumCount);
-    const auto   ToneParameters       = MakeRTXPTToneMappingParameters(Display);
+    const auto ToneParameters = MakeRTXPTToneMappingParameters(Display);
     if (Camera.ViewportWidth != R.Width || Camera.ViewportHeight != R.Height ||
         View.ViewportSize.x != float(R.Width) || View.ViewportSize.y != float(R.Height))
         return RTXPTErrorCode::InvalidArgument;
@@ -732,6 +741,9 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         return RTXPTErrorCode::FrameNotPrepared;
     if (!S.Environment.GetStats().Ready)
         return RTXPTErrorCode::EnvironmentFailed;
+    Uint32 InitialMediumSlots[kRTXPTInitialMediumCapacity] = {};
+    Uint32 PackedInitialMediumCount                        = 0;
+    PackRTXPTInitialMediumSlots(S.Runtime, S.Frames, pInitialMedia, InitialMediumCount, InitialMediumSlots, PackedInitialMediumCount);
     const bool CameraCorrespondenceValid = !ResetHistory && R.LastScene.IsPreviousOf(Frame.Prepared);
     //Pixels that saw the previous background, or the environment, have no history for this one.
     const bool BackgroundColorChanged = FrameBackgroundColor != R.PreviousBackgroundColor;

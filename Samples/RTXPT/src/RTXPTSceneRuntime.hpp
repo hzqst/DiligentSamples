@@ -563,6 +563,9 @@ public:
     RTXPTSceneResult ReleaseMaterial(RTXPTMaterialHandle Handle);
     // Mesh and slot counts of a registered geometry, for hosts that create instances of imported assets.
     RTXPTSceneResult GetGeometryInfo(RTXPTGeometryHandle Handle, Uint32& MeshCount, Uint32& MaterialSlotCount, Uint32& JointCount) const;
+    // The asset identity of a registered material (RTXPTMaterialAsset::AssetId), by which a frame builder finds its
+    // resident row (RTXPTSceneFrameBuilder::FindMaterialRow).
+    RTXPTSceneResult GetMaterialAssetId(RTXPTMaterialHandle Handle, Uint64& AssetId) const;
 
     RTXPTSceneResult BeginUpdate();
     RTXPTSceneResult CreateInstance(const RTXPTInstanceDesc& Desc, RTXPTInstanceHandle& Handle);
