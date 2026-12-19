@@ -112,6 +112,24 @@ namespace Bridge
         return isfinite(lenSq) && lenSq > minScaledLengthSq ? n * rsqrt(lenSq) : kNeutralTangentNormal;
     }
 
+    float3 correctShadingNormal(float3 normal, float3 faceNormal, float3 view)
+    {
+        // Keep the tangential component even when a normal map crosses the face horizon.
+        // A positive floor also handles a mapped normal exactly opposite the face.
+        const float minCosine = 1e-4;
+        const float faceCosine = dot(normal, faceNormal);
+        if (faceCosine < minCosine)
+            normal = normalize(normal + (minCosine - faceCosine) * faceNormal);
+
+        // A smooth normal can still face away from the viewer at a silhouette, where
+        // the BSDF would reject both evaluation and sampling. The face is oriented
+        // toward the viewer, so adding a view component preserves the face hemisphere.
+        const float viewCosine = dot(normal, view);
+        if (viewCosine < minCosine)
+            normal = normalize(normal + (minCosine - viewCosine) * view);
+        return normal;
+    }
+
     float getTransmission(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         float transmission = material.transmissionFactor;

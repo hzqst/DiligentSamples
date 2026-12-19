@@ -1,7 +1,7 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 13;
+constexpr Uint32 ColorSamplesPerMaterial = 15;
 // Sampler table indices of the color sampling shader. Only the address mode along U differs.
 constexpr Uint32 ColorWrapSampler  = 0;
 constexpr Uint32 ColorClampSampler = 1;
@@ -103,6 +103,16 @@ RWStructuredBuffer<float4> Output;
     SetSamplerIndex(m, kSamplerTransmission, WRAP_SAMPLER);
     SetSamplerIndex(m, kSamplerThickness, CLAMP_SAMPLER);
     Output[offset + 12] = float4(transmissionClamped, Bridge::getTransmission(m, outside, footprint), Bridge::getThickness(m, outside, footprint));
+
+    // Both vectors point above the triangle, but the smooth normal points away from the viewer.
+    const float3 face = -dir;
+    const float3 view = float3(0.8, 0, 0.6);
+    const float3 smoothNormal = float3(-0.8, 0, 0.6);
+    const float3 corrected = Bridge::correctShadingNormal(smoothNormal, face, view);
+    Output[offset + 13] = float4(dot(corrected, view), dot(corrected, face), length(corrected), corrected.x);
+    const float3 valid = Bridge::correctShadingNormal(smoothNormal, face, face);
+    const float3 opposite = Bridge::correctShadingNormal(-face, face, view);
+    Output[offset + 14] = float4(valid - smoothNormal, dot(opposite, face));
 }
 )");
     ShaderCreateInfo  ShaderCI;
@@ -356,6 +366,15 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
             Near(0.0f, S[12].y, "thickness wraps");
             Near(0.0f, S[12].z, "transmission wraps");
             Near(1.0f, S[12].w, "thickness clamps");
+            Require(IsFinite(S[13]) && IsFinite(S[14]), "finite shading normals");
+            constexpr float MinCosTheta = 1e-6f; // kMinCosTheta in BxDF.hlsli.
+            Require(S[13].x >= MinCosTheta, "shading normal faces the viewer for BSDF evaluation");
+            Require(S[13].y > 0 && S[13].w < 0, "corrected normal stays above the face and retains its tilt");
+            Near(1.0f, S[13].z, "unit shading normal");
+            Near(0.0f, S[14].x, "valid normal x unchanged");
+            Near(0.0f, S[14].y, "valid normal y unchanged");
+            Near(0.0f, S[14].z, "valid normal z unchanged");
+            Near(1.0f, S[14].w, "opposite mapped normal falls back to the face");
             std::cout << "PASS: one SRV, non-uniform sampler indices, wrap=" << S[10].x << ", clamp=" << S[11].x << '\n';
         }
         // External material factors are independently authored and covered by the file-source test.
