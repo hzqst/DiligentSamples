@@ -72,7 +72,7 @@ struct RTXPTToneMappingConstants
     float  AutoExposureLumValueMax = 0.0f;
     float4 ColorTransform[3]       = {float4{1.0f, 0.0f, 0.0f, 0.0f}, float4{0.0f, 1.0f, 0.0f, 0.0f}, float4{0.0f, 0.0f, 1.0f, 0.0f}};
     Uint32 Enabled                 = 1;
-    Uint32 _Padding0               = 0;
+    Uint32 LocalExposure           = 0;
     Uint32 _Padding1               = 0;
     Uint32 _Padding2               = 0;
 };
@@ -363,6 +363,8 @@ void RTXPTToneMappingPass::Reset()
     m_FallbackLuminanceSRV.Release();
     m_FallbackExposureTexture.Release();
     m_FallbackExposureSRV.Release();
+    m_FallbackLocalExposureTexture.Release();
+    m_FallbackLocalExposureSRV.Release();
     m_LinearSampler.Release();
     m_PointSampler.Release();
     m_FullscreenVS.Release();
@@ -431,10 +433,12 @@ bool RTXPTToneMappingPass::Initialize(IRenderDevice*       pDevice,
         DEV_ERROR("RTXPT tone mapping pass failed to create samplers");
         return false;
     }
-    const float FallbackLogLuminance = 0.0f;
-    const float FallbackExposure     = 1.0f;
+    const float FallbackLogLuminance  = 0.0f;
+    const float FallbackExposure      = 1.0f;
+    const float FallbackLocalExposure = 0.0f;
     if (!CreateFallbackTexture(pDevice, "RTXPT fallback luminance texture", FallbackLogLuminance, m_FallbackLuminanceTexture, m_FallbackLuminanceSRV) ||
-        !CreateFallbackTexture(pDevice, "RTXPT fallback exposure texture", FallbackExposure, m_FallbackExposureTexture, m_FallbackExposureSRV))
+        !CreateFallbackTexture(pDevice, "RTXPT fallback exposure texture", FallbackExposure, m_FallbackExposureTexture, m_FallbackExposureSRV) ||
+        !CreateFallbackTexture(pDevice, "RTXPT fallback local exposure texture", FallbackLocalExposure, m_FallbackLocalExposureTexture, m_FallbackLocalExposureSRV))
     {
         DEV_ERROR("RTXPT tone mapping pass failed to create fallback textures");
         return false;
@@ -502,7 +506,8 @@ bool RTXPTToneMappingPass::Initialize(IRenderDevice*       pDevice,
         .AddVariable(SHADER_TYPE_PIXEL, "s_LuminanceSampler", SHADER_RESOURCE_VARIABLE_TYPE_STATIC)
         .AddVariable(SHADER_TYPE_PIXEL, "t_Color", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_PIXEL, "t_Luminance", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
-        .AddVariable(SHADER_TYPE_PIXEL, "t_Exposure", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
+        .AddVariable(SHADER_TYPE_PIXEL, "t_Exposure", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
+        .AddVariable(SHADER_TYPE_PIXEL, "t_LocalExposure", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
     ToneMapPSOCreateInfo.PSODesc.ResourceLayout = ToneMapLayout;
 
     ToneMapPSOCreateInfo.pPSOCache = SelectRTXPTPipelineStateCache(pDevice, ToneMapPSOCreateInfo, pPSOCache);
@@ -647,7 +652,7 @@ bool RTXPTToneMappingPass::ResizeResources(IRenderDevice* pDevice, Uint32 Width,
     return true;
 }
 
-bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, bool Enabled, bool ResolvedExposure)
+bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, bool Enabled, bool ResolvedExposure, bool LocalExposure)
 {
     if (pContext == nullptr || !m_ToneMappingCB)
         return false;
@@ -667,6 +672,7 @@ bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, 
     Constants.ColorTransform[1]       = float4{ColorTransform._12, ColorTransform._22, ColorTransform._32, 0.0f};
     Constants.ColorTransform[2]       = float4{ColorTransform._13, ColorTransform._23, ColorTransform._33, 0.0f};
     Constants.Enabled                 = Enabled ? 1u : 0u;
+    Constants.LocalExposure           = LocalExposure ? 1u : 0u;
 
     MapHelper<RTXPTToneMappingConstants> Mapped{pContext, m_ToneMappingCB, MAP_WRITE, MAP_FLAG_DISCARD};
     if (!Mapped)
@@ -716,11 +722,13 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     RTXPTToneMappingParameters Params          = PrepareToneMappingParameters(*Attribs.pParams, m_ComputeSupported);
     const bool                 UseAutoExposure = Params.AutoExposure;
     const bool                 bResolved       = Attribs.pExposureSRV != nullptr;
-    //A resolved exposure is the only exposure: the Sample's auto exposure must not apply another.
-    if (bResolved && UseAutoExposure)
+    const bool                 bLocal          = Attribs.pLocalExposureSRV != nullptr;
+    //A resolved exposure is the only exposure: the Sample's auto exposure must not apply another. Local exposure is
+    //relative to a resolved exposure.
+    if ((bResolved && UseAutoExposure) || (bLocal && !bResolved))
         return false;
 
-    if (!UpdateToneMappingConstants(pContext, Params, Attribs.Enabled, bResolved))
+    if (!UpdateToneMappingConstants(pContext, Params, Attribs.Enabled, bResolved, bLocal))
         return false;
 
     if (UseAutoExposure)
@@ -750,7 +758,8 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     const bool    ToneMapBound =
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Color", Attribs.pSourceSRV, true) &&
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Luminance", pToneMapLuminanceSRV, false) &&
-        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Exposure", bResolved ? Attribs.pExposureSRV : m_FallbackExposureSRV.RawPtr(), false);
+        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Exposure", bResolved ? Attribs.pExposureSRV : m_FallbackExposureSRV.RawPtr(), false) &&
+        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_LocalExposure", bLocal ? Attribs.pLocalExposureSRV : m_FallbackLocalExposureSRV.RawPtr(), false);
     if (!ToneMapBound)
         return false;
 
