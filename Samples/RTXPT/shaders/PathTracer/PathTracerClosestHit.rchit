@@ -127,12 +127,8 @@ namespace PathTracer
         if (hasVertexTangent && flipNormal)
             worldNormal = -worldNormal;
 
-        // Preserve the tangential component across the horizon. A small positive component
-        // keeps normalization defined even for a mapped normal opposite to the face.
-        const float minFaceCosine = 1e-4;
-        const float faceCosine = dot(worldNormal, faceNormal);
-        if (faceCosine < minFaceCosine)
-            worldNormal = normalize(worldNormal + (minFaceCosine - faceCosine) * faceNormal);
+        const float3 view = normalize(-rayDir);
+        worldNormal = CorrectShadingNormal(worldNormal, faceNormal, view);
 
         // Reproject the tangent after perturbation. Flipping N changes the sign needed to recover B.
         const float3 projected = vertexTangent.xyz - worldNormal * dot(vertexTangent.xyz, worldNormal);
@@ -206,7 +202,7 @@ namespace PathTracer
         ShadingData shadingData;
         shadingData.posW        = worldPos;
         shadingData.N           = worldNormal;
-        shadingData.V           = normalize(-rayDir);
+        shadingData.V           = view;
         shadingData.T           = tangent;
         shadingData.B           = normalize(cross(worldNormal, tangent) * tangentSign);
         shadingData.materialID  = materialID;

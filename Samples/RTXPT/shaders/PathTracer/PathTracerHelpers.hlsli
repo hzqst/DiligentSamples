@@ -65,6 +65,25 @@ typedef uint3    lpuint3;
 typedef uint4    lpuint4;
 #endif
 
+// All inputs are unit vectors. The face normal points toward the viewer.
+float3 CorrectShadingNormal(float3 normal, float3 faceNormal, float3 view)
+{
+    // Keep the tangential component even when a normal map crosses the face horizon.
+    // A positive floor also handles a mapped normal exactly opposite the face.
+    const float minCosine = 1e-4;
+    const float faceCosine = dot(normal, faceNormal);
+    if (faceCosine < minCosine)
+        normal = normalize(normal + (minCosine - faceCosine) * faceNormal);
+
+    // A smooth normal can still face away from the viewer at a silhouette, where
+    // the BSDF would reject both evaluation and sampling. The face is oriented
+    // toward the viewer, so adding a view component preserves the face hemisphere.
+    const float viewCosine = dot(normal, view);
+    if (viewCosine < minCosine)
+        normal = normalize(normal + (minCosine - viewCosine) * view);
+    return normal;
+}
+
 float3 ComputeRayOrigin(float3 worldPosition, float3 faceNormal, float positionErrorScale)
 {
     // A single error magnitude avoids sliding sideways across triangle creases.
