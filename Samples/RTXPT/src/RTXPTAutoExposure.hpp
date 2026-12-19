@@ -24,14 +24,20 @@ constexpr float RTXPTMaxAutoExposureEV      = 32.0f;
 constexpr float RTXPTTraceClampExposure = 1.0f;
 //The longest frame time one adaptation step uses: a longer pause or missing frames adapt as if this much had passed.
 constexpr double RTXPTMaxAutoExposureDeltaSeconds = 1.0;
+//The default centre weight of the meter and strength of local exposure (RTXPTAutoExposureParameters), both in [0, 1].
+constexpr float RTXPTDefaultAutoExposureCenterWeight = 1.0f;
+constexpr float RTXPTDefaultLocalExposureStrength    = 0.5f;
 
 //The auto exposure of one Render (RTXPTViewDisplaySettings::AutoExposure). Exposures are log2 of the linear multiplier
 //tone mapping applies, higher brighter, not EV100. The frame uses 2^clamp(b + CompensationEV, MinEV, MaxEV) for the
 //base exposure b of the committed state, or SeedEV when the state restarts (RTXPTAutoExposure::RequestSeed). Key,
 //BrightenSeconds and DarkenSeconds steer the adaptation of b towards log2(Key) minus the mean log2 luminance of the
-//frame's HDR (RTXPTAutoExposure::Meter). Render rejects a key that is not a finite positive number, limits outside
+//frame's HDR (RTXPTAutoExposure::Meter), CenterWeight of the way from a plain mean to one that weighs each pixel by
+//(1 - 2 d)^2 for its distance d from the centre in units of the view's size. LocalStrength is the share of each area's
+//difference from that exposure that local exposure takes back in tone mapping (RTXPTAutoExposure::GetLocalExposure), 0
+//for none. Render rejects a key that is not a finite positive number, limits outside
 //[RTXPTMinAutoExposureEV, RTXPTMaxAutoExposureEV] or out of order, time constants that are not finite numbers of at
-//least 0 and seeds or compensations that are not finite.
+//least 0, a centre weight or local strength outside [0, 1] and seeds or compensations that are not finite.
 struct RTXPTAutoExposureParameters
 {
     bool  Enabled         = false;
@@ -42,6 +48,8 @@ struct RTXPTAutoExposureParameters
     float MaxEV           = 16.0f;
     float BrightenSeconds = 1.0f;
     float DarkenSeconds   = 0.25f;
+    float CenterWeight    = RTXPTDefaultAutoExposureCenterWeight;
+    float LocalStrength   = RTXPTDefaultLocalExposureStrength;
 };
 
 //Whether Params are ones Render accepts (RTXPTAutoExposureParameters), whatever Enabled.
@@ -114,7 +122,9 @@ struct RTXPTAutoExposureStats
  *     or the seed, with the frame's compensation and limits. Ray reconstruction and tone mapping read it; it does not
  *     change until the next BeginFrame.
  *  2. Meter reduces the log2 luminance of the frame's linear HDR before Bloom and writes the pending state from it
- *     (RTXPTAutoExposure.csh). The frame's colors keep the exposure of step 1.
+ *     (RTXPTAutoExposure.csh). The frame's colors keep the exposure of step 1. With a local strength it also writes the
+ *     local exposure of the frame's tiles relative to that exposure (GetLocalExposure), which tone mapping applies on
+ *     top of it.
  *  3. The host commits the pending state once it has accepted the whole frame, or aborts it. Committing swaps the two
  *     state textures and takes the frame's time as the start of the next step; nothing waits for the GPU. A frame that is
  *     not committed leaves the committed state, its time and a requested seed as they were.
@@ -140,6 +150,9 @@ public:
     void Abort();
     //The exposure of the latest BeginFrame (1x1 R32F, a linear multiplier).
     ITexture* GetUsedExposure() const { return m_Used; }
+    //The local exposure the latest Meter wrote (RGBA32F, one texel per RTXPT_AUTO_EXPOSURE_TILE_SIZE tile of the meter,
+    //see RTXPTAutoExposureShared.h), null when its frame has no local strength or has not been metered.
+    ITexture* GetLocalExposure() const { return m_bLocalMetered ? m_Local.RawPtr() : nullptr; }
     //The state the latest Meter wrote (RTXPT_AUTO_EXPOSURE_STATE_TEXELS x 1 RGBA32F, see RTXPTAutoExposureShared.h),
     //committed or not; null before the first Meter. GetCommittedState is the state the next frame continues.
     ITexture*                     GetPendingState() const { return m_bMetered ? m_States[m_MeteredIndex].RawPtr() : nullptr; }
@@ -150,6 +163,7 @@ private:
     RefCntAutoPtr<IPipelineState> CreatePipeline(IShaderSourceInputStreamFactory* Shaders, const char* Name, const char* EntryPoint);
     bool                          UpdateConstants(IDeviceContext* Context);
     bool                          PrepareTiles(Uint32 Width, Uint32 Height);
+    bool                          PrepareLocal(Uint32 TilesX, Uint32 TilesY);
     bool                          Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY);
 
     //Declared first, so they are released last: the pipelines are created from them.
@@ -157,11 +171,12 @@ private:
     RefCntAutoPtr<IPipelineStateCache>    m_PSOCache;
     RefCntAutoPtr<IRenderDevice>          m_Device;
     RefCntAutoPtr<IBuffer>                m_Constants;
-    RefCntAutoPtr<IPipelineState>         m_BeginPSO, m_MeterPSO, m_AdaptPSO;
-    RefCntAutoPtr<IShaderResourceBinding> m_BeginSRB, m_MeterSRB, m_AdaptSRB;
+    RefCntAutoPtr<IPipelineState>         m_BeginPSO, m_MeterPSO, m_AdaptPSO, m_LocalPSO;
+    RefCntAutoPtr<IShaderResourceBinding> m_BeginSRB, m_MeterSRB, m_AdaptSRB, m_LocalSRB;
     RefCntAutoPtr<ITexture>               m_Used;
     RefCntAutoPtr<ITexture>               m_States[2];
     RefCntAutoPtr<IBuffer>                m_Tiles;
+    RefCntAutoPtr<ITexture>               m_Local;
     RTXPTAutoExposureParameters           m_Params;
     RTXPTAutoExposureStats                m_Stats;
     //The time of the last committed frame with a finite time, and that of the frame in flight.
@@ -175,9 +190,11 @@ private:
     //The state texture the latest Meter wrote, which a commit makes the committed one.
     Uint32 m_MeteredIndex = 0;
     bool   m_bMetered     = false;
-    Uint32 m_TilesX       = 0;
-    Uint32 m_TileCount    = 0;
-    bool   m_Ready        = false;
+    //Whether the latest Meter wrote the local exposure.
+    bool   m_bLocalMetered = false;
+    Uint32 m_TilesX        = 0;
+    Uint32 m_TileCount     = 0;
+    bool   m_Ready         = false;
 };
 
 //Aborts the frame of AutoExposure, when not null, unless the frame that began it succeeds.

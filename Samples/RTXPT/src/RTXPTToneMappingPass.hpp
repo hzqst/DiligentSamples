@@ -101,6 +101,10 @@ struct RTXPTToneMappingRenderAttribs
     //then multiplies the HDR by it instead of the exposure of pParams, whose ExposureCompensation, camera and white balance
     //exposure are left out; pParams must not request AutoExposure, so no second exposure is applied.
     ITextureView* pExposureSRV = nullptr;
+    //Optional, with pExposureSRV: the local exposure of the source's tiles (RTXPTAutoExposure::GetLocalExposure), whose
+    //tiles cover the source from its top left. Tone mapping then also multiplies each pixel by its local exposure, blended
+    //from the nearest tiles (ToneMapping.ps.hlsli GetLocalExposure).
+    ITextureView* pLocalExposureSRV = nullptr;
 };
 
 class RTXPTToneMappingPass
@@ -127,7 +131,7 @@ public:
 private:
     bool CreateSamplers(IRenderDevice* pDevice);
     bool CreateLuminanceResources(IRenderDevice* pDevice, Uint32 Width, Uint32 Height, TEXTURE_FORMAT SourceFormat);
-    bool UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, bool Enabled, bool ResolvedExposure);
+    bool UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, bool Enabled, bool ResolvedExposure, bool LocalExposure);
 
     IRenderStateCache*                    m_pStateCache = nullptr; // Owned by RTXPTSample; set in Initialize.
     IPipelineStateCache*                  m_pPSOCache   = nullptr; // Owned by the caller of Initialize; may be null.
@@ -144,6 +148,9 @@ private:
     //Bound to t_Exposure when no resolved exposure is given; the shader then never reads it.
     RefCntAutoPtr<ITexture>     m_FallbackExposureTexture;
     RefCntAutoPtr<ITextureView> m_FallbackExposureSRV;
+    //Bound to t_LocalExposure when no local exposure is given; the shader then never reads it.
+    RefCntAutoPtr<ITexture>     m_FallbackLocalExposureTexture;
+    RefCntAutoPtr<ITextureView> m_FallbackLocalExposureSRV;
     RefCntAutoPtr<ISampler>     m_LinearSampler;
     RefCntAutoPtr<ISampler>     m_PointSampler;
     RTXPTToneMappingPassStats   m_Stats;

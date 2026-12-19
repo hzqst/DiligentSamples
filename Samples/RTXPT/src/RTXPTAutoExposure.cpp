@@ -12,6 +12,7 @@ namespace
 {
 //RTXPTAutoExposureShared.h.
 constexpr Uint32 kTileSize          = 16;
+constexpr Uint32 kLocalGroupSize    = 8;
 constexpr Uint32 kStateTexels       = 2;
 constexpr Uint32 kStateTextureCount = 2;
 
@@ -31,22 +32,31 @@ struct RTXPTAutoExposureConstants
     Uint32 Height          = 0;
     Uint32 TilesX          = 0;
     Uint32 TileCount       = 0;
-    Uint32 _Padding0       = 0;
-    Uint32 _Padding1       = 0;
+    float  CenterWeight    = 0;
+    float  LocalStrength   = 0;
 };
 static_assert(sizeof(RTXPTAutoExposureConstants) == 64, "RTXPTAutoExposureConstants must match RTXPTAutoExposureShared.h");
 
-//RTXPTAutoExposureTile: the sum of a tile's log2 luminances and their count.
-constexpr Uint32 kTileStride = sizeof(float) + sizeof(Uint32);
+//RTXPTAutoExposureTile: the sum of a tile's log2 luminances and their count, and the weighted sum and the weights.
+constexpr Uint32 kTileStride = sizeof(float) + sizeof(Uint32) + 2 * sizeof(float);
+static_assert(kTileStride == 16, "RTXPTAutoExposureTile must match RTXPTAutoExposureShared.h");
+
+//Whether Value is a finite number in [0, 1].
+bool IsUnitFraction(float Value)
+{
+    //NaN fails both comparisons.
+    return Value >= 0.0f && Value <= 1.0f;
+}
 } // namespace
 
 bool IsValidRTXPTAutoExposure(const RTXPTAutoExposureParameters& Params)
 {
     //NaN fails every comparison, so it is rejected like a value out of range.
-    const bool bKey    = std::isfinite(Params.Key) && Params.Key > 0;
-    const bool bLimits = Params.MinEV >= RTXPTMinAutoExposureEV && Params.MaxEV <= RTXPTMaxAutoExposureEV && Params.MinEV <= Params.MaxEV;
-    const bool bTimes  = std::isfinite(Params.BrightenSeconds) && std::isfinite(Params.DarkenSeconds) && Params.BrightenSeconds >= 0 && Params.DarkenSeconds >= 0;
-    return bKey && bLimits && bTimes && std::isfinite(Params.SeedEV) && std::isfinite(Params.CompensationEV);
+    const bool bKey     = std::isfinite(Params.Key) && Params.Key > 0;
+    const bool bLimits  = Params.MinEV >= RTXPTMinAutoExposureEV && Params.MaxEV <= RTXPTMaxAutoExposureEV && Params.MinEV <= Params.MaxEV;
+    const bool bTimes   = std::isfinite(Params.BrightenSeconds) && std::isfinite(Params.DarkenSeconds) && Params.BrightenSeconds >= 0 && Params.DarkenSeconds >= 0;
+    const bool bShaping = IsUnitFraction(Params.CenterWeight) && IsUnitFraction(Params.LocalStrength);
+    return bKey && bLimits && bTimes && bShaping && std::isfinite(Params.SeedEV) && std::isfinite(Params.CompensationEV);
 }
 
 const char* GetRTXPTAutoExposureSeedReasonName(RTXPTAutoExposureSeedReason Reason)
@@ -130,14 +140,16 @@ RTXPTErrorCode RTXPTAutoExposure::Initialize(IRenderDevice* Device, IRenderState
     m_BeginPSO = CreatePipeline(Shaders, "RTXPT auto exposure begin", "BeginFrame");
     m_MeterPSO = CreatePipeline(Shaders, "RTXPT auto exposure meter", "MeterLuminance");
     m_AdaptPSO = CreatePipeline(Shaders, "RTXPT auto exposure adapt", "Adapt");
-    if (!m_BeginPSO || !m_MeterPSO || !m_AdaptPSO)
+    m_LocalPSO = CreatePipeline(Shaders, "RTXPT local exposure", "LocalExposure");
+    if (!m_BeginPSO || !m_MeterPSO || !m_AdaptPSO || !m_LocalPSO)
         return RTXPTErrorCode::AutoExposureSetupFailed;
     m_BeginPSO->CreateShaderResourceBinding(&m_BeginSRB, true);
     m_MeterPSO->CreateShaderResourceBinding(&m_MeterSRB, true);
     m_AdaptPSO->CreateShaderResourceBinding(&m_AdaptSRB, true);
-    if (!m_BeginSRB || !m_MeterSRB || !m_AdaptSRB)
+    m_LocalPSO->CreateShaderResourceBinding(&m_LocalSRB, true);
+    if (!m_BeginSRB || !m_MeterSRB || !m_AdaptSRB || !m_LocalSRB)
         return RTXPTErrorCode::AutoExposureSetupFailed;
-    for (auto* SRB : {m_BeginSRB.RawPtr(), m_MeterSRB.RawPtr(), m_AdaptSRB.RawPtr()})
+    for (auto* SRB : {m_BeginSRB.RawPtr(), m_MeterSRB.RawPtr(), m_AdaptSRB.RawPtr(), m_LocalSRB.RawPtr()})
     {
         auto* Constants = SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "g_AutoExposureConstants");
         if (!Constants)
@@ -198,6 +210,8 @@ bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
     Constants.Height          = m_Stats.MeterHeight;
     Constants.TilesX          = m_TilesX;
     Constants.TileCount       = m_TileCount;
+    Constants.CenterWeight    = m_Params.CenterWeight;
+    Constants.LocalStrength   = m_Params.LocalStrength;
     MapHelper<RTXPTAutoExposureConstants> Mapped{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
     if (!Mapped)
         return false;
@@ -219,7 +233,8 @@ bool RTXPTAutoExposure::Dispatch(IDeviceContext* Context, IShaderResourceBinding
 RTXPTErrorCode RTXPTAutoExposure::BeginFrame(IDeviceContext* Context, const RTXPTAutoExposureParameters& Params, double Time)
 {
     Abort();
-    m_bFrameBegun = false;
+    m_bFrameBegun   = false;
+    m_bLocalMetered = false;
     if (!m_Ready || !Context || !Params.Enabled || !IsValidRTXPTAutoExposure(Params))
         return RTXPTErrorCode::InvalidArgument;
     m_Params    = Params;
@@ -280,6 +295,27 @@ bool RTXPTAutoExposure::PrepareTiles(Uint32 Width, Uint32 Height)
     return true;
 }
 
+//The local exposure texture of TilesX x TilesY tiles, created again only when the number of tiles changes, since tone
+//mapping finds the tiles from its size.
+bool RTXPTAutoExposure::PrepareLocal(Uint32 TilesX, Uint32 TilesY)
+{
+    const bool bMatches = m_Local && m_Local->GetDesc().Width == TilesX && m_Local->GetDesc().Height == TilesY;
+    if (!bMatches)
+    {
+        m_Local.Release();
+        TextureDesc Desc;
+        Desc.Name      = "RTXPT local exposure";
+        Desc.Type      = RESOURCE_DIM_TEX_2D;
+        Desc.Width     = TilesX;
+        Desc.Height    = TilesY;
+        Desc.MipLevels = 1;
+        Desc.Format    = TEX_FORMAT_RGBA32_FLOAT;
+        Desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
+        m_Device->CreateTexture(Desc, nullptr, &m_Local);
+    }
+    return m_Local != nullptr;
+}
+
 RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, RTXPTGpuProfiler* Profiler)
 {
     if (!Context || !HDR || !Width || !Height || HDR->GetDesc().Width < Width || HDR->GetDesc().Height < Height)
@@ -303,6 +339,20 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
     m_AdaptSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Committed")->Set(m_States[m_Stats.CommittedIndex]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     m_AdaptSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Pending")->Set(m_States[Pending]->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     Dispatch(Context, m_AdaptSRB, m_AdaptPSO, 1, 1);
+    //Local exposure compares the tiles with the exposure the frame began with, so it reads the committed state, not the
+    //pending one Adapt just wrote.
+    const bool bLocal = m_Params.LocalStrength > 0;
+    if (bLocal)
+    {
+        const Uint32 TilesY = m_TileCount / m_TilesX;
+        if (!PrepareLocal(m_TilesX, TilesY))
+            return RTXPTErrorCode::AutoExposureFailed;
+        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Tiles")->Set(m_Tiles->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Committed")->Set(m_States[m_Stats.CommittedIndex]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Local")->Set(m_Local->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+        Dispatch(Context, m_LocalSRB, m_LocalPSO, (m_TilesX + kLocalGroupSize - 1) / kLocalGroupSize, (TilesY + kLocalGroupSize - 1) / kLocalGroupSize);
+    }
+    m_bLocalMetered = bLocal;
     ++m_Stats.Meters;
     m_MeteredIndex       = Pending;
     m_bMetered           = true;

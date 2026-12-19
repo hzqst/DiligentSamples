@@ -105,7 +105,11 @@ RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HD
     Tone.Height     = m_Height;
     Tone.pParams    = &ToneParameters;
     if (AutoExposure)
-        Tone.pExposureSRV = AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    {
+        Tone.pExposureSRV      = AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+        ITexture* const pLocal = AutoExposure->GetLocalExposure();
+        Tone.pLocalExposureSRV = pLocal ? pLocal->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
+    }
     RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::ToneMapping};
     if (!m_ToneMapping.Render(Context, Tone))
         return RTXPTErrorCode::ToneMappingFailed;

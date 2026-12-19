@@ -29,9 +29,10 @@ struct RTXPTToneMappingConstants
     float    AutoExposureLumValueMax;
     float3x4 ColorTransform;
     uint     Enabled;
-    uint     _Padding0;
-    uint     _Padding1;
-    uint     _Padding2;
+    // Nonzero: t_LocalExposure holds the local exposure of the resolved exposure (RTXPTAutoExposureShared.h).
+    uint LocalExposure;
+    uint _Padding1;
+    uint _Padding2;
 };
 
 #endif
