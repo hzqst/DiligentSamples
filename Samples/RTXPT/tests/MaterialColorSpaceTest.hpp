@@ -50,6 +50,7 @@ RWStructuredBuffer<float4> Output;
 )" :
                                                     R"(
 #include "PathTracer/BSDFs/MaterialBridge.hlsli"
+#include "PathTracer/PathTracerHelpers.hlsli"
 )" + std::string{ColorSamplerIndexSetter} + R"(
 RWStructuredBuffer<float4> Output;
 [numthreads(2,1,1)] void main(uint3 id : SV_GroupID, uint lane : SV_GroupIndex)
@@ -108,10 +109,10 @@ RWStructuredBuffer<float4> Output;
     const float3 face = -dir;
     const float3 view = float3(0.8, 0, 0.6);
     const float3 smoothNormal = float3(-0.8, 0, 0.6);
-    const float3 corrected = Bridge::correctShadingNormal(smoothNormal, face, view);
+    const float3 corrected = CorrectShadingNormal(smoothNormal, face, view);
     Output[offset + 13] = float4(dot(corrected, view), dot(corrected, face), length(corrected), corrected.x);
-    const float3 valid = Bridge::correctShadingNormal(smoothNormal, face, face);
-    const float3 opposite = Bridge::correctShadingNormal(-face, face, view);
+    const float3 valid = CorrectShadingNormal(smoothNormal, face, face);
+    const float3 opposite = CorrectShadingNormal(-face, face, view);
     Output[offset + 14] = float4(valid - smoothNormal, dot(opposite, face));
 }
 )");

@@ -127,7 +127,8 @@ namespace PathTracer
         if (hasVertexTangent && flipNormal)
             worldNormal = -worldNormal;
 
-        worldNormal = Bridge::correctShadingNormal(worldNormal, faceNormal, -rayDir);
+        const float3 view = normalize(-rayDir);
+        worldNormal = CorrectShadingNormal(worldNormal, faceNormal, view);
 
         // Reproject the tangent after perturbation. Flipping N changes the sign needed to recover B.
         const float3 projected = vertexTangent.xyz - worldNormal * dot(vertexTangent.xyz, worldNormal);
@@ -201,7 +202,7 @@ namespace PathTracer
         ShadingData shadingData;
         shadingData.posW        = worldPos;
         shadingData.N           = worldNormal;
-        shadingData.V           = normalize(-rayDir);
+        shadingData.V           = view;
         shadingData.T           = tangent;
         shadingData.B           = normalize(cross(worldNormal, tangent) * tangentSign);
         shadingData.materialID  = materialID;
