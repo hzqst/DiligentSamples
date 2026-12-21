@@ -92,27 +92,31 @@ namespace Bridge
 
     static const float3 kNeutralTangentNormal = float3(0.0, 0.0, 1.0);
 
+    // The encoded normal map texel at uv, before unpacking.
+    float3 sampleEncodedNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
+    {
+        return sampleMaterialTexture(material.normalTextureIndex, MaterialSamplerIndex(material, kSamplerNormal),
+                material.normalTextureSlice, uv, footprint, material.normalUV).xyz;
+    }
+
     // Tangent-space normal unpacked to [-1, 1] with NormalScale applied to xy. Returns (0,0,1) when there is no
-    // normal map, which the caller treats as "no perturbation". A normal map with scrolling layers is the average of
-    // one sample per layer, each at uv moved by the layer's velocity times time, in seconds.
+    // normal map, which the caller treats as "no perturbation". A normal map with scrolling layers unpacks the average
+    // of one sample per layer, each at uv moved by the layer's velocity times time, in seconds; one without samples it
+    // once, at rest.
     float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint, float time)
     {
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
             return kNeutralTangentNormal;
 
-        const uint normalSampler = MaterialSamplerIndex(material, kSamplerNormal);
-        const uint layerCount    = min(material.normalScrollLayerCount, kMaxNormalScrollLayers);
-        float3     encoded       = 0.0;
-        if (layerCount == 0u)
-            encoded = sampleMaterialTexture(material.normalTextureIndex, normalSampler, material.normalTextureSlice, uv, footprint, material.normalUV).xyz;
-        for (uint layer = 0u; layer < layerCount; ++layer)
+        const uint layerCount  = min(material.normalScrollLayerCount, kMaxNormalScrollLayers);
+        const uint sampleCount = max(layerCount, 1u);
+        float3     encoded     = 0.0;
+        for (uint layer = 0u; layer < sampleCount; ++layer)
         {
-            const float2 layerUV = uv + NormalScrollVelocity(material, layer) * time;
-            encoded += sampleMaterialTexture(material.normalTextureIndex, normalSampler, material.normalTextureSlice, layerUV, footprint, material.normalUV).xyz;
+            const float2 offset = layerCount == 0u ? float2(0.0, 0.0) : NormalScrollVelocity(material, layer) * time;
+            encoded += sampleEncodedNormal(material, uv + offset, footprint);
         }
-        if (layerCount > 1u)
-            encoded /= float(layerCount);
-        float3 n = encoded * 2.0 - 1.0;
+        float3 n = encoded / float(sampleCount) * 2.0 - 1.0;
         // Opposing normals can cancel in a mip. Both 127 and 128 encode zero within half
         // an RGBA8 step per channel. Reject that residual before applying normalScale.
         const float normalStep = 2.0 / 255.0;

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <climits>
 #include <cstddef>
 
@@ -39,10 +40,11 @@ constexpr Uint32 kMaterialSamplerMask     = kMaterialSamplerCapacity - 1;
 constexpr Uint32 kSamplersPerWord         = sizeof(Uint32) * CHAR_BIT / kMaterialSamplerBits;
 constexpr Uint32 kSamplerIndexWords       = (static_cast<Uint32>(RTXPTSamplerSlot::Count) + kSamplersPerWord - 1) / kSamplersPerWord;
 // The scrolling layers of a normal map: one texture coordinate velocity per layer, two layers per float4. Keep in sync
-// with kMaxNormalScrollLayers in PathTracerShared.h.
+// with kMaxNormalScrollLayers and kNormalScrollLayersPerVector in PathTracerShared.h.
 constexpr Uint32 kMaxNormalScrollLayers       = 4;
 constexpr Uint32 kNormalScrollLayersPerVector = 2;
 constexpr Uint32 kNormalScrollVelocityVectors = kMaxNormalScrollLayers / kNormalScrollLayersPerVector;
+static_assert(kMaxNormalScrollLayers % kNormalScrollLayersPerVector == 0, "Every normal scroll velocity vector holds whole layers");
 
 // GPU material record consumed by the reference path tracer (mirrors MaterialPTData in PathTracer/PathTracerShared.h).
 // One entry per GLTF material; the closest-hit / any-hit shaders index it via SubInstanceData::MaterialID.
@@ -157,7 +159,7 @@ static_assert(offsetof(MaterialPTData, shadowNoLFadeout) == 136,
 static_assert(offsetof(MaterialPTData, normalScrollLayerCount) == 140,
               "MaterialPTData normalScrollLayerCount offset must match PathTracer/PathTracerShared.h");
 
-// The texture coordinate velocity of normal map layer Layer (MaterialPTData::normalScrollVelocities). Mirrors
+// The texture coordinate velocity of the normal map layer at index Layer (MaterialPTData::normalScrollVelocities). Mirrors
 // NormalScrollVelocity in PathTracerShared.h.
 inline float2 GetNormalScrollVelocity(const MaterialPTData& Data, Uint32 Layer)
 {
@@ -165,7 +167,7 @@ inline float2 GetNormalScrollVelocity(const MaterialPTData& Data, Uint32 Layer)
     return Layer % kNormalScrollLayersPerVector == 0 ? float2{Vector.x, Vector.y} : float2{Vector.z, Vector.w};
 }
 
-// Replaces the texture coordinate velocity of normal map layer Layer.
+// Replaces the texture coordinate velocity of the normal map layer at index Layer.
 inline void SetNormalScrollVelocity(MaterialPTData& Data, Uint32 Layer, const float2& Velocity)
 {
     float4& Vector = Data.normalScrollVelocities[Layer / kNormalScrollLayersPerVector];
@@ -219,10 +221,19 @@ constexpr Uint32 kMaterialPathDecompositionFlag_IgnoreMeshTangentSpace          
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Mask          = 0xF0u;
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Shift         = 4u;
 
-// Whether the normal map of the material moves with time, so that the surface changes from frame to frame.
+// Whether the normal map of the material moves with time: it perturbs the normal and a layer of it has a velocity.
+// Mirrors HasScrollingNormalMap in PathTracerShared.h.
 inline bool HasScrollingNormalMap(const MaterialPTData& Data)
 {
-    return Data.normalScrollLayerCount != 0u && (Data.flags & kMaterialFlag_HasNormalTexture) != 0u;
+    if ((Data.flags & kMaterialFlag_HasNormalTexture) == 0u || Data.normalScale == 0.0f)
+        return false;
+    const Uint32 LayerCount = std::min(Data.normalScrollLayerCount, kMaxNormalScrollLayers);
+    for (Uint32 Layer = 0; Layer < LayerCount; ++Layer)
+    {
+        if (GetNormalScrollVelocity(Data, Layer) != float2{0, 0})
+            return true;
+    }
+    return false;
 }
 
 } // namespace Diligent

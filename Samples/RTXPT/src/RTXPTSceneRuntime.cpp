@@ -38,6 +38,11 @@ bool IsFinite(float Value)
     return std::isfinite(Value);
 }
 
+bool IsFinite(const float4& Vector)
+{
+    return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z) && IsFinite(Vector.w);
+}
+
 bool IsFinite(const float4x4& Matrix)
 {
     for (Uint32 Row = 0; Row < 4; ++Row)
@@ -491,7 +496,7 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
         return RTXPTSceneResult::InvalidArgument;
     for (const float4& Velocities : Data.normalScrollVelocities)
     {
-        if (!IsFinite(Velocities.x) || !IsFinite(Velocities.y) || !IsFinite(Velocities.z) || !IsFinite(Velocities.w))
+        if (!IsFinite(Velocities))
             return RTXPTSceneResult::InvalidArgument;
     }
     const struct

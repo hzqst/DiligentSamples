@@ -403,7 +403,7 @@ struct MaterialPTData
     float4 normalScrollVelocities[kMaxNormalScrollLayers / kNormalScrollLayersPerVector]; // offset 352
 };
 
-// The texture coordinate velocity of normal map layer layer. Mirrors Diligent::GetNormalScrollVelocity in
+// The texture coordinate velocity of the normal map layer at index layer. Mirrors Diligent::GetNormalScrollVelocity in
 // RTXPTMaterialData.hpp.
 float2 NormalScrollVelocity(MaterialPTData material, uint layer)
 {
@@ -448,6 +448,21 @@ static const uint kMaterialFlagAlphaBlend                  = 0x2000u;
 static const uint kMaterialFlagCullBackFaces               = 0x4000u;
 static const uint kMaterialFlagTwoSidedEmission            = 0x8000u;
 static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
+
+// Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
+// Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.
+bool HasScrollingNormalMap(MaterialPTData material)
+{
+    if ((material.flags & kMaterialFlagHasNormalTexture) == 0u || material.normalScale == 0.0)
+        return false;
+    const uint layerCount = min(material.normalScrollLayerCount, kMaxNormalScrollLayers);
+    for (uint layer = 0u; layer < layerCount; ++layer)
+    {
+        if (any(NormalScrollVelocity(material, layer) != 0.0))
+            return true;
+    }
+    return false;
+}
 
 // Texture alpha is one for an absent map. Preserve texture-only masks from legacy scene loaders.
 float MaterialCoverage(MaterialPTData material, float textureAlpha)

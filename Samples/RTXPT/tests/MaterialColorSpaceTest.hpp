@@ -1,7 +1,7 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 19;
+constexpr Uint32 ColorSamplesPerMaterial = 21;
 // Sampler table indices of the color sampling shader. Only the address mode along U differs.
 constexpr Uint32 ColorWrapSampler  = 0;
 constexpr Uint32 ColorClampSampler = 1;
@@ -81,26 +81,45 @@ RWStructuredBuffer<float4> Output;
     m.normalTextureIndex = m.metallicRoughnessTextureIndex;
     Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full, 0.0), Bridge::getBaseColor(m, uv, full).r);
 
-    // The scrolling layers the upload wrote, then scrolling at level zero of the black/white columns, along U only.
+    // Slots 15 and 16 read back the layer velocities the upload wrote, 17 to 20 scroll along U over the black (U 0.25)
+    // and white (U 0.75) texel centers at level zero. The texels are gray, so an unpacked normal is the unit diagonal,
+    // negative below half white and positive above, or +Z at exactly half.
     Output[offset + 15] = float4(NormalScrollVelocity(m, 0), NormalScrollVelocity(m, 1));
     Output[offset + 16] = float4(NormalScrollVelocity(m, 2), NormalScrollVelocity(m, 3));
-    const float2 halfRepeat = float2(0.5, 0.0);
+    const float2 halfRepeatVelocity = float2(0.5, 0.0);
     MaterialPTData scrolled = m;
-    scrolled.normalScrollVelocities[0] = float4(halfRepeat, 0.0, 0.0);
-    scrolled.normalScrollVelocities[1] = float4(halfRepeat, halfRepeat);
+    scrolled.normalScrollVelocities[0] = float4(halfRepeatVelocity, 0.0, 0.0);
+    scrolled.normalScrollVelocities[1] = float4(halfRepeatVelocity, halfRepeatVelocity);
     scrolled.normalScrollLayerCount = 0;
     const float atRest = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).x;
     scrolled.normalScrollLayerCount = 1;
     const float oneLayer = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).x;
     const float twoSeconds = Bridge::getTangentNormal(scrolled, uv, footprint, 2.0).x;
-    // The second layer stays on the black column, so the average encodes zero.
+    // From U 0.4375, an eighth white, a quarter repeat forward reaches seven eighths white, backward one eighth.
+    MaterialPTData forward = scrolled;
+    forward.normalScrollVelocities[0] = float4(0.25, 0.0, 0.0, 0.0);
+    const float scrolledForward = Bridge::getTangentNormal(forward, float2(0.4375, 0.25), footprint, 1.0).x;
+    Output[offset + 17] = float4(atRest, oneLayer, twoSeconds, scrolledForward);
+    // The second layer stays on the black column: two layers average to half white, three (one white) to a third.
     scrolled.normalScrollLayerCount = 2;
-    const float averaged = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z;
-    Output[offset + 17] = float4(atRest, oneLayer, twoSeconds, averaged);
+    const float twoLayers = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z;
+    scrolled.normalScrollVelocities[1] = float4(0.0, 0.0, halfRepeatVelocity);
+    scrolled.normalScrollLayerCount = 3;
+    const float threeLayers = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).x;
     // The first two layers stay, the last two move onto the white column.
-    scrolled.normalScrollVelocities[0] = float4(0.0, 0.0, 0.0, 0.0);
+    scrolled.normalScrollVelocities[0] = 0.0;
+    scrolled.normalScrollVelocities[1] = float4(halfRepeatVelocity, -halfRepeatVelocity);
     scrolled.normalScrollLayerCount = kMaxNormalScrollLayers;
-    Output[offset + 18] = float4(Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z, float(m.normalScrollLayerCount), 0.0, 0.0);
+    const float fourLayers = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z;
+    Output[offset + 18] = float4(twoLayers, threeLayers, fourLayers, 0.0);
+    Output[offset + 19] = float4(float(m.normalScrollLayerCount), 0.0, 0.0, 0.0);
+    // Which normal maps scroll: the uploaded one, not one without velocities, nor one whose scale removes it.
+    MaterialPTData still = m;
+    still.normalScrollVelocities[0] = 0.0;
+    still.normalScrollVelocities[1] = 0.0;
+    MaterialPTData flat = m;
+    flat.normalScale = 0.0;
+    Output[offset + 20] = float4(HasScrollingNormalMap(m), HasScrollingNormalMap(still), HasScrollingNormalMap(flat), 0.0);
     const MaterialTextureFootprint collapsed = ComputeMaterialFootprint(2, dir, e1, e1, e1.xy, e2.xy);
     Output[offset + 7] = Bridge::getBaseColor(m, uv, collapsed);
     const MaterialTextureFootprint grazing = ComputeMaterialFootprint(1, e1, e1, e2, e1.xy, e2.xy);
@@ -408,20 +427,27 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
             Near(1.0f, S[14].w, "opposite mapped normal falls back to the face");
             std::cout << "PASS: one SRV, non-uniform sampler indices, wrap=" << S[10].x << ", clamp=" << S[11].x << '\n';
 
-            const float GPUScrollVelocities[] = {S[15].x, S[15].y, S[15].z, S[15].w, S[16].x, S[16].y, S[16].z, S[16].w};
+            MaterialPTData GPUScrollLayers;
+            GPUScrollLayers.normalScrollVelocities[0] = S[15];
+            GPUScrollLayers.normalScrollVelocities[1] = S[16];
             for (Uint32 Layer = 0; Layer < kMaxNormalScrollLayers; ++Layer)
             {
-                Near(ScrollVelocities[Layer].x, GPUScrollVelocities[Layer * 2], "GPU reads the U velocity of layer " + std::to_string(Layer));
-                Near(ScrollVelocities[Layer].y, GPUScrollVelocities[Layer * 2 + 1], "GPU reads the V velocity of layer " + std::to_string(Layer));
+                const float2 Velocity = GetNormalScrollVelocity(GPUScrollLayers, Layer);
+                Near(ScrollVelocities[Layer].x, Velocity.x, "GPU reads the U velocity of layer " + std::to_string(Layer));
+                Near(ScrollVelocities[Layer].y, Velocity.y, "GPU reads the V velocity of layer " + std::to_string(Layer));
             }
-            Near(static_cast<float>(kMaxNormalScrollLayers), S[18].y, "GPU reads the scroll layer count");
-            // An all-black or all-white encoding is the unit diagonal; the neutral normal is +Z.
+            Near(static_cast<float>(kMaxNormalScrollLayers), S[19].x, "GPU reads the scroll layer count");
             const float Diagonal = 1.0f / std::sqrt(3.0f);
             Near(-Diagonal, S[17].x, "a normal map without layers stays at rest");
             Near(Diagonal, S[17].y, "one layer scrolls half a repeat in one second");
             Near(-Diagonal, S[17].z, "one layer scrolls a whole repeat in two seconds");
-            Near(1.0f, S[17].w, "two layers average to the neutral normal");
-            Near(1.0f, S[18].x, "the third and fourth layers scroll with their own velocities");
+            Near(Diagonal, S[17].w, "a positive velocity scrolls toward greater U");
+            Near(1.0f, S[18].x, "two layers average to the neutral normal");
+            Near(-Diagonal, S[18].y, "three layers average to a third white");
+            Near(1.0f, S[18].z, "the third and fourth layers scroll with their own velocities");
+            Near(1.0f, S[20].x, "the uploaded normal map scrolls");
+            Near(0.0f, S[20].y, "a normal map without velocities does not scroll");
+            Near(0.0f, S[20].z, "a normal map of scale zero does not scroll");
             std::cout << "PASS: scrolling normal map layers\n";
         }
         // External material factors are independently authored and covered by the file-source test.

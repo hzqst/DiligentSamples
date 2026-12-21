@@ -792,14 +792,14 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
     //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
-    //normal map resident, on any time change. The host additionally resets cuts, pipeline changes and discontinuities;
-    //successful executed frames alone advance history.
-    const bool SurfacesMoved = Frame.ScrollingNormalMaps && Time != R.PreviousTime;
+    //normal map resident, on any change of the time the shaders read, in single precision. The host additionally resets
+    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
+    const bool NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged || InitialMediumChanged ||
             Frame.Snapshot->ContentRevision != R.ContentRevision || EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
-            SurfacesMoved;
+            NormalMapsScrolled;
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
     Constants.view                      = FrameView;

@@ -606,10 +606,10 @@ struct RTXPTSceneFrameBuilder::Impl
     // Whether the normal map of a resident material moves with the frame time.
     bool HasResidentScrollingNormalMap() const
     {
-        const auto Scrolls = [this](const auto& Entry) {
+        const auto IsScrolling = [this](const auto& Entry) {
             return HasScrollingNormalMap(MaterialData[Entry.second.Row]);
         };
-        return std::any_of(Materials.begin(), Materials.end(), Scrolls);
+        return std::any_of(Materials.begin(), Materials.end(), IsScrolling);
     }
 
     void ReleaseMaterialResidency(const MaterialResidency& Residency, bool& BindingsChanged)
@@ -1706,7 +1706,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pMaterialBuffer             = MaterialBuffer;
         Frame.ppMaterialTextures          = TextureTable.data();
         Frame.MaterialTextureCount        = static_cast<Uint32>(TextureTable.size());
-        Frame.ScrollingNormalMaps         = HasResidentScrollingNormalMap();
+        Frame.HasScrollingNormalMaps      = HasResidentScrollingNormalMap();
         Frame.pMaterialSamplerSignature   = SamplerSignature;
         Frame.pMaterialSamplerSRB         = SamplerSRB;
         Frame.pLights                     = &Lights;
