@@ -101,11 +101,16 @@ struct RTXPTToneMappingRenderAttribs
     //then multiplies the HDR by it instead of the exposure of pParams, whose ExposureCompensation, camera and white balance
     //exposure are left out; pParams must not request AutoExposure, so no second exposure is applied.
     ITextureView* pExposureSRV = nullptr;
-    //Optional with pExposureSRV: the filtered grid, its pre-Bloom guide and the settings of the same meter.
+    //Optional, with pExposureSRV and pLocalGuideSRV: the filtered bilateral grid of the meter that resolved the exposure
+    //(RTXPTAutoExposure::GetLocalExposureGrid). Tone mapping then also multiplies each pixel by the local exposure it
+    //looks up in the grid (ToneMapping.ps.hlsli GetLocalExposure).
     ITextureView* pLocalExposureSRV = nullptr;
-    ITextureView* pLocalGuideSRV    = nullptr;
-    float         LocalStrength     = 0;
-    float         LocalLogOffset    = 0;
+    //The HDR the meter read, before Bloom, whose luminance selects the pixel's bins in the grid.
+    ITextureView* pLocalGuideSRV = nullptr;
+    //The meter's RTXPTAutoExposure::GetLocalStrength.
+    float LocalStrength = 0;
+    //The meter's RTXPTAutoExposure::GetLocalLogOffset.
+    float LocalLogOffset = 0;
 };
 
 class RTXPTToneMappingPass

@@ -106,25 +106,30 @@ float GetAverageLuminance()
 // dividing, so empty bins have no influence and the exposure limits apply once per pixel.
 float GetLocalExposure(float2 UV, float Exposure)
 {
-    uint Width, Height, TilesX, TilesY, Bins;
-    t_LocalGuide.GetDimensions(Width, Height);
+    uint GuideWidth;
+    uint GuideHeight;
+    t_LocalGuide.GetDimensions(GuideWidth, GuideHeight);
+    uint TilesX;
+    uint TilesY;
+    uint Bins;
     t_LocalExposure.GetDimensions(TilesX, TilesY, Bins);
-    const float3 Guide = t_LocalGuide.SampleLevel(s_ColorSampler, UV, 0).rgb;
-    const float PixelLog = log2(max(CalcLuminance(Guide), RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE));
-    const float Offset = log2(Exposure) + g_Params.LocalLogOffset;
-    const float Bin = LocalExposureBin(PixelLog + Offset);
-    const float2 Tile = UV * float2(Width, Height) / RTXPT_AUTO_EXPOSURE_TILE_SIZE;
-    const float3 UVW = float3(Tile, Bin + 0.5) / float3(TilesX, TilesY, Bins);
-    const float2 Cell = t_LocalExposure.SampleLevel(s_LuminanceSampler, UVW, 0);
+
+    const float3 Guide       = t_LocalGuide.SampleLevel(s_ColorSampler, UV, 0).rgb;
+    const float  PixelLog    = log2(max(CalcLuminance(Guide), RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE));
+    const float  KeyOffsetEV = log2(Exposure) + g_Params.LocalLogOffset;
+    const float  Bin         = LocalExposureBin(PixelLog + KeyOffsetEV);
+    const float2 Tile        = UV * float2(GuideWidth, GuideHeight) / RTXPT_AUTO_EXPOSURE_TILE_SIZE;
+    const float3 UVW         = float3(Tile, Bin + 0.5) / float3(TilesX, TilesY, Bins);
+    const float2 Cell        = t_LocalExposure.SampleLevel(s_LuminanceSampler, UVW, 0);
     if (Cell.y <= 0)
         return 1.0;
-    const float KeyDistance = Cell.x / Cell.y + Offset;
+    const float KeyDistance = Cell.x / Cell.y + KeyOffsetEV;
     // Apply a monotone shoulder to the pixel after local correction. Driving it from the grid
     // mean instead can invert the falloff where the filtered mean changes faster than the pixel.
-    const float Correction = -g_Params.LocalStrength * KeyDistance;
-    const float Remaining = PixelLog + Offset + Correction;
-    const float Highlight = clamp(Remaining - RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV, 0.0, RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV);
-    const float LocalEV = Correction - g_Params.LocalStrength * Highlight;
+    const float Correction  = -g_Params.LocalStrength * KeyDistance;
+    const float CorrectedEV = PixelLog + KeyOffsetEV + Correction;
+    const float Highlight   = clamp(CorrectedEV - RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV, 0.0, RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV);
+    const float LocalEV     = Correction - g_Params.LocalStrength * Highlight;
     return exp2(clamp(LocalEV, -RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV, RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV));
 }
 

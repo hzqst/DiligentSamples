@@ -197,15 +197,25 @@ void Adapt(uint Index : SV_GroupIndex)
     u_Pending[uint2(1, 0)] = float4(MeanLog, float(Samples), Alpha, GetUsedEV(Base));
 }
 
-// One thread per source pixel, then one per (row, bin). Reduce in shared memory so no floating point
-// atomic support is needed. Invalid samples have a coordinate outside the support of every bin.
+// The bin coordinate of a pixel without a valid sample: a full bin below the first, where no bin's weight reaches it.
+#define RTXPT_LOCAL_EXPOSURE_INVALID_BIN (-1.0)
+
+// The weight with which a sample at bin coordinate BinCoord splats into bin Bin: 1 at the bin, 0 a bin away or farther.
+float GetLocalBinWeight(float BinCoord, uint Bin)
+{
+    return saturate(1.0 - abs(BinCoord - float(Bin)));
+}
+
+// Splats the tile of one group into its column of the grid (RTXPTAutoExposureShared.h): one thread per source pixel,
+// then one per (row, bin). Reduces in shared memory so no floating point atomic support is needed.
+// s_LocalSamples holds (log2 luminance, bin coordinate) per pixel.
 groupshared float2 s_LocalSamples[RTXPT_AUTO_EXPOSURE_TILE_SIZE][RTXPT_AUTO_EXPOSURE_TILE_SIZE];
 groupshared float2 s_LocalRows[RTXPT_AUTO_EXPOSURE_TILE_SIZE][RTXPT_LOCAL_EXPOSURE_BINS];
 
 [numthreads(RTXPT_AUTO_EXPOSURE_TILE_SIZE, RTXPT_AUTO_EXPOSURE_TILE_SIZE, 1)]
 void BuildLocalGrid(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, uint3 Thread : SV_GroupThreadID)
 {
-    float2 Sample = float2(0, -1);
+    float2 Sample = float2(0, RTXPT_LOCAL_EXPOSURE_INVALID_BIN);
     if (Pixel.x < g_Const.Width && Pixel.y < g_Const.Height)
     {
         const float3 Color = t_HDR.Load(int3(Pixel.xy, 0)).rgb;
@@ -224,7 +234,7 @@ void BuildLocalGrid(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, 
     for (uint X = 0; X < RTXPT_AUTO_EXPOSURE_TILE_SIZE; ++X)
     {
         const float2 Value = s_LocalSamples[Thread.y][X];
-        Row += float2(Value.x, 1) * saturate(1.0 - abs(Value.y - float(Bin)));
+        Row += float2(Value.x, 1) * GetLocalBinWeight(Value.y, Bin);
     }
     s_LocalRows[Thread.y][Bin] = Row;
     GroupMemoryBarrierWithGroupSync();
@@ -237,7 +247,9 @@ void BuildLocalGrid(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, 
     }
 }
 
-// Zero outside the active grid. Carry both sums through all three axes and normalize only after slicing.
+// Convolves the grid along Axis with a Gaussian of Sigma cells within RTXPT_LOCAL_EXPOSURE_RADIUS cells, taking the
+// cells outside the active grid as zero. Both sums are carried through all three axes; tone mapping divides them only
+// after its lookup.
 void BlurLocalGrid(int3 Cell, int3 Axis, float Sigma)
 {
     const int3 Size = int3(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX, RTXPT_LOCAL_EXPOSURE_BINS);

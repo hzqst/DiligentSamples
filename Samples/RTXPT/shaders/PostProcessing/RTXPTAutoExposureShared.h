@@ -7,11 +7,22 @@
 #define RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE     0.0001
 
 // MeterLuminance sums one tile per thread group. Adapt reduces the tiles with one group.
-// The local grid has one slice per stop relative to the key under this frame's uncompensated exposure.
-// Keep in sync with RTXPTAutoExposure.cpp. Each RG32F cell holds (sum of weighted log luminance, weight).
+// Keep in sync with RTXPTAutoExposure.cpp.
 #define RTXPT_AUTO_EXPOSURE_TILE_SIZE    16
 #define RTXPT_AUTO_EXPOSURE_REDUCE_GROUP 256
 
+// Local exposure (RTXPTAutoExposure.csh BuildLocalGrid and BlurLocal*, ToneMapping.ps.hlsli GetLocalExposure).
+// The bilateral grid (RG32F, one cell per tile and bin) holds the sum of the log2 luminances splatted into a cell and
+// the sum of their weights. Bin b is the log2 luminance RTXPT_LOCAL_EXPOSURE_MIN_EV + b stops from the key under the
+// frame's exposure without its compensation, and a pixel splats into its two nearest bins. BuildLocalGrid runs one
+// thread per bin in each row of a tile, so the bin count equals the tile size. The blur passes run groups of
+// RTXPT_LOCAL_EXPOSURE_GROUP_SIZE x RTXPT_LOCAL_EXPOSURE_GROUP_SIZE cells and convolve each axis within
+// RTXPT_LOCAL_EXPOSURE_RADIUS cells with a Gaussian of RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA tiles on X and Y and of
+// RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV bins (stops) on the bins. Tone mapping moves a pixel the strength's share of the
+// way towards the key from the mean of its cell, then compresses by the same share the first
+// RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV stops of what remains above RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV, darkening
+// at most RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV and brightening at most RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV in total.
+// Keep in sync with RTXPTAutoExposure.cpp.
 #define RTXPT_LOCAL_EXPOSURE_GROUP_SIZE         8
 #define RTXPT_LOCAL_EXPOSURE_BINS               16
 #define RTXPT_LOCAL_EXPOSURE_MIN_EV             (-5.0)
@@ -23,7 +34,12 @@
 #define RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV 1.0
 #define RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV 1.0
 
-// Clamp the coordinate only. The end bins still accumulate the actual log luminance of outliers.
+#if RTXPT_LOCAL_EXPOSURE_BINS != RTXPT_AUTO_EXPOSURE_TILE_SIZE
+#    error BuildLocalGrid assigns one bin per thread in a row of a tile
+#endif
+
+// The bin coordinate of a log2 luminance RelativeEV stops from the key. Only the coordinate is clamped: the end bins
+// still accumulate the actual log luminance of outliers.
 float LocalExposureBin(float RelativeEV)
 {
     return clamp(RelativeEV - RTXPT_LOCAL_EXPOSURE_MIN_EV, 0.0, float(RTXPT_LOCAL_EXPOSURE_BINS - 1));

@@ -320,7 +320,7 @@ bool CreateShader(IRenderStateCache*      pStateCache,
     return Shader != nullptr;
 }
 
-//A 1x1 R32F texture of Value.
+//A 1x1 (or 1x1x1 for RESOURCE_DIM_TEX_3D) R32F texture of Value.
 bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value, RefCntAutoPtr<ITexture>& Texture, RefCntAutoPtr<ITextureView>& SRV, RESOURCE_DIMENSION Type = RESOURCE_DIM_TEX_2D)
 {
     Texture.Release();
@@ -339,8 +339,11 @@ bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value
     Desc.Height    = 1;
     Desc.MipLevels = 1;
 
-    TextureSubResData Subres{&Value, sizeof(Value), sizeof(Value)};
-    TextureData       InitData{&Subres, 1};
+    TextureSubResData Subres;
+    Subres.pData       = &Value;
+    Subres.Stride      = sizeof(Value);
+    Subres.DepthStride = sizeof(Value);
+    TextureData InitData{&Subres, 1};
     pDevice->CreateTexture(Desc, &InitData, &Texture);
 
     SRV = Texture ? Texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
@@ -433,8 +436,10 @@ bool RTXPTToneMappingPass::Initialize(IRenderDevice*       pDevice,
         DEV_ERROR("RTXPT tone mapping pass failed to create samplers");
         return false;
     }
-    const float FallbackLogLuminance  = 0.0f;
-    const float FallbackExposure      = 1.0f;
+    const float FallbackLogLuminance = 0.0f;
+    const float FallbackExposure     = 1.0f;
+    //The R32F texel reads as float2(0, 0) in the shader's Texture3D<float2>: a grid cell without weight, for which
+    //GetLocalExposure returns 1.
     const float FallbackLocalExposure = 0.0f;
     if (!CreateFallbackTexture(pDevice, "RTXPT fallback luminance texture", FallbackLogLuminance, m_FallbackLuminanceTexture, m_FallbackLuminanceSRV) ||
         !CreateFallbackTexture(pDevice, "RTXPT fallback exposure texture", FallbackExposure, m_FallbackExposureTexture, m_FallbackExposureSRV) ||
@@ -729,8 +734,10 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     const bool                 bResolved       = Attribs.pExposureSRV != nullptr;
     const bool                 bLocal          = Attribs.pLocalExposureSRV != nullptr;
     //A resolved exposure is the only exposure: the Sample's auto exposure must not apply another. Local exposure is
-    //relative to a resolved exposure.
-    if ((bResolved && UseAutoExposure) || (bLocal && (!bResolved || !Attribs.pLocalGuideSRV)))
+    //relative to a resolved exposure and looks its pixels up with the guide.
+    const bool bDoubleExposure   = bResolved && UseAutoExposure;
+    const bool bLocalLookupReady = bResolved && Attribs.pLocalGuideSRV != nullptr;
+    if (bDoubleExposure || (bLocal && !bLocalLookupReady))
         return false;
 
     if (!UpdateToneMappingConstants(pContext, Params, Attribs))
@@ -760,7 +767,8 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     }
 
     ITextureView* pToneMapLuminanceSRV = m_LuminanceSRV ? m_LuminanceSRV.RawPtr() : m_FallbackLuminanceSRV.RawPtr();
-    const bool    ToneMapBound =
+    //Without local exposure the shader does not read t_LocalGuide, but every variable needs a view; the source is one.
+    const bool ToneMapBound =
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Color", Attribs.pSourceSRV, true) &&
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Luminance", pToneMapLuminanceSRV, false) &&
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Exposure", bResolved ? Attribs.pExposureSRV : m_FallbackExposureSRV.RawPtr(), false) &&

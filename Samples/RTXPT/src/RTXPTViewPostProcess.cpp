@@ -1,5 +1,4 @@
 #include "RTXPTViewPostProcess.hpp"
-#include <cmath>
 #include "RenderStateCache.h"
 #include "PipelineStateCache.h"
 #include <cmath>
@@ -107,15 +106,14 @@ RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HD
     Tone.pParams    = &ToneParameters;
     if (AutoExposure)
     {
-        Tone.pExposureSRV      = AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-        ITexture* const pLocal = AutoExposure->GetLocalExposure();
-        if (pLocal)
+        Tone.pExposureSRV          = AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+        ITexture* const pLocalGrid = AutoExposure->GetLocalExposureGrid();
+        if (pLocalGrid)
         {
-            const auto& Params     = AutoExposure->GetParameters();
-            Tone.pLocalExposureSRV = pLocal->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+            Tone.pLocalExposureSRV = pLocalGrid->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
             Tone.pLocalGuideSRV    = HDR->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-            Tone.LocalStrength     = Params.LocalStrength;
-            Tone.LocalLogOffset    = -Params.CompensationEV - std::log2(Params.Key);
+            Tone.LocalStrength     = AutoExposure->GetLocalStrength();
+            Tone.LocalLogOffset    = AutoExposure->GetLocalLogOffset();
         }
     }
     RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::ToneMapping};
