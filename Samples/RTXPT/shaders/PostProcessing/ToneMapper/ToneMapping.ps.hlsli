@@ -9,7 +9,8 @@ SamplerState      s_ColorSampler;
 Texture2D<float4> t_Color;
 Texture2D<float>  t_Luminance;
 Texture2D<float>  t_Exposure;
-Texture2D<float4> t_LocalExposure;
+Texture3D<float2> t_LocalExposure;
+Texture2D<float4> t_LocalGuide;
 
 cbuffer g_ToneMappingConstants
 {
@@ -101,48 +102,35 @@ float GetAverageLuminance()
     return exp2(LogLuminance);
 }
 
-// The local exposure multiplier of the pixel at UV whose scene-linear luminance is Luminance (RTXPTAutoExposureShared.h):
-// the local exposures of the four tiles whose centres surround the pixel, weighted by their bilinear weights and by how
-// close each tile's filtered log2 luminance is to the pixel's, so the exposure of an area of another brightness does
-// not bleed across its edge. Without a close tile it falls back to the bilinear blend.
-float GetLocalExposure(float2 UV, float Luminance)
+// Slice with the same pre-Bloom luminance used for splatting. Interpolate both sums before
+// dividing, so empty bins have no influence and the exposure limits apply once per pixel.
+float GetLocalExposure(float2 UV, float Exposure)
 {
-    uint ColorWidth;
-    uint ColorHeight;
-    t_Color.GetDimensions(ColorWidth, ColorHeight);
+    uint GuideWidth;
+    uint GuideHeight;
+    t_LocalGuide.GetDimensions(GuideWidth, GuideHeight);
     uint TilesX;
     uint TilesY;
-    t_LocalExposure.GetDimensions(TilesX, TilesY);
+    uint Bins;
+    t_LocalExposure.GetDimensions(TilesX, TilesY, Bins);
 
-    const float2 TilePosition = UV * float2(ColorWidth, ColorHeight) / RTXPT_AUTO_EXPOSURE_TILE_SIZE - 0.5;
-    const float2 Base         = floor(TilePosition);
-    const float2 Fraction     = TilePosition - Base;
-    const int2   LastTile     = int2(TilesX, TilesY) - 1;
-    const float  PixelLog     = log2(max(Luminance, RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE));
-    const float  RangeDivisor = 2.0 * RTXPT_LOCAL_EXPOSURE_UPSAMPLE_SIGMA_EV * RTXPT_LOCAL_EXPOSURE_UPSAMPLE_SIGMA_EV;
-
-    float LocalSum      = 0;
-    float WeightSum     = 0;
-    float LinearSum     = 0;
-    float LinearWeights = 0;
-    for (int Corner = 0; Corner < 4; ++Corner)
-    {
-        const int2   Offset   = int2(Corner & 1, Corner >> 1);
-        const int2   Tile     = clamp(int2(Base) + Offset, int2(0, 0), LastTile);
-        const float2 Bilinear = lerp(1.0 - Fraction, Fraction, float2(Offset));
-        const float4 Data     = t_LocalExposure.Load(int3(Tile, 0));
-        // Data.w is 0 for a tile without valid samples, whose local exposure is 0 and luminance unknown.
-        const float Linear     = Bilinear.x * Bilinear.y * Data.w;
-        const float Difference = PixelLog - Data.x;
-        const float Weight     = Linear * exp(-Difference * Difference / RangeDivisor);
-        LocalSum += Weight * Data.y;
-        WeightSum += Weight;
-        LinearSum += Linear * Data.y;
-        LinearWeights += Linear;
-    }
-    const float LocalEV = WeightSum > RTXPT_LOCAL_EXPOSURE_MIN_UPSAMPLE_WEIGHT ? LocalSum / WeightSum :
-                                                                                 (LinearWeights > 0 ? LinearSum / LinearWeights : 0);
-    return exp2(LocalEV);
+    const float3 Guide       = t_LocalGuide.SampleLevel(s_ColorSampler, UV, 0).rgb;
+    const float  PixelLog    = log2(max(CalcLuminance(Guide), RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE));
+    const float  KeyOffsetEV = log2(Exposure) + g_Params.LocalLogOffset;
+    const float  Bin         = LocalExposureBin(PixelLog + KeyOffsetEV);
+    const float2 Tile        = UV * float2(GuideWidth, GuideHeight) / RTXPT_AUTO_EXPOSURE_TILE_SIZE;
+    const float3 UVW         = float3(Tile, Bin + 0.5) / float3(TilesX, TilesY, Bins);
+    const float2 Cell        = t_LocalExposure.SampleLevel(s_LuminanceSampler, UVW, 0);
+    if (Cell.y <= 0)
+        return 1.0;
+    const float KeyDistance = Cell.x / Cell.y + KeyOffsetEV;
+    // Apply a monotone shoulder to the pixel after local correction. Driving it from the grid
+    // mean instead can invert the falloff where the filtered mean changes faster than the pixel.
+    const float Correction  = -g_Params.LocalStrength * KeyDistance;
+    const float CorrectedEV = PixelLog + KeyOffsetEV + Correction;
+    const float Highlight   = clamp(CorrectedEV - RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV, 0.0, RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV);
+    const float LocalEV     = Correction - g_Params.LocalStrength * Highlight;
+    return exp2(clamp(LocalEV, -RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV, RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV));
 }
 
 float4 ApplyToneMapping(float2 UV)
@@ -153,9 +141,10 @@ float4 ApplyToneMapping(float2 UV)
     // Disabled tone mapping is a pure passthrough, including exposure.
     if (g_Params.Enabled != 0 && g_Params.ExposureSource == RTXPT_TONEMAPPING_EXPOSURE_RESOLVED)
     {
-        FinalColor *= t_Exposure.Load(int3(0, 0, 0));
+        const float Exposure = t_Exposure.Load(int3(0, 0, 0));
+        FinalColor *= Exposure;
         if (g_Params.LocalExposure != 0)
-            FinalColor *= GetLocalExposure(UV, CalcLuminance(SourceColor.rgb));
+            FinalColor *= GetLocalExposure(UV, Exposure);
     }
     if (g_Params.Enabled != 0 && g_Params.ExposureSource == RTXPT_TONEMAPPING_EXPOSURE_MEASURED)
     {

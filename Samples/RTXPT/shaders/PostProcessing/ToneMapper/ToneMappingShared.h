@@ -29,10 +29,14 @@ struct RTXPTToneMappingConstants
     float    AutoExposureLumValueMax;
     float3x4 ColorTransform;
     uint     Enabled;
-    // Nonzero: t_LocalExposure holds the local exposure of the resolved exposure (RTXPTAutoExposureShared.h).
+    // Nonzero: t_LocalExposure holds the bilateral grid of the meter that resolved the exposure and t_LocalGuide its
+    // HDR before Bloom (RTXPTAutoExposureShared.h).
     uint LocalExposure;
-    uint _Padding1;
-    uint _Padding2;
+    // The meter's local strength (RTXPTAutoExposureConstants::LocalStrength).
+    float LocalStrength;
+    // -CompensationEV - log2(key) of the meter. Added to the log2 of the resolved exposure, it gives the exposure without
+    // its compensation relative to the key, the origin of the grid's bins.
+    float LocalLogOffset;
 };
 
 #endif

@@ -33,9 +33,9 @@ constexpr float RTXPTDefaultLocalExposureStrength    = 0.5f;
 //base exposure b of the committed state, or SeedEV when the state restarts (RTXPTAutoExposure::RequestSeed). Key,
 //BrightenSeconds and DarkenSeconds steer the adaptation of b towards log2(Key) minus the mean log2 luminance of the
 //frame's HDR (RTXPTAutoExposure::Meter), CenterWeight of the way from a plain mean to one that weighs each pixel by
-//(1 - 2 d)^2 for its distance d from the centre in units of the view's size. LocalStrength is the share of each area's
-//difference from that exposure that local exposure takes back in tone mapping (RTXPTAutoExposure::GetLocalExposure), 0
-//for none. Render rejects a key that is not a finite positive number, limits outside
+//(1 - 2 d)^2 for its distance d from the centre in units of the view's size. LocalStrength controls the local correction
+//towards the key and the compression of the remaining highlights, 0 for neither. Render rejects a key that is not a
+//finite positive number, limits outside
 //[RTXPTMinAutoExposureEV, RTXPTMaxAutoExposureEV] or out of order, time constants that are not finite numbers of at
 //least 0, a centre weight or local strength outside [0, 1] and seeds or compensations that are not finite.
 struct RTXPTAutoExposureParameters
@@ -123,8 +123,8 @@ struct RTXPTAutoExposureStats
  *     change until the next BeginFrame.
  *  2. Meter reduces the log2 luminance of the frame's linear HDR before Bloom and writes the pending state from it
  *     (RTXPTAutoExposure.csh). The frame's colors keep the exposure of step 1. With a local strength it also writes the
- *     local exposure of the frame's tiles relative to that exposure (GetLocalExposure), which tone mapping applies on
- *     top of it.
+ *     bilateral grid (GetLocalExposureGrid). Tone mapping samples it with the same pre-Bloom HDR to obtain a correction
+ *     relative to the exposure of step 1.
  *  3. The host commits the pending state once it has accepted the whole frame, or aborts it. Committing swaps the two
  *     state textures and takes the frame's time as the start of the next step; nothing waits for the GPU. A frame that is
  *     not committed leaves the committed state, its time and a requested seed as they were.
@@ -150,9 +150,13 @@ public:
     void Abort();
     //The exposure of the latest BeginFrame (1x1 R32F, a linear multiplier).
     ITexture* GetUsedExposure() const { return m_Used; }
-    //The local exposure the latest Meter wrote (RGBA32F, one texel per RTXPT_AUTO_EXPOSURE_TILE_SIZE tile of the meter,
-    //see RTXPTAutoExposureShared.h), null when its frame has no local strength or has not been metered.
-    ITexture* GetLocalExposure() const { return m_bLocalMetered ? m_Local.RawPtr() : nullptr; }
+    //The filtered bilateral grid of the latest Meter (RTXPTAutoExposureShared.h), null before metering or at zero strength.
+    ITexture* GetLocalExposureGrid() const { return m_bLocalMetered ? m_Local.RawPtr() : nullptr; }
+    //The local strength of the latest BeginFrame, which tone mapping applies with the grid.
+    float GetLocalStrength() const { return m_Params.LocalStrength; }
+    //-CompensationEV - log2(Key) of the latest BeginFrame. Tone mapping adds it to the log2 of the used exposure, which
+    //gives the frame's exposure without its compensation relative to the key, the origin of the grid's bins.
+    float GetLocalLogOffset() const;
     //The state the latest Meter wrote (RTXPT_AUTO_EXPOSURE_STATE_TEXELS x 1 RGBA32F, see RTXPTAutoExposureShared.h),
     //committed or not; null before the first Meter. GetCommittedState is the state the next frame continues.
     ITexture*                     GetPendingState() const { return m_bMetered ? m_States[m_MeteredIndex].RawPtr() : nullptr; }
@@ -160,23 +164,35 @@ public:
     const RTXPTAutoExposureStats& GetStats() const { return m_Stats; }
 
 private:
+    //BlurLocalX, BlurLocalY and BlurLocalRange of RTXPTAutoExposure.csh, in the order UpdateLocalGrid runs them.
+    static constexpr Uint32 kBlurAxes = 3;
+
     RefCntAutoPtr<IPipelineState> CreatePipeline(IShaderSourceInputStreamFactory* Shaders, const char* Name, const char* EntryPoint);
     bool                          UpdateConstants(IDeviceContext* Context);
     bool                          PrepareTiles(Uint32 Width, Uint32 Height);
     bool                          PrepareLocal(Uint32 TilesX, Uint32 TilesY);
-    bool                          Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY);
+    bool                          CreatePass(IShaderSourceInputStreamFactory*       Shaders,
+                                             const char*                            Name,
+                                             const char*                            EntryPoint,
+                                             RefCntAutoPtr<IPipelineState>&         PSO,
+                                             RefCntAutoPtr<IShaderResourceBinding>& SRB);
+    bool                          Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY, Uint32 GroupsZ = 1);
+    void                          UpdateLocalGrid(IDeviceContext* Context, ITexture* HDR, Uint32 TilesX, Uint32 TilesY);
 
     //Declared first, so they are released last: the pipelines are created from them.
     RefCntAutoPtr<IRenderStateCache>      m_Cache;
     RefCntAutoPtr<IPipelineStateCache>    m_PSOCache;
     RefCntAutoPtr<IRenderDevice>          m_Device;
     RefCntAutoPtr<IBuffer>                m_Constants;
-    RefCntAutoPtr<IPipelineState>         m_BeginPSO, m_MeterPSO, m_AdaptPSO, m_LocalPSO;
-    RefCntAutoPtr<IShaderResourceBinding> m_BeginSRB, m_MeterSRB, m_AdaptSRB, m_LocalSRB;
+    RefCntAutoPtr<IPipelineState>         m_BeginPSO, m_MeterPSO, m_AdaptPSO, m_GridPSO;
+    RefCntAutoPtr<IShaderResourceBinding> m_BeginSRB, m_MeterSRB, m_AdaptSRB, m_GridSRB;
     RefCntAutoPtr<ITexture>               m_Used;
     RefCntAutoPtr<ITexture>               m_States[2];
     RefCntAutoPtr<IBuffer>                m_Tiles;
     RefCntAutoPtr<ITexture>               m_Local;
+    RefCntAutoPtr<ITexture>               m_LocalScratch;
+    RefCntAutoPtr<IPipelineState>         m_BlurPSO[kBlurAxes];
+    RefCntAutoPtr<IShaderResourceBinding> m_BlurSRB[kBlurAxes];
     RTXPTAutoExposureParameters           m_Params;
     RTXPTAutoExposureStats                m_Stats;
     //The time of the last committed frame with a finite time, and that of the frame in flight.

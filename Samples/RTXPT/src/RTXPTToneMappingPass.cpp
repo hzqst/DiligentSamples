@@ -73,8 +73,8 @@ struct RTXPTToneMappingConstants
     float4 ColorTransform[3]       = {float4{1.0f, 0.0f, 0.0f, 0.0f}, float4{0.0f, 1.0f, 0.0f, 0.0f}, float4{0.0f, 0.0f, 1.0f, 0.0f}};
     Uint32 Enabled                 = 1;
     Uint32 LocalExposure           = 0;
-    Uint32 _Padding1               = 0;
-    Uint32 _Padding2               = 0;
+    float  LocalStrength           = 0;
+    float  LocalLogOffset          = 0;
 };
 static_assert(sizeof(RTXPTToneMappingConstants) == 96, "RTXPTToneMappingConstants must match ToneMappingShared.h");
 
@@ -320,8 +320,8 @@ bool CreateShader(IRenderStateCache*      pStateCache,
     return Shader != nullptr;
 }
 
-//A 1x1 R32F texture of Value.
-bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value, RefCntAutoPtr<ITexture>& Texture, RefCntAutoPtr<ITextureView>& SRV)
+//A 1x1 (or 1x1x1 for RESOURCE_DIM_TEX_3D) R32F texture of Value.
+bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value, RefCntAutoPtr<ITexture>& Texture, RefCntAutoPtr<ITextureView>& SRV, RESOURCE_DIMENSION Type = RESOURCE_DIM_TEX_2D)
 {
     Texture.Release();
     SRV.Release();
@@ -331,7 +331,7 @@ bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value
 
     TextureDesc Desc;
     Desc.Name      = Name;
-    Desc.Type      = RESOURCE_DIM_TEX_2D;
+    Desc.Type      = Type;
     Desc.Usage     = USAGE_IMMUTABLE;
     Desc.BindFlags = BIND_SHADER_RESOURCE;
     Desc.Format    = TEX_FORMAT_R32_FLOAT;
@@ -339,8 +339,11 @@ bool CreateFallbackTexture(IRenderDevice* pDevice, const char* Name, float Value
     Desc.Height    = 1;
     Desc.MipLevels = 1;
 
-    TextureSubResData Subres{&Value, sizeof(Value)};
-    TextureData       InitData{&Subres, 1};
+    TextureSubResData Subres;
+    Subres.pData       = &Value;
+    Subres.Stride      = sizeof(Value);
+    Subres.DepthStride = sizeof(Value);
+    TextureData InitData{&Subres, 1};
     pDevice->CreateTexture(Desc, &InitData, &Texture);
 
     SRV = Texture ? Texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
@@ -433,12 +436,14 @@ bool RTXPTToneMappingPass::Initialize(IRenderDevice*       pDevice,
         DEV_ERROR("RTXPT tone mapping pass failed to create samplers");
         return false;
     }
-    const float FallbackLogLuminance  = 0.0f;
-    const float FallbackExposure      = 1.0f;
+    const float FallbackLogLuminance = 0.0f;
+    const float FallbackExposure     = 1.0f;
+    //The R32F texel reads as float2(0, 0) in the shader's Texture3D<float2>: a grid cell without weight, for which
+    //GetLocalExposure returns 1.
     const float FallbackLocalExposure = 0.0f;
     if (!CreateFallbackTexture(pDevice, "RTXPT fallback luminance texture", FallbackLogLuminance, m_FallbackLuminanceTexture, m_FallbackLuminanceSRV) ||
         !CreateFallbackTexture(pDevice, "RTXPT fallback exposure texture", FallbackExposure, m_FallbackExposureTexture, m_FallbackExposureSRV) ||
-        !CreateFallbackTexture(pDevice, "RTXPT fallback local exposure texture", FallbackLocalExposure, m_FallbackLocalExposureTexture, m_FallbackLocalExposureSRV))
+        !CreateFallbackTexture(pDevice, "RTXPT fallback local exposure texture", FallbackLocalExposure, m_FallbackLocalExposureTexture, m_FallbackLocalExposureSRV, RESOURCE_DIM_TEX_3D))
     {
         DEV_ERROR("RTXPT tone mapping pass failed to create fallback textures");
         return false;
@@ -507,6 +512,7 @@ bool RTXPTToneMappingPass::Initialize(IRenderDevice*       pDevice,
         .AddVariable(SHADER_TYPE_PIXEL, "t_Color", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_PIXEL, "t_Luminance", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_PIXEL, "t_Exposure", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
+        .AddVariable(SHADER_TYPE_PIXEL, "t_LocalGuide", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_PIXEL, "t_LocalExposure", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
     ToneMapPSOCreateInfo.PSODesc.ResourceLayout = ToneMapLayout;
 
@@ -652,8 +658,10 @@ bool RTXPTToneMappingPass::ResizeResources(IRenderDevice* pDevice, Uint32 Width,
     return true;
 }
 
-bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, bool Enabled, bool ResolvedExposure, bool LocalExposure)
+bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, const RTXPTToneMappingParameters& Params, const RTXPTToneMappingRenderAttribs& Attribs)
 {
+    const bool Enabled          = Attribs.Enabled;
+    const bool ResolvedExposure = Attribs.pExposureSRV != nullptr;
     if (pContext == nullptr || !m_ToneMappingCB)
         return false;
 
@@ -672,7 +680,9 @@ bool RTXPTToneMappingPass::UpdateToneMappingConstants(IDeviceContext* pContext, 
     Constants.ColorTransform[1]       = float4{ColorTransform._12, ColorTransform._22, ColorTransform._32, 0.0f};
     Constants.ColorTransform[2]       = float4{ColorTransform._13, ColorTransform._23, ColorTransform._33, 0.0f};
     Constants.Enabled                 = Enabled ? 1u : 0u;
-    Constants.LocalExposure           = LocalExposure ? 1u : 0u;
+    Constants.LocalExposure           = Attribs.pLocalExposureSRV ? 1u : 0u;
+    Constants.LocalStrength           = Attribs.LocalStrength;
+    Constants.LocalLogOffset          = Attribs.LocalLogOffset;
 
     MapHelper<RTXPTToneMappingConstants> Mapped{pContext, m_ToneMappingCB, MAP_WRITE, MAP_FLAG_DISCARD};
     if (!Mapped)
@@ -724,11 +734,13 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     const bool                 bResolved       = Attribs.pExposureSRV != nullptr;
     const bool                 bLocal          = Attribs.pLocalExposureSRV != nullptr;
     //A resolved exposure is the only exposure: the Sample's auto exposure must not apply another. Local exposure is
-    //relative to a resolved exposure.
-    if ((bResolved && UseAutoExposure) || (bLocal && !bResolved))
+    //relative to a resolved exposure and looks its pixels up with the guide.
+    const bool bDoubleExposure   = bResolved && UseAutoExposure;
+    const bool bLocalLookupReady = bResolved && Attribs.pLocalGuideSRV != nullptr;
+    if (bDoubleExposure || (bLocal && !bLocalLookupReady))
         return false;
 
-    if (!UpdateToneMappingConstants(pContext, Params, Attribs.Enabled, bResolved, bLocal))
+    if (!UpdateToneMappingConstants(pContext, Params, Attribs))
         return false;
 
     if (UseAutoExposure)
@@ -755,11 +767,13 @@ bool RTXPTToneMappingPass::Render(IDeviceContext* pContext, const RTXPTToneMappi
     }
 
     ITextureView* pToneMapLuminanceSRV = m_LuminanceSRV ? m_LuminanceSRV.RawPtr() : m_FallbackLuminanceSRV.RawPtr();
-    const bool    ToneMapBound =
+    //Without local exposure the shader does not read t_LocalGuide, but every variable needs a view; the source is one.
+    const bool ToneMapBound =
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Color", Attribs.pSourceSRV, true) &&
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Luminance", pToneMapLuminanceSRV, false) &&
         SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_Exposure", bResolved ? Attribs.pExposureSRV : m_FallbackExposureSRV.RawPtr(), false) &&
-        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_LocalExposure", bLocal ? Attribs.pLocalExposureSRV : m_FallbackLocalExposureSRV.RawPtr(), false);
+        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_LocalGuide", bLocal ? Attribs.pLocalGuideSRV : Attribs.pSourceSRV, true) &&
+        SetSRBVariable(m_ToneMapSRB, SHADER_TYPE_PIXEL, "t_LocalExposure", bLocal ? Attribs.pLocalExposureSRV : m_FallbackLocalExposureSRV.RawPtr(), true);
     if (!ToneMapBound)
         return false;
 
