@@ -344,7 +344,11 @@ float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
     return float2(dot(transform.U.xyz, coord), dot(transform.V.xyz, coord));
 }
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (352 bytes).
+// Keep in sync with kMaxNormalScrollLayers and kNormalScrollLayersPerVector in RTXPTMaterialData.hpp.
+static const uint kMaxNormalScrollLayers       = 4;
+static const uint kNormalScrollLayersPerVector = 2;
+
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (384 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -384,7 +388,7 @@ struct MaterialPTData
     uint  nestedPriority;         // offset 128
     uint  pathDecompositionFlags; // offset 132
     float shadowNoLFadeout;       // offset 136
-    float _paddingR7_1;
+    uint  normalScrollLayerCount; // offset 140
 
     MaterialUVTransform baseColorUV;         // offset 144
     MaterialUVTransform metallicRoughnessUV; // offset 176
@@ -395,7 +399,17 @@ struct MaterialPTData
 
     uint2 samplerIndices; // offset 336
     uint2 _padding;
+
+    float4 normalScrollVelocities[kMaxNormalScrollLayers / kNormalScrollLayersPerVector]; // offset 352
 };
+
+// The texture coordinate velocity of normal map layer layer. Mirrors Diligent::GetNormalScrollVelocity in
+// RTXPTMaterialData.hpp.
+float2 NormalScrollVelocity(MaterialPTData material, uint layer)
+{
+    const float4 velocities = material.normalScrollVelocities[layer / kNormalScrollLayersPerVector];
+    return layer % kNormalScrollLayersPerVector == 0u ? velocities.xy : velocities.zw;
+}
 
 // Keep the byte order in sync with RTXPTSamplerSlot in RTXPTMaterialData.hpp.
 static const uint kSamplerBaseColor         = 0;

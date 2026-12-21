@@ -1,7 +1,7 @@
 // Copyright 2026 Diligent Graphics LLC. Licensed under Apache-2.0.
 // Included by MaterialFileSourceTest.cpp to reuse its device and in-memory glTF fixture.
 
-constexpr Uint32 ColorSamplesPerMaterial = 15;
+constexpr Uint32 ColorSamplesPerMaterial = 19;
 // Sampler table indices of the color sampling shader. Only the address mode along U differs.
 constexpr Uint32 ColorWrapSampler  = 0;
 constexpr Uint32 ColorClampSampler = 1;
@@ -79,7 +79,28 @@ RWStructuredBuffer<float4> Output;
     const MaterialTextureFootprint full = ComputeMaterialFootprint(2, dir, e1, e2, e1.xy, e2.xy);
     m.flags |= kMaterialFlagHasNormalTexture;
     m.normalTextureIndex = m.metallicRoughnessTextureIndex;
-    Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full), Bridge::getBaseColor(m, uv, full).r);
+    Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full, 0.0), Bridge::getBaseColor(m, uv, full).r);
+
+    // The scrolling layers the upload wrote, then scrolling at level zero of the black/white columns, along U only.
+    Output[offset + 15] = float4(NormalScrollVelocity(m, 0), NormalScrollVelocity(m, 1));
+    Output[offset + 16] = float4(NormalScrollVelocity(m, 2), NormalScrollVelocity(m, 3));
+    const float2 halfRepeat = float2(0.5, 0.0);
+    MaterialPTData scrolled = m;
+    scrolled.normalScrollVelocities[0] = float4(halfRepeat, 0.0, 0.0);
+    scrolled.normalScrollVelocities[1] = float4(halfRepeat, halfRepeat);
+    scrolled.normalScrollLayerCount = 0;
+    const float atRest = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).x;
+    scrolled.normalScrollLayerCount = 1;
+    const float oneLayer = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).x;
+    const float twoSeconds = Bridge::getTangentNormal(scrolled, uv, footprint, 2.0).x;
+    // The second layer stays on the black column, so the average encodes zero.
+    scrolled.normalScrollLayerCount = 2;
+    const float averaged = Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z;
+    Output[offset + 17] = float4(atRest, oneLayer, twoSeconds, averaged);
+    // The first two layers stay, the last two move onto the white column.
+    scrolled.normalScrollVelocities[0] = float4(0.0, 0.0, 0.0, 0.0);
+    scrolled.normalScrollLayerCount = kMaxNormalScrollLayers;
+    Output[offset + 18] = float4(Bridge::getTangentNormal(scrolled, uv, footprint, 1.0).z, float(m.normalScrollLayerCount), 0.0, 0.0);
     const MaterialTextureFootprint collapsed = ComputeMaterialFootprint(2, dir, e1, e1, e1.xy, e2.xy);
     Output[offset + 7] = Bridge::getBaseColor(m, uv, collapsed);
     const MaterialTextureFootprint grazing = ComputeMaterialFootprint(1, e1, e1, e2, e1.xy, e2.xy);
@@ -313,8 +334,17 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
     Options.FileSource = Memory.Source();
     RTXPTScene Scene;
     Require(Scene.LoadScene(Device, Context, Memory.Root, SceneFile, Options), "color scene load");
+    // Distinct velocities in every component catch a layer read from the wrong vector or half.
+    const float2 ScrollVelocities[kMaxNormalScrollLayers] = {{0.5f, -0.25f}, {0.125f, 0.75f}, {-1.5f, 2.0f}, {3.0f, -0.0625f}};
+    const auto   AddScrollLayers                          = [&](const RTXPTModelAsset&, Uint32 MaterialIndex, MaterialPTData& Data) {
+        if (MaterialIndex != PatternMaterial)
+            return;
+        Data.normalScrollLayerCount = kMaxNormalScrollLayers;
+        for (Uint32 Layer = 0; Layer < kMaxNormalScrollLayers; ++Layer)
+            SetNormalScrollVelocity(Data, Layer, ScrollVelocities[Layer]);
+    };
     RTXPTMaterials Materials;
-    Require(Materials.Upload(Device, Context, Scene.GetSceneGraphData(), Memory.Root, Options.FileSource), "color material upload");
+    Require(Materials.Upload(Device, Context, Scene.GetSceneGraphData(), Memory.Root, Options.FileSource, AddScrollLayers), "color material upload");
     constexpr Uint32 ExpectedBindings = 6; // Two glTF images, each with color/data views, plus two external textures.
     Require(Materials.GetTextureCount() == ExpectedBindings, "reuse bindings for repeated color/data uses");
     const auto      Samples     = SampleColorMaterials(Device, Context, Factory, Materials, false);
@@ -377,6 +407,22 @@ static void TestMaterialColorSpace(IRenderDevice* Device, IDeviceContext* Contex
             Near(0.0f, S[14].z, "valid normal z unchanged");
             Near(1.0f, S[14].w, "opposite mapped normal falls back to the face");
             std::cout << "PASS: one SRV, non-uniform sampler indices, wrap=" << S[10].x << ", clamp=" << S[11].x << '\n';
+
+            const float GPUScrollVelocities[] = {S[15].x, S[15].y, S[15].z, S[15].w, S[16].x, S[16].y, S[16].z, S[16].w};
+            for (Uint32 Layer = 0; Layer < kMaxNormalScrollLayers; ++Layer)
+            {
+                Near(ScrollVelocities[Layer].x, GPUScrollVelocities[Layer * 2], "GPU reads the U velocity of layer " + std::to_string(Layer));
+                Near(ScrollVelocities[Layer].y, GPUScrollVelocities[Layer * 2 + 1], "GPU reads the V velocity of layer " + std::to_string(Layer));
+            }
+            Near(static_cast<float>(kMaxNormalScrollLayers), S[18].y, "GPU reads the scroll layer count");
+            // An all-black or all-white encoding is the unit diagonal; the neutral normal is +Z.
+            const float Diagonal = 1.0f / std::sqrt(3.0f);
+            Near(-Diagonal, S[17].x, "a normal map without layers stays at rest");
+            Near(Diagonal, S[17].y, "one layer scrolls half a repeat in one second");
+            Near(-Diagonal, S[17].z, "one layer scrolls a whole repeat in two seconds");
+            Near(1.0f, S[17].w, "two layers average to the neutral normal");
+            Near(1.0f, S[18].x, "the third and fourth layers scroll with their own velocities");
+            std::cout << "PASS: scrolling normal map layers\n";
         }
         // External material factors are independently authored and covered by the file-source test.
         if (i < 2)

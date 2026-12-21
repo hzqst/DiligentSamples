@@ -38,6 +38,11 @@ constexpr Uint32 kMaterialSamplerCapacity = 1u << kMaterialSamplerBits;
 constexpr Uint32 kMaterialSamplerMask     = kMaterialSamplerCapacity - 1;
 constexpr Uint32 kSamplersPerWord         = sizeof(Uint32) * CHAR_BIT / kMaterialSamplerBits;
 constexpr Uint32 kSamplerIndexWords       = (static_cast<Uint32>(RTXPTSamplerSlot::Count) + kSamplersPerWord - 1) / kSamplersPerWord;
+// The scrolling layers of a normal map: one texture coordinate velocity per layer, two layers per float4. Keep in sync
+// with kMaxNormalScrollLayers in PathTracerShared.h.
+constexpr Uint32 kMaxNormalScrollLayers       = 4;
+constexpr Uint32 kNormalScrollLayersPerVector = 2;
+constexpr Uint32 kNormalScrollVelocityVectors = kMaxNormalScrollLayers / kNormalScrollLayersPerVector;
 
 // GPU material record consumed by the reference path tracer (mirrors MaterialPTData in PathTracer/PathTracerShared.h).
 // One entry per GLTF material; the closest-hit / any-hit shaders index it via SubInstanceData::MaterialID.
@@ -81,7 +86,9 @@ struct MaterialPTData
     Uint32 nestedPriority         = 14;   // offset 128
     Uint32 pathDecompositionFlags = 0;    // offset 132
     float  shadowNoLFadeout       = 0.0f; // offset 136
-    float  _paddingR7_1           = 0.0f; // offset 140
+    // The layers the normal map is sampled in, 0 to kMaxNormalScrollLayers: 0 samples it once, at rest; more average
+    // one sample per layer, each moved by its velocity in normalScrollVelocities times the frame time.
+    Uint32 normalScrollLayerCount = 0; // offset 140
 
     RTXPTMaterialUVTransform baseColorUV;         // offset 144
     RTXPTMaterialUVTransform metallicRoughnessUV; // offset 176
@@ -92,11 +99,16 @@ struct MaterialPTData
 
     Uint32 samplerIndices[kSamplerIndexWords] = {}; // offset 336, assigned by the frame builder
     Uint32 _padding[2]                        = {};
+
+    // The texture coordinate velocity of each normal map layer, in the mesh's texture coordinates per second (before
+    // normalUV): layer 2i in .xy and layer 2i + 1 in .zw of vector i.
+    float4 normalScrollVelocities[kNormalScrollVelocityVectors] = {}; // offset 352
 };
 static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
                   offsetof(MaterialPTData, transmissionUV) == 272 && offsetof(MaterialPTData, thicknessUV) == 304 &&
-                  offsetof(MaterialPTData, samplerIndices) == 336 && sizeof(MaterialPTData) == 352,
+                  offsetof(MaterialPTData, samplerIndices) == 336 && offsetof(MaterialPTData, normalScrollVelocities) == 352 &&
+                  sizeof(MaterialPTData) == 384,
               "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,
               "MaterialPTData baseColorFactor offset must match PathTracer/PathTracerShared.h");
@@ -142,8 +154,32 @@ static_assert(offsetof(MaterialPTData, pathDecompositionFlags) == 132,
               "MaterialPTData pathDecompositionFlags offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, shadowNoLFadeout) == 136,
               "MaterialPTData shadowNoLFadeout offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(MaterialPTData, _paddingR7_1) == 140,
-              "MaterialPTData final padding offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(MaterialPTData, normalScrollLayerCount) == 140,
+              "MaterialPTData normalScrollLayerCount offset must match PathTracer/PathTracerShared.h");
+
+// The texture coordinate velocity of normal map layer Layer (MaterialPTData::normalScrollVelocities). Mirrors
+// NormalScrollVelocity in PathTracerShared.h.
+inline float2 GetNormalScrollVelocity(const MaterialPTData& Data, Uint32 Layer)
+{
+    const float4& Vector = Data.normalScrollVelocities[Layer / kNormalScrollLayersPerVector];
+    return Layer % kNormalScrollLayersPerVector == 0 ? float2{Vector.x, Vector.y} : float2{Vector.z, Vector.w};
+}
+
+// Replaces the texture coordinate velocity of normal map layer Layer.
+inline void SetNormalScrollVelocity(MaterialPTData& Data, Uint32 Layer, const float2& Velocity)
+{
+    float4& Vector = Data.normalScrollVelocities[Layer / kNormalScrollLayersPerVector];
+    if (Layer % kNormalScrollLayersPerVector == 0)
+    {
+        Vector.x = Velocity.x;
+        Vector.y = Velocity.y;
+    }
+    else
+    {
+        Vector.z = Velocity.x;
+        Vector.w = Velocity.y;
+    }
+}
 
 // Replaces the sampler table index of one texture usage. Mirrors MaterialSamplerIndex in PathTracerShared.h.
 inline void SetMaterialSamplerIndex(MaterialPTData& Data, RTXPTSamplerSlot Slot, Uint32 SamplerIndex)
@@ -182,5 +218,11 @@ constexpr Uint32 kMaterialPathDecompositionFlag_PSDBlockMotionVectorsAtSurfaceSh
 constexpr Uint32 kMaterialPathDecompositionFlag_IgnoreMeshTangentSpace              = 0x8u;
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Mask          = 0xF0u;
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Shift         = 4u;
+
+// Whether the normal map of the material moves with time, so that the surface changes from frame to frame.
+inline bool HasScrollingNormalMap(const MaterialPTData& Data)
+{
+    return Data.normalScrollLayerCount != 0u && (Data.flags & kMaterialFlag_HasNormalTexture) != 0u;
+}
 
 } // namespace Diligent

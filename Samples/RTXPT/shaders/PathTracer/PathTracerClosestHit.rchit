@@ -111,7 +111,7 @@ namespace PathTracer
             worldNormal = vertexNormal;
 
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
-            Bridge::getTangentNormal(material, texCoord, footprint);
+            Bridge::getTangentNormal(material, texCoord, footprint, g_Const.cameraPositionAndTime.w);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
             const float4 worldTangent = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);

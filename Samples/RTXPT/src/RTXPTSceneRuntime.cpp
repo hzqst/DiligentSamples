@@ -487,6 +487,13 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
         return RTXPTSceneResult::InvalidArgument;
     if (!IsFinite(Data.baseColorFactor.w) || !IsFinite(Data.alphaCutoff))
         return RTXPTSceneResult::InvalidArgument;
+    if (Data.normalScrollLayerCount > kMaxNormalScrollLayers)
+        return RTXPTSceneResult::InvalidArgument;
+    for (const float4& Velocities : Data.normalScrollVelocities)
+    {
+        if (!IsFinite(Velocities.x) || !IsFinite(Velocities.y) || !IsFinite(Velocities.z) || !IsFinite(Velocities.w))
+            return RTXPTSceneResult::InvalidArgument;
+    }
     const struct
     {
         Uint32 Flag;

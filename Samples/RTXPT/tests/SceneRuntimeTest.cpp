@@ -206,6 +206,12 @@ static void TestMaterialValidation()
     Desc.Data                 = {};
     Desc.Data.baseColorUV.U.z = std::numeric_limits<float>::infinity();
     RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "invalid UV transform");
+    Desc.Data                        = {};
+    Desc.Data.normalScrollLayerCount = kMaxNormalScrollLayers + 1;
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "normal scroll layers past the maximum");
+    Desc.Data.normalScrollLayerCount = kMaxNormalScrollLayers;
+    SetNormalScrollVelocity(Desc.Data, kMaxNormalScrollLayers - 1, {0.0f, std::numeric_limits<float>::quiet_NaN()});
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "non-finite normal scroll velocity");
     Desc.Data       = {};
     Desc.Data.flags = kMaterialFlag_HasBaseColorTexture;
     RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "texture flag without a texture");
@@ -217,7 +223,10 @@ static void TestMaterialValidation()
     Desc.ppTextures        = &pNull;
     Desc.TextureCount      = 1;
     RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.RegisterMaterial(Desc, Handle), "null texture view");
-    Desc.TextureCount = 0;
+    Desc.TextureCount                = 0;
+    Desc.Data.normalScrollLayerCount = kMaxNormalScrollLayers;
+    for (Uint32 Layer = 0; Layer < kMaxNormalScrollLayers; ++Layer)
+        SetNormalScrollVelocity(Desc.Data, Layer, {0.25f, -0.5f});
     RequireResult(RTXPTSceneResult::Ok, Runtime.RegisterMaterial(Desc, Handle), "valid material");
     RequireResult(RTXPTSceneResult::Ok, Runtime.ReleaseMaterial(Handle), "release material");
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.ReleaseMaterial(Handle), "release a released material");
