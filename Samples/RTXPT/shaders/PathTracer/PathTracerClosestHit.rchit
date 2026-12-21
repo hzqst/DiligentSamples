@@ -92,9 +92,11 @@ namespace PathTracer
                             t_SkinnedVertexBuffer[indices.z].positionAndNormalX.xyz * bary.z;
         }
         const float3 previousWorldPosition = previousSurfaceValid ? mul(float4(localPosition, 1.0), subInstance.PreviousTransform).xyz : worldPos;
-        // Same place, pose and material as in the previous frame.
+        // Same place, pose and material as in the previous frame. A scrolling normal map turns the shading normal with
+        // time, so the paths that leave the surface change even where nothing else did.
         const uint unchangedFlags = kSubInstanceFlagUnchangedSurface | kSubInstanceFlagPreviousMaterial;
-        const bool previousUnchanged = previousSurfaceValid && (subInstance.Flags & unchangedFlags) == unchangedFlags;
+        const bool previousUnchanged = previousSurfaceValid && (subInstance.Flags & unchangedFlags) == unchangedFlags &&
+                                       !HasScrollingNormalMap(material);
 #endif
         worldNormal                  = Bridge::interpolateNormal(V0, V1, V2, Attributes.barycentrics);
         if (dot(worldNormal, worldNormal) < 1e-6)
@@ -111,7 +113,7 @@ namespace PathTracer
             worldNormal = vertexNormal;
 
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
-            Bridge::getTangentNormal(material, texCoord, footprint);
+            Bridge::getTangentNormal(material, texCoord, footprint, g_Const.cameraPositionAndTime.w);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
             const float4 worldTangent = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);

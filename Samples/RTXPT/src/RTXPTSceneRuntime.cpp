@@ -38,6 +38,11 @@ bool IsFinite(float Value)
     return std::isfinite(Value);
 }
 
+bool IsFinite(const float4& Vector)
+{
+    return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z) && IsFinite(Vector.w);
+}
+
 bool IsFinite(const float4x4& Matrix)
 {
     for (Uint32 Row = 0; Row < 4; ++Row)
@@ -487,6 +492,13 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
         return RTXPTSceneResult::InvalidArgument;
     if (!IsFinite(Data.baseColorFactor.w) || !IsFinite(Data.alphaCutoff))
         return RTXPTSceneResult::InvalidArgument;
+    if (Data.normalScrollLayerCount > kMaxNormalScrollLayers)
+        return RTXPTSceneResult::InvalidArgument;
+    for (const float4& Velocities : Data.normalScrollVelocities)
+    {
+        if (!IsFinite(Velocities))
+            return RTXPTSceneResult::InvalidArgument;
+    }
     const struct
     {
         Uint32 Flag;

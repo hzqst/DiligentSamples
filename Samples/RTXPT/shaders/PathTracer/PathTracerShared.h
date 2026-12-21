@@ -344,7 +344,11 @@ float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
     return float2(dot(transform.U.xyz, coord), dot(transform.V.xyz, coord));
 }
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (352 bytes).
+// Keep in sync with kMaxNormalScrollLayers and kNormalScrollLayersPerVector in RTXPTMaterialData.hpp.
+static const uint kMaxNormalScrollLayers       = 4;
+static const uint kNormalScrollLayersPerVector = 2;
+
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (384 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -384,7 +388,7 @@ struct MaterialPTData
     uint  nestedPriority;         // offset 128
     uint  pathDecompositionFlags; // offset 132
     float shadowNoLFadeout;       // offset 136
-    float _paddingR7_1;
+    uint  normalScrollLayerCount; // offset 140
 
     MaterialUVTransform baseColorUV;         // offset 144
     MaterialUVTransform metallicRoughnessUV; // offset 176
@@ -395,7 +399,17 @@ struct MaterialPTData
 
     uint2 samplerIndices; // offset 336
     uint2 _padding;
+
+    float4 normalScrollVelocities[kMaxNormalScrollLayers / kNormalScrollLayersPerVector]; // offset 352
 };
+
+// The texture coordinate velocity of the normal map layer at index layer. Mirrors Diligent::GetNormalScrollVelocity in
+// RTXPTMaterialData.hpp.
+float2 NormalScrollVelocity(MaterialPTData material, uint layer)
+{
+    const float4 velocities = material.normalScrollVelocities[layer / kNormalScrollLayersPerVector];
+    return layer % kNormalScrollLayersPerVector == 0u ? velocities.xy : velocities.zw;
+}
 
 // Keep the byte order in sync with RTXPTSamplerSlot in RTXPTMaterialData.hpp.
 static const uint kSamplerBaseColor         = 0;
@@ -434,6 +448,21 @@ static const uint kMaterialFlagAlphaBlend                  = 0x2000u;
 static const uint kMaterialFlagCullBackFaces               = 0x4000u;
 static const uint kMaterialFlagTwoSidedEmission            = 0x8000u;
 static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
+
+// Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
+// Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.
+bool HasScrollingNormalMap(MaterialPTData material)
+{
+    if ((material.flags & kMaterialFlagHasNormalTexture) == 0u || material.normalScale == 0.0)
+        return false;
+    const uint layerCount = min(material.normalScrollLayerCount, kMaxNormalScrollLayers);
+    for (uint layer = 0u; layer < layerCount; ++layer)
+    {
+        if (any(NormalScrollVelocity(material, layer) != 0.0))
+            return true;
+    }
+    return false;
+}
 
 // Texture alpha is one for an absent map. Preserve texture-only masks from legacy scene loaders.
 float MaterialCoverage(MaterialPTData material, float textureAlpha)
