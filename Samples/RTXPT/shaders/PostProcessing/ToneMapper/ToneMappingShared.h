@@ -31,8 +31,8 @@ struct RTXPTToneMappingConstants
     uint     Enabled;
     // Nonzero: t_LocalExposure holds the local exposure of the resolved exposure (RTXPTAutoExposureShared.h).
     uint LocalExposure;
-    uint _Padding1;
-    uint _Padding2;
+    float LocalStrength;
+    float LocalLogOffset; // -CompensationEV - log2(key), added to the resolved EV.
 };
 
 #endif

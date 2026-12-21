@@ -11,8 +11,10 @@ namespace Diligent
 namespace
 {
 //RTXPTAutoExposureShared.h.
-constexpr Uint32 kTileSize          = 16;
-constexpr Uint32 kLocalGroupSize    = 8;
+constexpr Uint32 kTileSize       = 16;
+constexpr Uint32 kLocalGroupSize = 8;
+constexpr Uint32 kLocalBins      = 16;
+static_assert(kLocalBins == kTileSize, "BuildLocalGrid assigns one bin per thread in a row");
 constexpr Uint32 kStateTexels       = 2;
 constexpr Uint32 kStateTextureCount = 2;
 
@@ -137,10 +139,18 @@ RTXPTErrorCode RTXPTAutoExposure::Initialize(IRenderDevice* Device, IRenderState
     Device->CreateBuffer(ConstantsDesc, nullptr, &m_Constants);
     if (!Shaders || !m_Constants)
         return RTXPTErrorCode::AutoExposureSetupFailed;
-    m_BeginPSO = CreatePipeline(Shaders, "RTXPT auto exposure begin", "BeginFrame");
-    m_MeterPSO = CreatePipeline(Shaders, "RTXPT auto exposure meter", "MeterLuminance");
-    m_AdaptPSO = CreatePipeline(Shaders, "RTXPT auto exposure adapt", "Adapt");
-    m_LocalPSO = CreatePipeline(Shaders, "RTXPT local exposure", "LocalExposure");
+    m_BeginPSO                                   = CreatePipeline(Shaders, "RTXPT auto exposure begin", "BeginFrame");
+    m_MeterPSO                                   = CreatePipeline(Shaders, "RTXPT auto exposure meter", "MeterLuminance");
+    m_AdaptPSO                                   = CreatePipeline(Shaders, "RTXPT auto exposure adapt", "Adapt");
+    m_LocalPSO                                   = CreatePipeline(Shaders, "RTXPT local grid", "BuildLocalGrid");
+    constexpr const char* BlurEntries[kBlurAxes] = {"BlurLocalX", "BlurLocalY", "BlurLocalRange"};
+    for (Uint32 Axis = 0; Axis < kBlurAxes; ++Axis)
+    {
+        m_BlurPSO[Axis] = CreatePipeline(Shaders, BlurEntries[Axis], BlurEntries[Axis]);
+        if (!m_BlurPSO[Axis])
+            return RTXPTErrorCode::AutoExposureSetupFailed;
+        m_BlurPSO[Axis]->CreateShaderResourceBinding(&m_BlurSRB[Axis], true);
+    }
     if (!m_BeginPSO || !m_MeterPSO || !m_AdaptPSO || !m_LocalPSO)
         return RTXPTErrorCode::AutoExposureSetupFailed;
     m_BeginPSO->CreateShaderResourceBinding(&m_BeginSRB, true);
@@ -149,8 +159,10 @@ RTXPTErrorCode RTXPTAutoExposure::Initialize(IRenderDevice* Device, IRenderState
     m_LocalPSO->CreateShaderResourceBinding(&m_LocalSRB, true);
     if (!m_BeginSRB || !m_MeterSRB || !m_AdaptSRB || !m_LocalSRB)
         return RTXPTErrorCode::AutoExposureSetupFailed;
-    for (auto* SRB : {m_BeginSRB.RawPtr(), m_MeterSRB.RawPtr(), m_AdaptSRB.RawPtr(), m_LocalSRB.RawPtr()})
+    for (auto* SRB : {m_BeginSRB.RawPtr(), m_MeterSRB.RawPtr(), m_AdaptSRB.RawPtr(), m_LocalSRB.RawPtr(), m_BlurSRB[0].RawPtr(), m_BlurSRB[1].RawPtr(), m_BlurSRB[2].RawPtr()})
     {
+        if (!SRB)
+            return RTXPTErrorCode::AutoExposureSetupFailed;
         auto* Constants = SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "g_AutoExposureConstants");
         if (!Constants)
             return RTXPTErrorCode::AutoExposureSetupFailed;
@@ -219,13 +231,14 @@ bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
     return true;
 }
 
-bool RTXPTAutoExposure::Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY)
+bool RTXPTAutoExposure::Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY, Uint32 GroupsZ)
 {
     Context->SetPipelineState(PSO);
     Context->CommitShaderResources(SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     DispatchComputeAttribs Attribs;
     Attribs.ThreadGroupCountX = GroupsX;
     Attribs.ThreadGroupCountY = GroupsY;
+    Attribs.ThreadGroupCountZ = GroupsZ;
     Context->DispatchCompute(Attribs);
     return true;
 }
@@ -295,25 +308,47 @@ bool RTXPTAutoExposure::PrepareTiles(Uint32 Width, Uint32 Height)
     return true;
 }
 
-//The local exposure texture of TilesX x TilesY tiles, created again only when the number of tiles changes, since tone
-//mapping finds the tiles from its size.
+//Tone mapping addresses the grid by its dimensions, so both volumes must match the active view.
 bool RTXPTAutoExposure::PrepareLocal(Uint32 TilesX, Uint32 TilesY)
 {
-    const bool bMatches = m_Local && m_Local->GetDesc().Width == TilesX && m_Local->GetDesc().Height == TilesY;
+    const bool bMatches = m_Local && m_LocalScratch && m_Local->GetDesc().Width == TilesX && m_Local->GetDesc().Height == TilesY;
     if (!bMatches)
     {
         m_Local.Release();
+        m_LocalScratch.Release();
         TextureDesc Desc;
         Desc.Name      = "RTXPT local exposure";
-        Desc.Type      = RESOURCE_DIM_TEX_2D;
+        Desc.Type      = RESOURCE_DIM_TEX_3D;
         Desc.Width     = TilesX;
         Desc.Height    = TilesY;
+        Desc.Depth     = kLocalBins;
         Desc.MipLevels = 1;
-        Desc.Format    = TEX_FORMAT_RGBA32_FLOAT;
+        Desc.Format    = TEX_FORMAT_RG32_FLOAT;
         Desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
         m_Device->CreateTexture(Desc, nullptr, &m_Local);
+        Desc.Name = "RTXPT local exposure scratch";
+        m_Device->CreateTexture(Desc, nullptr, &m_LocalScratch);
     }
-    return m_Local != nullptr;
+    return m_Local && m_LocalScratch;
+}
+
+//Splat the unweighted HDR into the scratch grid, then alternate the volumes for X, Y and range.
+void RTXPTAutoExposure::FilterLocalGrid(IDeviceContext* Context, ITexture* HDR, Uint32 TilesY)
+{
+    m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_HDR")->Set(HDR->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+    m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Committed")->Set(m_States[m_Stats.CommittedIndex]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+    m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Local")->Set(m_LocalScratch->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+    Dispatch(Context, m_LocalSRB, m_LocalPSO, m_TilesX, TilesY);
+    ITexture* Source = m_LocalScratch;
+    ITexture* Target = m_Local;
+    for (Uint32 Axis = 0; Axis < kBlurAxes; ++Axis)
+    {
+        auto* SRB = m_BlurSRB[Axis].RawPtr();
+        SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Local")->Set(Source->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+        SRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Local")->Set(Target->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+        Dispatch(Context, SRB, m_BlurPSO[Axis], (m_TilesX + kLocalGroupSize - 1) / kLocalGroupSize, (TilesY + kLocalGroupSize - 1) / kLocalGroupSize, kLocalBins);
+        std::swap(Source, Target);
+    }
 }
 
 RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, RTXPTGpuProfiler* Profiler)
@@ -347,10 +382,7 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
         const Uint32 TilesY = m_TileCount / m_TilesX;
         if (!PrepareLocal(m_TilesX, TilesY))
             return RTXPTErrorCode::AutoExposureFailed;
-        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Tiles")->Set(m_Tiles->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
-        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_Committed")->Set(m_States[m_Stats.CommittedIndex]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
-        m_LocalSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Local")->Set(m_Local->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
-        Dispatch(Context, m_LocalSRB, m_LocalPSO, (m_TilesX + kLocalGroupSize - 1) / kLocalGroupSize, (TilesY + kLocalGroupSize - 1) / kLocalGroupSize);
+        FilterLocalGrid(Context, HDR, TilesY);
     }
     m_bLocalMetered = bLocal;
     ++m_Stats.Meters;

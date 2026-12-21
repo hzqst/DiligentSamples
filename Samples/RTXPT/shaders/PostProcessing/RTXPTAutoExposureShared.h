@@ -6,31 +6,28 @@
 #define RTXPT_AUTO_EXPOSURE_LUMINANCE_WEIGHTS float3(0.299, 0.587, 0.114)
 #define RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE     0.0001
 
-// MeterLuminance sums one tile of this many pixels per thread group; Adapt reduces the tiles with one group;
-// LocalExposure writes one texel per tile with groups of this many tiles on a side.
+// MeterLuminance sums one tile per thread group. Adapt reduces the tiles with one group.
+// The local grid has one slice per stop relative to the key under this frame's uncompensated exposure.
+// Keep in sync with RTXPTAutoExposure.cpp. Each RG32F cell holds (sum of weighted log luminance, weight).
 #define RTXPT_AUTO_EXPOSURE_TILE_SIZE    16
 #define RTXPT_AUTO_EXPOSURE_REDUCE_GROUP 256
-#define RTXPT_LOCAL_EXPOSURE_GROUP_SIZE  8
 
-// Local exposure (RTXPTAutoExposure.csh LocalExposure, ToneMapping.ps.hlsli GetLocalExposure). Each tile's mean log2
-// luminance is filtered with its neighbours within this many tiles, weighted by a Gaussian of their distance in tiles and
-// of their difference in stops, so a bright area stays apart from the dark one beside it. The tile's local exposure moves
-// the strength's share of the way from the frame's exposure towards the one that would show the filtered luminance at the
-// key, darkening at most RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV and brightening at most RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV,
-// so a black corner is not lifted into a flat gray. Tone mapping blends the four tiles nearest a pixel by their distance
-// and by how close their filtered luminance is to the pixel's, a Gaussian of RTXPT_LOCAL_EXPOSURE_UPSAMPLE_SIGMA_EV stops,
-// so the exposure of a bright spot does not bleed into its dark surroundings.
-#define RTXPT_LOCAL_EXPOSURE_RADIUS_TILES      2
-#define RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA     1.5
-#define RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV    1.0
-#define RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV     4.0
-#define RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV   1.0
-#define RTXPT_LOCAL_EXPOSURE_UPSAMPLE_SIGMA_EV 1.0
-// The weight below which no tile is close enough to a pixel's luminance, and its tiles blend by distance alone.
-#define RTXPT_LOCAL_EXPOSURE_MIN_UPSAMPLE_WEIGHT 1.0e-4
+#define RTXPT_LOCAL_EXPOSURE_GROUP_SIZE         8
+#define RTXPT_LOCAL_EXPOSURE_BINS               16
+#define RTXPT_LOCAL_EXPOSURE_MIN_EV             (-5.0)
+#define RTXPT_LOCAL_EXPOSURE_RADIUS             2
+#define RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA      1.5
+#define RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV     1.0
+#define RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV      4.0
+#define RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV    1.0
+#define RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_START_EV 1.0
+#define RTXPT_LOCAL_EXPOSURE_HIGHLIGHT_WIDTH_EV 1.0
 
-// The local exposure texture (RGBA32F, one texel per tile): the filtered mean log2 luminance of the tile, its local
-// exposure in stops relative to the frame's, the tile's own mean log2 luminance and 1 when the tile has valid samples.
+// Clamp the coordinate only. The end bins still accumulate the actual log luminance of outliers.
+float LocalExposureBin(float RelativeEV)
+{
+    return clamp(RelativeEV - RTXPT_LOCAL_EXPOSURE_MIN_EV, 0.0, float(RTXPT_LOCAL_EXPOSURE_BINS - 1));
+}
 
 // The state texture (RGBA32F, RTXPT_AUTO_EXPOSURE_STATE_TEXELS x 1): texel 0 holds the base exposure (without the
 // compensation), whether a meter has initialized it since its seed, the target base exposure of that meter and the
@@ -67,7 +64,7 @@ struct RTXPTAutoExposureConstants
     // How much the mean favours the centre of the view: 0 weights every pixel alike, 1 by (1 - 2 d)^2 for the distance d
     // of the pixel from the centre in units of the view's width and height, 0 at and beyond the edges' midpoints.
     float CenterWeight;
-    // The share of a tile's difference from the frame's exposure that local exposure takes back, 0 for none.
+    // Strength of local correction and highlight compression. Zero skips the grid.
     float LocalStrength;
 };
 

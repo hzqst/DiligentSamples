@@ -17,7 +17,8 @@ StructuredBuffer<RTXPTAutoExposureTile>         t_Tiles;
 RWStructuredBuffer<RTXPTAutoExposureTile>       u_Tiles;
 VK_IMAGE_FORMAT("rgba32f") RWTexture2D<float4> u_Pending;
 VK_IMAGE_FORMAT("r32f") RWTexture2D<float>     u_Used;
-VK_IMAGE_FORMAT("rgba32f") RWTexture2D<float4> u_Local;
+Texture3D<float2>                              t_Local;
+VK_IMAGE_FORMAT("rg32f") RWTexture3D<float2>  u_Local;
 
 groupshared float s_Sums[RTXPT_AUTO_EXPOSURE_REDUCE_GROUP];
 groupshared uint  s_Counts[RTXPT_AUTO_EXPOSURE_REDUCE_GROUP];
@@ -196,57 +197,77 @@ void Adapt(uint Index : SV_GroupIndex)
     u_Pending[uint2(1, 0)] = float4(MeanLog, float(Samples), Alpha, GetUsedEV(Base));
 }
 
-// The mean log2 luminance of tile Tile; Valid is false when the tile has no valid samples.
-float GetTileLog(int2 Tile, out bool Valid)
+// One thread per source pixel, then one per (row, bin). Reduce in shared memory so no floating point
+// atomic support is needed. Invalid samples have a coordinate outside the support of every bin.
+groupshared float2 s_LocalSamples[RTXPT_AUTO_EXPOSURE_TILE_SIZE][RTXPT_AUTO_EXPOSURE_TILE_SIZE];
+groupshared float2 s_LocalRows[RTXPT_AUTO_EXPOSURE_TILE_SIZE][RTXPT_LOCAL_EXPOSURE_BINS];
+
+[numthreads(RTXPT_AUTO_EXPOSURE_TILE_SIZE, RTXPT_AUTO_EXPOSURE_TILE_SIZE, 1)]
+void BuildLocalGrid(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, uint3 Thread : SV_GroupThreadID)
 {
-    const RTXPTAutoExposureTile Data = t_Tiles[Tile.y * g_Const.TilesX + Tile.x];
-    Valid                            = Data.Count != 0;
-    return Valid ? Data.Sum / float(Data.Count) : 0;
+    float2 Sample = float2(0, -1);
+    if (Pixel.x < g_Const.Width && Pixel.y < g_Const.Height)
+    {
+        const float3 Color = t_HDR.Load(int3(Pixel.xy, 0)).rgb;
+        if (IsFiniteColor(Color))
+        {
+            Sample.x = log2(max(dot(Color, RTXPT_AUTO_EXPOSURE_LUMINANCE_WEIGHTS), RTXPT_AUTO_EXPOSURE_MIN_LUMINANCE));
+            Sample.y = LocalExposureBin(Sample.x + GetUsedBase() - g_Const.Log2Key);
+        }
+    }
+    s_LocalSamples[Thread.y][Thread.x] = Sample;
+    GroupMemoryBarrierWithGroupSync();
+
+    // The bin count matches the row width. Each pixel contributes to its two neighbouring bins.
+    const uint Bin = Thread.x;
+    float2 Row = 0;
+    for (uint X = 0; X < RTXPT_AUTO_EXPOSURE_TILE_SIZE; ++X)
+    {
+        const float2 Value = s_LocalSamples[Thread.y][X];
+        Row += float2(Value.x, 1) * saturate(1.0 - abs(Value.y - float(Bin)));
+    }
+    s_LocalRows[Thread.y][Bin] = Row;
+    GroupMemoryBarrierWithGroupSync();
+    if (Thread.y == 0)
+    {
+        float2 Cell = 0;
+        for (uint Y = 0; Y < RTXPT_AUTO_EXPOSURE_TILE_SIZE; ++Y)
+            Cell += s_LocalRows[Y][Bin];
+        u_Local[uint3(Tile.xy, Bin)] = Cell;
+    }
 }
 
-// Writes the local exposure of one tile (RTXPTAutoExposureShared.h): its mean log2 luminance filtered with the valid
-// tiles within RTXPT_LOCAL_EXPOSURE_RADIUS_TILES, then LocalStrength of the way towards the exposure that would show that
-// luminance at the key, relative to the exposure the frame uses without its compensation (GetUsedBase), so that the
-// compensation applies once and alike to every pixel. A tile without valid samples keeps the frame's exposure.
-[numthreads(RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, 1)]
-void LocalExposure(uint3 Tile : SV_DispatchThreadID)
+// Zero outside the active grid. Carry both sums through all three axes and normalize only after slicing.
+void BlurLocalGrid(int3 Cell, int3 Axis, float Sigma)
 {
-    const int2 Tiles = int2(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX);
-    const int2 Self  = int2(Tile.xy);
-    if (any(Self >= Tiles))
+    const int3 Size = int3(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX, RTXPT_LOCAL_EXPOSURE_BINS);
+    if (any(Cell >= Size))
         return;
-
-    bool        bSelfValid;
-    const float SelfLog  = GetTileLog(Self, bSelfValid);
-    float       Filtered = 0;
-    float       LocalEV  = 0;
-    if (bSelfValid)
+    float2 Sum = 0;
+    [unroll]
+    for (int I = -RTXPT_LOCAL_EXPOSURE_RADIUS; I <= RTXPT_LOCAL_EXPOSURE_RADIUS; ++I)
     {
-        const float SpatialDivisor = 2.0 * RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA * RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA;
-        const float RangeDivisor   = 2.0 * RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV * RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV;
-        float       LogSum         = 0;
-        float       WeightSum      = 0;
-        for (int Y = -RTXPT_LOCAL_EXPOSURE_RADIUS_TILES; Y <= RTXPT_LOCAL_EXPOSURE_RADIUS_TILES; ++Y)
-        {
-            for (int X = -RTXPT_LOCAL_EXPOSURE_RADIUS_TILES; X <= RTXPT_LOCAL_EXPOSURE_RADIUS_TILES; ++X)
-            {
-                const int2 Neighbour = Self + int2(X, Y);
-                const bool bInside   = all(Neighbour >= 0) && all(Neighbour < Tiles);
-                bool       bValid    = false;
-                const float Log      = bInside ? GetTileLog(Neighbour, bValid) : 0;
-                if (bValid)
-                {
-                    const float Difference = Log - SelfLog;
-                    const float Weight     = exp(-float(X * X + Y * Y) / SpatialDivisor - Difference * Difference / RangeDivisor);
-                    LogSum += Weight * Log;
-                    WeightSum += Weight;
-                }
-            }
-        }
-        //The tile itself always weighs 1, so WeightSum is at least 1.
-        Filtered                = LogSum / WeightSum;
-        const float KeyDistance = Filtered + GetUsedBase() - g_Const.Log2Key;
-        LocalEV                 = clamp(-g_Const.LocalStrength * KeyDistance, -RTXPT_LOCAL_EXPOSURE_MAX_DARKEN_EV, RTXPT_LOCAL_EXPOSURE_MAX_BRIGHTEN_EV);
+        const int3 Neighbour = Cell + Axis * I;
+        if (all(Neighbour >= 0) && all(Neighbour < Size))
+            Sum += t_Local.Load(int4(Neighbour, 0)) * exp(-float(I * I) / (2.0 * Sigma * Sigma));
     }
-    u_Local[Tile.xy] = float4(Filtered, LocalEV, SelfLog, bSelfValid ? 1 : 0);
+    u_Local[Cell] = Sum;
+}
+
+[numthreads(RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, 1)]
+void BlurLocalX(uint3 Cell : SV_DispatchThreadID)
+{
+    BlurLocalGrid(int3(Cell), int3(1, 0, 0), RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA);
+}
+
+[numthreads(RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, 1)]
+void BlurLocalY(uint3 Cell : SV_DispatchThreadID)
+{
+    BlurLocalGrid(int3(Cell), int3(0, 1, 0), RTXPT_LOCAL_EXPOSURE_SPATIAL_SIGMA);
+}
+
+[numthreads(RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, RTXPT_LOCAL_EXPOSURE_GROUP_SIZE, 1)]
+void BlurLocalRange(uint3 Cell : SV_DispatchThreadID)
+{
+    BlurLocalGrid(int3(Cell), int3(0, 0, 1), RTXPT_LOCAL_EXPOSURE_RANGE_SIGMA_EV);
 }
