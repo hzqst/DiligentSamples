@@ -77,6 +77,14 @@ MaterialHeader MakeMaterialHeader(SurfaceBSDFData bsdfData)
     return header;
 }
 
+// Relative index of refraction (incident / transmitted) of a hit, as ShadingData::GetEta() of upstream RTXPT.
+// A thin surface has the outside medium on both sides, so a ray always enters it from outside, whichever face it hits.
+// Inverting eta on its back face would add total internal reflection to a ray that its front face did not bend.
+float ComputeSurfaceEta(float outsideIoR, float materialIoR, bool thinSurface, bool frontFacing)
+{
+    return (!thinSurface && !frontFacing) ? materialIoR / outsideIoR : outsideIoR / materialIoR;
+}
+
 SurfaceBSDFData MakeStandardBSDFData(float3 N,
                                       float3 baseColor,
                                       float  metallic,
@@ -106,7 +114,7 @@ SurfaceBSDFData MakeStandardBSDFData(float3 N,
         lpfloat3(lerp(float3(dielectric, dielectric, dielectric), baseColor, m)), lpfloat(r), lpfloat(m), lpfloat3(baseColor),
         lpfloat(saturate(diffuseTransmissionFactor) * (1.0 - m)), lpfloat(saturate(transmissionFactor) * (1.0 - m)));
     bsdfData.SetRoughness(lpfloat(r));
-    bsdfData.eta                            = lpfloat(frontFacing ? safeOutsideIoR / safeMaterialIoR : safeMaterialIoR / safeOutsideIoR);
+    bsdfData.eta                            = lpfloat(ComputeSurfaceEta(safeOutsideIoR, safeMaterialIoR, thinSurface, frontFacing));
     bsdfData.thinSurface                    = thinSurface;
     bsdfData.activeLobes                    = activeLobes == 0u ? kLobeTypeAll : activeLobes;
     bsdfData.psdExclude                     = psdExclude ? 1u : 0u;

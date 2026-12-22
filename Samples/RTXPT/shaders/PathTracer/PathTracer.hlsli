@@ -491,9 +491,10 @@ namespace PathTracer
         const float safeOutsideIoR  = max(outsideIoR, 1.0);
         surfaceData.shadingData.exteriorIoR = lpfloat(safeOutsideIoR);
         const float safeInteriorIoR = max(surfaceData.shadingData.interiorIoR, 1.0);
-        surfaceData.bsdf.standardData.SetEta(surfaceData.shadingData.frontFacing ?
-                                                 safeOutsideIoR / safeInteriorIoR :
-                                                 safeInteriorIoR / safeOutsideIoR);
+        surfaceData.bsdf.standardData.SetEta(ComputeSurfaceEta(safeOutsideIoR,
+                                                               safeInteriorIoR,
+                                                               surfaceData.shadingData.mtl.isThinSurface(),
+                                                               surfaceData.shadingData.frontFacing));
     }
 
     inline bool HandleNestedDielectrics(inout SurfaceData surfaceData,
@@ -501,37 +502,36 @@ namespace PathTracer
                                         const WorkingContext workingContext)
     {
 #if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
-        const bool thinSurface = surfaceData.shadingData.mtl.isThinSurface();
+        // A thin surface bounds no medium: it neither rejects hits nor takes the medium outside it, as upstream.
+        if (surfaceData.shadingData.mtl.isThinSurface())
+            return true;
+
         const uint nestedPriority = surfaceData.shadingData.mtl.getNestedPriority();
         const float outsideIoR = ComputeOutsideIoR(path.interiorList,
                                                    surfaceData.shadingData.materialID,
                                                    surfaceData.shadingData.frontFacing);
+        const bool trueIntersection = path.interiorList.isTrueIntersection(nestedPriority);
 
-        if (!thinSurface)
+        if (!trueIntersection)
         {
-            const bool trueIntersection = path.interiorList.isTrueIntersection(nestedPriority);
-
-            if (!trueIntersection)
+            if (path.getCounter(PackedCounters::RejectedHits) < kMaxRejectedDielectricHits)
             {
-                if (path.getCounter(PackedCounters::RejectedHits) < kMaxRejectedDielectricHits)
-                {
-                    path.incrementCounter(PackedCounters::RejectedHits);
-                    path.interiorList.handleIntersection(surfaceData.shadingData.materialID,
-                                                         nestedPriority,
-                                                         surfaceData.shadingData.frontFacing);
-                    // The ray goes on past the boundary, seeing what it saw from its origin (PathFlags::seesViewModels).
-                    path.SetOrigin(surfaceData.shadingData.computeNewRayOrigin(false));
-                    path.decrementVertexIndex();
-                    return false;
-                }
-#if !NESTED_DIELECTRICS_AVOID_TERMINATION
-                else
-                {
-                    path.terminate();
-                    return false;
-                }
-#endif
+                path.incrementCounter(PackedCounters::RejectedHits);
+                path.interiorList.handleIntersection(surfaceData.shadingData.materialID,
+                                                     nestedPriority,
+                                                     surfaceData.shadingData.frontFacing);
+                // The ray goes on past the boundary, seeing what it saw from its origin (PathFlags::seesViewModels).
+                path.SetOrigin(surfaceData.shadingData.computeNewRayOrigin(false));
+                path.decrementVertexIndex();
+                return false;
             }
+#if !NESTED_DIELECTRICS_AVOID_TERMINATION
+            else
+            {
+                path.terminate();
+                return false;
+            }
+#endif
         }
 
         UpdateSurfaceOutsideIoR(surfaceData, outsideIoR);
