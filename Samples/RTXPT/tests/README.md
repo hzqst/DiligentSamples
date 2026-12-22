@@ -169,7 +169,8 @@ the embedding host schedules captures and owns wall-clock/host-frame metadata.
 readback; the host also enables profiling when creating scenes/views. Each row records
 Frame (attempt), SourceFrame (owner's logical frame), Status and cumulative Dropped before
 the stage columns. `complete` rows can still contain unmeasured stages (-1). Full rings
-emit `dropped`, disabled timestamp support emits `unavailable`, and retirement polls once
+and an exhausted `RTXPTTimestampBudget` emit `dropped`, a query that cannot be created or an abandoned
+frame emits `failed`, disabled timestamp support emits `unavailable`, and retirement polls once
 without a GPU wait and emits unresolved tails as `pending`. Rows can arrive out of order.
 The host must join separate scene/view/composite streams, reject failed frames and missing
 required stages, discard warmup and retain at least 300 completed samples for a performance

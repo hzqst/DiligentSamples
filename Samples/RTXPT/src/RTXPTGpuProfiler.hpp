@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 #pragma once
 
+#include "RTXPTClockCalibration.hpp"
 #include "RTXPTPassMarkers.hpp"
 #include <array>
 #include <vector>
@@ -11,19 +12,58 @@
 #include <iostream>
 #include <string>
 
+#include "DebugUtilities.hpp"
 #include "DeviceContext.h"
 #include "Query.h"
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
-#if D3D12_SUPPORTED
-#    include "../../../../DiligentCore/Platforms/Win32/interface/WinHPreface.h"
-#    include <d3d12.h>
-#    include "../../../../DiligentCore/Platforms/Win32/interface/WinHPostface.h"
-#    include "CommandQueueD3D12.h"
-#endif
 
 namespace Diligent
 {
+
+//The timestamps the profilers of a device may have in flight together. D3D12 and Vulkan take them from a pool of
+//fixed size, and running out of it is an error of the engine, so a profiler reserves them before it records any.
+//Used on the thread of the immediate context alone.
+class RTXPTTimestampBudget
+{
+public:
+    //Half the timestamps of the pool a device has by default: Vulkan returns a collected query to its pool only
+    //with the next command buffer, so as many as the budget can wait there. A host that raises
+    //EngineCreateInfo::QueryPoolSizes raises the capacity to half of it as well.
+    static constexpr Uint32 kDefaultCapacity = 256;
+
+    explicit RTXPTTimestampBudget(Uint32 Capacity = kDefaultCapacity) :
+        m_Capacity{Capacity}
+    {}
+
+    //The budget of every profiler that was given no other.
+    static RTXPTTimestampBudget& Shared()
+    {
+        static RTXPTTimestampBudget Budget;
+        return Budget;
+    }
+
+    void   SetCapacity(Uint32 Capacity) { m_Capacity = Capacity; }
+    Uint32 GetReserved() const { return m_Reserved; }
+
+    bool TryReserve(Uint32 Count)
+    {
+        if (m_Reserved + Count > m_Capacity)
+            return false;
+        m_Reserved += Count;
+        return true;
+    }
+
+    void Release(Uint32 Count)
+    {
+        VERIFY(Count <= m_Reserved, "More timestamps released than reserved");
+        m_Reserved -= Count;
+    }
+
+private:
+    Uint32 m_Capacity;
+    Uint32 m_Reserved = 0;
+};
 
 // Timestamp pairs, not duration queries: NGX must not execute inside an active
 // query. Completed frames are read asynchronously; a full ring drops a sample.
@@ -37,14 +77,25 @@ public:
         for (const Frame& Sample : m_Frames)
             if (Sample.Pending)
                 WriteUnmeasured(Sample.Number, Sample.SourceFrame, "pending");
+        for (const Frame& Sample : m_Frames)
+            m_Budget->Release(Sample.Reserved);
     }
+
+    RTXPTGpuProfiler()                        = default;
+    RTXPTGpuProfiler(const RTXPTGpuProfiler&) = delete;
+    RTXPTGpuProfiler& operator=(const RTXPTGpuProfiler&) = delete;
 
     using Stage  = RTXPTProfileStage;
     using Result = RTXPTProfileResult;
 
     using Scope = RTXPTPassScope;
 
-    //Receives every sample, measured or not. The sink must outlive the profiler, including retirement of pending samples.
+    //Replaces the shared budget, before the first frame. It must outlive the profiler.
+    void SetBudget(RTXPTTimestampBudget& Budget) { m_Budget = &Budget; }
+
+    //Receives every sample with its status: "complete", or one without measurements that is "dropped" (no ring slot or
+    //no timestamps left), "failed" (a query could not be created, or the frame was abandoned), "unavailable" (the
+    //device has no timestamp queries, or an earlier sample failed) or "pending" at retirement. The sink must outlive the profiler, including retirement of pending samples.
     using Output = void (*)(void*, const Result&, const char*, Uint64);
     void SetOutput(void* UserData, Output Write)
     {
@@ -123,12 +174,14 @@ public:
         if (!m_Initialized)
             Initialize(Device, CSVPath);
         ++m_FrameNumber;
+        //Also once unavailable: the sample that failed is still to be published.
+        AbandonFrame();
+        Collect();
         if (!m_Available)
         {
             WriteUnmeasured(m_FrameNumber, SourceFrame, "unavailable");
             return false;
         }
-        Collect();
         for (Uint32 I = 0; I < kBufferedFrames; ++I)
         {
             Frame& Sample = m_Frames[I];
@@ -137,8 +190,9 @@ public:
                 m_Current          = static_cast<int>(I);
                 Sample.Number      = m_FrameNumber;
                 Sample.SourceFrame = SourceFrame;
-                Sample.Used        = 0;
+                Sample.Failure     = nullptr;
                 Sample.Active.fill(0);
+                Sample.Depth.fill(0);
                 m_Device = Device;
                 return true;
             }
@@ -160,37 +214,23 @@ public:
     {
         if (m_Mirror && Pass != Stage::Total)
             m_Mirror->Begin(Context, Pass);
-        if (m_Current >= 0)
-        {
-            auto&      Frame = m_Frames[m_Current];
-            const auto Index = static_cast<size_t>(Pass);
-            //Keep the query pairs in their ring slot. Only allocate when this slot grows.
-            if (Frame.Used == Frame.Intervals.size() && !AllocateInterval(Frame))
-                return;
-            auto& Span          = Frame.Intervals[Frame.Used++];
-            Span.Pass           = Pass;
-            Span.ContextId      = Context->GetDesc().ContextId;
-            Span.ClockOffset    = 0;
-            Span.Ended          = false;
-            Frame.Active[Index] = Frame.Used;
-#if D3D12_SUPPORTED
-            if (m_D3D12 && m_Options.CalibrateClocks)
-            {
-                auto*      Queue = static_cast<ICommandQueueD3D12*>(Context->LockCommandQueue());
-                Uint64     GPU = 0, CPU = 0, Frequency = 0;
-                auto*      Native = Queue->GetD3D12CommandQueue();
-                const bool Valid  = SUCCEEDED(Native->GetTimestampFrequency(&Frequency)) &&
-                    SUCCEEDED(Native->GetClockCalibration(&GPU, &CPU)) && Frequency != 0;
-                Context->UnlockCommandQueue();
-                LARGE_INTEGER QPCFrequency;
-                QueryPerformanceFrequency(&QPCFrequency);
-                Span.ClockOffset = Valid ? static_cast<double>(CPU) / QPCFrequency.QuadPart -
-                        static_cast<double>(GPU) / Frequency :
-                                           -1;
-            }
-#endif
-            Context->EndQuery(Span.Start);
-        }
+        if (m_Current < 0)
+            return;
+        Frame&       Sample = m_Frames[m_Current];
+        const size_t Index  = static_cast<size_t>(Pass);
+        const bool   Nested = Sample.Depth[Index]++ != 0;
+        VERIFY(!Nested, "A stage must not nest in itself: only its outer interval is measured");
+        if (Nested)
+            return;
+        Interval* const Span = AcquireInterval(Sample);
+        if (!Span)
+            return;
+        Span->Pass           = Pass;
+        Span->ContextId      = Context->GetDesc().ContextId;
+        Span->ClockOffset    = m_D3D12 && m_Options.CalibrateClocks ? GetRTXPTClockOffset(Context) : 0;
+        Span->Ended          = false;
+        Sample.Active[Index] = Sample.Used;
+        Context->EndQuery(Span->Start);
     }
 
     void End(IDeviceContext* Context, Stage Pass) override
@@ -201,6 +241,9 @@ public:
             return;
         Frame&       Sample = m_Frames[m_Current];
         const size_t Index  = static_cast<size_t>(Pass);
+        VERIFY(Sample.Depth[Index] != 0, "A stage ends that did not begin");
+        if (Sample.Depth[Index] == 0 || --Sample.Depth[Index] != 0)
+            return;
         if (Sample.Active[Index])
         {
             auto& Span = Sample.Intervals[Sample.Active[Index] - 1];
@@ -218,10 +261,14 @@ public:
 private:
     static constexpr Uint32 kBufferedFrames = 8;
     static constexpr Uint32 kReportFrames   = 120;
+    //The timestamps of an interval: its start and its stop.
+    static constexpr Uint32 kIntervalTimestamps = 2;
     struct Interval
     {
         RefCntAutoPtr<IQuery> Start;
         RefCntAutoPtr<IQuery> Stop;
+        QueryDataTimestamp    StartData;
+        QueryDataTimestamp    StopData;
         Stage                 Pass        = Stage::Total;
         Uint32                ContextId   = 0;
         double                ClockOffset = 0;
@@ -230,8 +277,14 @@ private:
 
     struct Frame
     {
-        std::vector<Interval>                     Intervals;
-        size_t                                    Used = 0;
+        std::vector<Interval> Intervals;
+        size_t                Used = 0;
+        //Taken from the budget until the sample is retired.
+        Uint32 Reserved = 0;
+        //Why the sample cannot be measured, or null. It begins no further interval.
+        const char* Failure = nullptr;
+        //How often each stage was begun and not ended, and the position after its open interval, or 0.
+        std::array<Uint32, Result::StageCapacity> Depth{};
         std::array<size_t, Result::StageCapacity> Active{};
         Uint64                                    Number      = 0;
         Uint64                                    SourceFrame = 0;
@@ -254,6 +307,27 @@ private:
         m_Available = true;
     }
 
+    //The next interval of the sample, with its timestamps reserved. Null, and the sample fails, without them.
+    Interval* AcquireInterval(Frame& Sample)
+    {
+        if (Sample.Failure)
+            return nullptr;
+        if (!m_Budget->TryReserve(kIntervalTimestamps))
+        {
+            ++m_Dropped;
+            Sample.Failure = "dropped";
+            return nullptr;
+        }
+        Sample.Reserved += kIntervalTimestamps;
+        //Keep the query pairs in their ring slot. Only allocate when this slot grows.
+        if (Sample.Used == Sample.Intervals.size() && !AllocateInterval(Sample))
+        {
+            Sample.Failure = "failed";
+            return nullptr;
+        }
+        return &Sample.Intervals[Sample.Used++];
+    }
+
     bool AllocateInterval(Frame& Sample)
     {
         try
@@ -272,74 +346,115 @@ private:
         }
         catch (const std::bad_alloc&)
         {}
+        //Do not try again every frame: the later samples are unavailable.
         m_Available = false;
         return false;
+    }
+
+    //A frame whose Total never ended, because an exception left it, is not measured.
+    void AbandonFrame()
+    {
+        if (m_Current < 0)
+            return;
+        m_Frames[m_Current].Failure = "failed";
+        m_Frames[m_Current].Pending = true;
+        m_Current                   = -1;
     }
 
     void Collect()
     {
         for (Frame& Sample : m_Frames)
         {
-            if (!Sample.Pending)
+            if (!Sample.Pending || !ReadTimestamps(Sample))
                 continue;
-            bool Ready = true;
-            for (size_t I = 0; I < Sample.Used && Ready; ++I)
-            {
-                const auto& Span = Sample.Intervals[I];
-                if (Span.Ended)
-                    Ready = Span.Start->GetData(nullptr, 0) && Span.Stop->GetData(nullptr, 0);
-            }
-            if (!Ready)
-                continue;
-            std::array<double, Result::StageCapacity> Starts{}, Stops{};
-            std::array<Uint32, Result::StageCapacity> ContextIds{};
-            Result                                    Completed;
-            Completed.FrameNumber = Sample.Number;
-            Completed.SourceFrame = Sample.SourceFrame;
-            Starts.fill(-1);
-            Stops.fill(-1);
-            for (size_t I = 0; I < Sample.Used; ++I)
-            {
-                const auto& Span = Sample.Intervals[I];
-                if (!Span.Ended)
-                    continue;
-                QueryDataTimestamp Start, Stop;
-                Span.Start->GetData(&Start, sizeof(Start));
-                Span.Stop->GetData(&Stop, sizeof(Stop));
-                if (Start.Frequency == 0 || Start.Frequency != Stop.Frequency || Stop.Counter < Start.Counter)
-                    continue;
-                Completed.Add(Span.Pass, 1000.0 * static_cast<double>(Stop.Counter - Start.Counter) / static_cast<double>(Start.Frequency));
-                const size_t Index = static_cast<size_t>(Span.Pass);
-                ContextIds[Index]  = Span.ContextId;
-                //Disjoint spans have a duration but no single begin/end interval.
-                if (Span.ClockOffset != -1 && Completed.Samples[Index] == 1)
-                {
-                    Starts[Index] = static_cast<double>(Start.Counter) / Start.Frequency + Span.ClockOffset;
-                    Stops[Index]  = static_cast<double>(Stop.Counter) / Stop.Frequency + Span.ClockOffset;
-                }
-                else
-                {
-                    Starts[Index] = Stops[Index] = -1;
-                }
-            }
-            if (m_Write)
-                m_Write(m_UserData, Completed, "complete", m_Dropped);
-            if (m_CSV.is_open())
-            {
-                m_CSV << Sample.Number << ',' << Sample.SourceFrame << ",complete," << m_Dropped;
-                for (size_t I = 0; I < Result::SampleStageCount; ++I)
-                    m_CSV << ',' << Completed.Milliseconds[I];
-                for (size_t I = 0; I < Result::SampleStageCount; ++I)
-                    m_CSV << ',' << ContextIds[I] << ',' << Starts[I] << ',' << Stops[I];
-                m_CSV << '\n';
-            }
-            Sample.Pending = false;
-            //Ring slots may complete out of order. Never replace a newer result with an older frame.
-            if (Completed.FrameNumber > m_Latest.FrameNumber)
-                m_Latest = Completed;
-            if (m_Options.ReportAverages)
-                AddToReport(Completed);
+            if (Sample.Failure)
+                WriteUnmeasured(Sample.Number, Sample.SourceFrame, Sample.Failure);
+            else
+                Publish(Sample);
+            Retire(Sample);
         }
+    }
+
+    //Returns false until the GPU has written every timestamp. Read them rather than ask for their status: D3D11 reports
+    //a timestamp as available before the frequency that comes with it.
+    static bool ReadTimestamps(Frame& Sample)
+    {
+        constexpr bool AutoInvalidate = false;
+        for (size_t I = 0; I < Sample.Used; ++I)
+        {
+            auto& Span = Sample.Intervals[I];
+            if (!Span.Start->GetData(&Span.StartData, sizeof(Span.StartData), AutoInvalidate))
+                return false;
+            if (Span.Ended && !Span.Stop->GetData(&Span.StopData, sizeof(Span.StopData), AutoInvalidate))
+                return false;
+        }
+        return true;
+    }
+
+    //Returns the timestamps of a collected sample to the device and to the budget.
+    void Retire(Frame& Sample)
+    {
+        for (size_t I = 0; I < Sample.Used; ++I)
+        {
+            auto& Span = Sample.Intervals[I];
+            Span.Start->Invalidate();
+            if (Span.Ended)
+                Span.Stop->Invalidate();
+        }
+        m_Budget->Release(Sample.Reserved);
+        Sample.Reserved = 0;
+        Sample.Used     = 0;
+        Sample.Pending  = false;
+    }
+
+    void Publish(const Frame& Sample)
+    {
+        std::array<double, Result::StageCapacity> Starts{}, Stops{};
+        std::array<Uint32, Result::StageCapacity> ContextIds{};
+        Result                                    Completed;
+        Completed.FrameNumber = Sample.Number;
+        Completed.SourceFrame = Sample.SourceFrame;
+        Starts.fill(-1);
+        Stops.fill(-1);
+        for (size_t I = 0; I < Sample.Used; ++I)
+        {
+            const auto& Span = Sample.Intervals[I];
+            if (!Span.Ended)
+                continue;
+            const auto& Start = Span.StartData;
+            const auto& Stop  = Span.StopData;
+            if (Start.Frequency == 0 || Start.Frequency != Stop.Frequency || Stop.Counter < Start.Counter)
+                continue;
+            Completed.Add(Span.Pass, 1000.0 * static_cast<double>(Stop.Counter - Start.Counter) / static_cast<double>(Start.Frequency));
+            const size_t Index = static_cast<size_t>(Span.Pass);
+            ContextIds[Index]  = Span.ContextId;
+            //Disjoint spans have a duration but no single begin/end interval.
+            if (Span.ClockOffset != -1 && Completed.Samples[Index] == 1)
+            {
+                Starts[Index] = static_cast<double>(Start.Counter) / Start.Frequency + Span.ClockOffset;
+                Stops[Index]  = static_cast<double>(Stop.Counter) / Stop.Frequency + Span.ClockOffset;
+            }
+            else
+            {
+                Starts[Index] = Stops[Index] = -1;
+            }
+        }
+        if (m_Write)
+            m_Write(m_UserData, Completed, "complete", m_Dropped);
+        if (m_CSV.is_open())
+        {
+            m_CSV << Sample.Number << ',' << Sample.SourceFrame << ",complete," << m_Dropped;
+            for (size_t I = 0; I < Result::SampleStageCount; ++I)
+                m_CSV << ',' << Completed.Milliseconds[I];
+            for (size_t I = 0; I < Result::SampleStageCount; ++I)
+                m_CSV << ',' << ContextIds[I] << ',' << Starts[I] << ',' << Stops[I];
+            m_CSV << '\n';
+        }
+        //Ring slots may complete out of order. Never replace a newer result with an older frame.
+        if (Completed.FrameNumber > m_Latest.FrameNumber)
+            m_Latest = Completed;
+        if (m_Options.ReportAverages)
+            AddToReport(Completed);
     }
 
     void AddToReport(const Result& Completed)
@@ -401,6 +516,7 @@ private:
     IRTXPTPassMarkers*                           m_Mirror   = nullptr;
     Output                                       m_Write    = nullptr;
     Options                                      m_Options;
+    RTXPTTimestampBudget*                        m_Budget = &RTXPTTimestampBudget::Shared();
 };
 
 } // namespace Diligent
