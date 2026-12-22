@@ -9,6 +9,8 @@
 namespace Diligent
 {
 
+//The passes of the sample and of its embedded renderer. A host numbers the stages of its own from Count on,
+//up to RTXPTProfileResult::StageCapacity, and names them itself.
 enum class RTXPTProfileStage : Uint32
 {
     Total,
@@ -47,49 +49,26 @@ enum class RTXPTProfileStage : Uint32
     Bloom,
     //Every mode in auto exposure: the meter and adaptation of the view's HDR (RTXPTAutoExposure::Meter).
     AutoExposure,
-    //Host preparation, submission and raster passes. Keep the sample CSV prefix above stable.
-    FramePrepare,
-    VertexBatch,
-    CommandSort,
-    CommandBatch,
-    CommandCommit,
-    Present,
-    StudioSkinning,
-    Shadows,
-    SunShadow,
-    Cascade0,
-    Cascade1,
-    Cascade2,
-    Cascade3,
-    StaticPointShadow,
-    DynamicPointShadow,
-    ForwardPlus,
-    Sky,
-    LightCulling,
-    Opaque,
-    Transparent,
-    Assets,
-    PathTracing,
-    Legacy,
     Count
 };
 
-
 struct RTXPTProfileResult
 {
-    using Stage                        = RTXPTProfileStage;
-    static constexpr size_t StageCount = static_cast<size_t>(Stage::Count);
-    //The original sample CSV and capture schema ends with AutoExposure.
-    static constexpr size_t      SampleStageCount = static_cast<size_t>(Stage::FramePrepare);
-    static constexpr const char* Names[]          = {
-        "Total", "PrefixEarly", "BUILD", "LightsBaker", "SHaRCUpdate", "SHaRCResolve", "SubSampling", "FILL", "Guides", "RRPrepare", "RR", "PostProcess", "Merge", "ToneMapping", "ScenePrepare", "SkinAndBLAS", "TLAS", "HostComposite", "NRD", "NRDPrepare0", "NRDPrepare1", "NRDPrepare2", "NRDDispatch0", "NRDDispatch1", "NRDDispatch2", "NRDMerge0", "NRDMerge1", "NRDMerge2", "SRInputs", "SR", "Bloom", "AutoExposure",
-        "FramePrepare", "VertexBatch", "CommandSort", "CommandBatch", "CommandCommit", "Present", "StudioSkinning", "Shadows", "SunShadow", "Cascade0", "Cascade1", "Cascade2", "Cascade3", "StaticPointShadow", "DynamicPointShadow", "ForwardPlus", "Sky", "LightCulling", "Opaque", "Transparent", "Assets", "PathTracing", "Legacy"};
-    static_assert(sizeof(Names) / sizeof(Names[0]) == StageCount, "Every stage needs a name");
+    using Stage = RTXPTProfileStage;
+    //The stages of the sample, which its CSV and capture schemas list in this order.
+    static constexpr size_t SampleStageCount = static_cast<size_t>(Stage::Count);
+    //Room for the stages of a host beyond them.
+    static constexpr size_t StageCapacity = 64;
 
-    Uint64                         FrameNumber = 0;
-    Uint64                         SourceFrame = 0;
-    std::array<double, StageCount> Milliseconds;
-    std::array<Uint32, StageCount> Samples{};
+    static constexpr std::array<const char*, SampleStageCount> SampleStageNames = {
+        "Total", "PrefixEarly", "BUILD", "LightsBaker", "SHaRCUpdate", "SHaRCResolve", "SubSampling", "FILL", "Guides", "RRPrepare", "RR", "PostProcess", "Merge", "ToneMapping", "ScenePrepare", "SkinAndBLAS", "TLAS", "HostComposite", "NRD", "NRDPrepare0", "NRDPrepare1", "NRDPrepare2", "NRDDispatch0", "NRDDispatch1", "NRDDispatch2", "NRDMerge0", "NRDMerge1", "NRDMerge2", "SRInputs", "SR", "Bloom", "AutoExposure"};
+    static_assert(SampleStageNames.back() != nullptr, "Every stage needs a name");
+    static_assert(SampleStageCount <= StageCapacity, "The stages of the sample exceed the capacity");
+
+    Uint64                            FrameNumber = 0;
+    Uint64                            SourceFrame = 0;
+    std::array<double, StageCapacity> Milliseconds;
+    std::array<Uint32, StageCapacity> Samples{};
 
     //A missing pass is distinct from a measured zero. Sum disjoint occurrences in the same frame.
     RTXPTProfileResult() { Milliseconds.fill(-1); }

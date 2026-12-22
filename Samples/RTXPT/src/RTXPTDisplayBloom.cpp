@@ -66,7 +66,7 @@ bool RTXPTDisplayBloom::CreateResources()
     return true;
 }
 
-RTXPTErrorCode RTXPTDisplayBloom::Apply(IDeviceContext* Context, ITexture* Source, const RTXPTBloomParameters& Params, RTXPTGpuProfiler* Profiler, ITextureView*& ToneSource)
+RTXPTErrorCode RTXPTDisplayBloom::Apply(IDeviceContext* Context, ITexture* Source, const RTXPTBloomParameters& Params, IRTXPTPassMarkers* Markers, ITextureView*& ToneSource)
 {
     m_Stats.LastApplied = false;
     ToneSource          = nullptr;
@@ -83,7 +83,7 @@ RTXPTErrorCode RTXPTDisplayBloom::Apply(IDeviceContext* Context, ITexture* Sourc
     if (!CreateResources())
         return RTXPTErrorCode::BloomSetupFailed;
 
-    RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::Bloom};
+    RTXPTPassScope Timing{Markers, Context, RTXPTProfileStage::Bloom};
     //The final mix blends into its target, which therefore starts as the original HDR: same format and size, so the
     //copy neither converts nor clamps it.
     CopyTextureAttribs Copy{Source, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, m_Target, RESOURCE_STATE_TRANSITION_MODE_TRANSITION};

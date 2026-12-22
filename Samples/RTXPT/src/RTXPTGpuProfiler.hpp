@@ -2,7 +2,8 @@
 // Licensed under the Apache License, Version 2.0.
 #pragma once
 
-#include "RTXPTCpuProfiler.hpp"
+#include "RTXPTPassMarkers.hpp"
+#include <array>
 #include <vector>
 #include <fstream>
 #include <filesystem>
@@ -26,7 +27,7 @@ namespace Diligent
 
 // Timestamp pairs, not duration queries: NGX must not execute inside an active
 // query. Completed frames are read asynchronously; a full ring drops a sample.
-class RTXPTGpuProfiler
+class RTXPTGpuProfiler final : public IRTXPTPassMarkers
 {
 public:
     ~RTXPTGpuProfiler()
@@ -41,7 +42,9 @@ public:
     using Stage  = RTXPTProfileStage;
     using Result = RTXPTProfileResult;
 
-    //Optional host output. The sink must outlive the profiler, including retirement of pending samples.
+    using Scope = RTXPTPassScope;
+
+    //Receives every sample, measured or not. The sink must outlive the profiler, including retirement of pending samples.
     using Output = void (*)(void*, const Result&, const char*, Uint64);
     void SetOutput(void* UserData, Output Write)
     {
@@ -49,62 +52,43 @@ public:
         m_Write    = Write;
     }
 
-    //A host may also time the CPU work between pass markers, even when no timestamp frame
-    //was started. Total belongs to the host: its CPU submission includes work outside GPU timing.
-    void SetPassCpuProfiler(RTXPTCpuProfiler* Cpu)
+    //The defaults serve the sample. A host that reports the samples itself turns both off.
+    struct Options
     {
-        m_Cpu = Cpu;
-    }
+        //Aligns D3D12 timestamps with the CPU clock, which the begin and end columns of the CSV need. Locks the
+        //command queue at every pass.
+        bool CalibrateClocks = true;
+        //Prints the average of every stage of the sample to the console.
+        bool ReportAverages = true;
+    };
+    void SetOptions(const Options& Value) { m_Options = Value; }
 
-    //An embedded scene or view has its own optional CSV clock. Mirror its inner passes to an
-    //independent host stream for the duration of the call without starting or ending a host frame.
-    class HostPasses
+    //Forwards the passes of an embedded scene or view, whose profiler has a frame and CSV of its own, to the
+    //markers of the host for the duration of a call. Total is not forwarded: the host has its own frame.
+    class PassMirror
     {
     public:
-        HostPasses(RTXPTGpuProfiler& Embedded, RTXPTGpuProfiler* Host) :
-            m_Embedded{Embedded}, m_Previous{Embedded.m_Host}
+        PassMirror(RTXPTGpuProfiler& Embedded, IRTXPTPassMarkers* Host) :
+            m_Embedded{Embedded}, m_Previous{Embedded.m_Mirror}
         {
-            m_Embedded.m_Host = Host != &Embedded ? Host : nullptr;
+            m_Embedded.m_Mirror = Host;
         }
-        ~HostPasses() { m_Embedded.m_Host = m_Previous; }
-        HostPasses(const HostPasses&) = delete;
-        HostPasses& operator=(const HostPasses&) = delete;
+        ~PassMirror() { m_Embedded.m_Mirror = m_Previous; }
+        PassMirror(const PassMirror&) = delete;
+        PassMirror& operator=(const PassMirror&) = delete;
 
     private:
-        RTXPTGpuProfiler& m_Embedded;
-        RTXPTGpuProfiler* m_Previous;
+        RTXPTGpuProfiler&  m_Embedded;
+        IRTXPTPassMarkers* m_Previous;
     };
 
-    class Scope
-    {
-    public:
-        Scope(RTXPTGpuProfiler* Profiler, IDeviceContext* Context, Stage Pass) :
-            m_Profiler{Profiler}, m_Context{Context}, m_Stage{Pass}
-        {
-            if (m_Profiler)
-                m_Profiler->Begin(m_Context, m_Stage);
-        }
-        ~Scope()
-        {
-            if (m_Profiler)
-                m_Profiler->End(m_Context, m_Stage);
-        }
-        Scope(const Scope&) = delete;
-        Scope& operator=(const Scope&) = delete;
-
-    private:
-        RTXPTGpuProfiler* m_Profiler;
-        IDeviceContext*   m_Context;
-        Stage             m_Stage;
-    };
-
-    static constexpr size_t StageCount = Result::StageCount;
-    const Result&           GetLatest() const { return m_Latest; }
-    bool                    IsAvailable() const { return m_Available; }
-    Uint64                  GetDroppedCount() const { return m_Dropped; }
-    Uint64                  GetAttemptCount() const { return m_FrameNumber; }
-    static const char*      GetStageName(size_t Index) { return Result::Names[Index]; }
-    void                    Poll() { Collect(); }
+    const Result& GetLatest() const { return m_Latest; }
+    bool          IsAvailable() const { return m_Available; }
+    Uint64        GetDroppedCount() const { return m_Dropped; }
+    Uint64        GetAttemptCount() const { return m_FrameNumber; }
+    //The name of a stage of the sample.
+    static const char* GetStageName(size_t Index) { return Result::SampleStageNames.at(Index); }
+    void               Poll() { Collect(); }
 
     //May be set after Initialize (embedded scenes prepare an initial frame there), before host frame sampling.
     //The host supplies a unique path. An output failure is observable and does not disable rendering.
@@ -116,10 +100,10 @@ public:
         if (!m_CSV)
             return false;
         m_CSV << "Frame,SourceFrame,Status,Dropped";
-        for (size_t I = 0; I < Result::SampleStageCount; ++I)
-            m_CSV << ',' << Result::Names[I] << "_ms";
-        for (size_t I = 0; I < Result::SampleStageCount; ++I)
-            m_CSV << ',' << Result::Names[I] << "_queue," << Result::Names[I] << "_begin_s," << Result::Names[I] << "_end_s";
+        for (const char* Name : Result::SampleStageNames)
+            m_CSV << ',' << Name << "_ms";
+        for (const char* Name : Result::SampleStageNames)
+            m_CSV << ',' << Name << "_queue," << Name << "_begin_s," << Name << "_end_s";
         m_CSV << '\n'
               << std::fixed << std::setprecision(9);
         m_CSV.flush();
@@ -172,15 +156,10 @@ public:
         return false;
     }
 
-    void Begin(IDeviceContext* Context, Stage Pass)
+    void Begin(IDeviceContext* Context, Stage Pass) override
     {
-        if (Pass != Stage::Total)
-        {
-            if (m_Host)
-                m_Host->Begin(Context, Pass);
-            if (m_Cpu)
-                m_Cpu->Begin(Pass);
-        }
+        if (m_Mirror && Pass != Stage::Total)
+            m_Mirror->Begin(Context, Pass);
         if (m_Current >= 0)
         {
             auto&      Frame = m_Frames[m_Current];
@@ -195,7 +174,7 @@ public:
             Span.Ended          = false;
             Frame.Active[Index] = Frame.Used;
 #if D3D12_SUPPORTED
-            if (m_D3D12 && !m_Write)
+            if (m_D3D12 && m_Options.CalibrateClocks)
             {
                 auto*      Queue = static_cast<ICommandQueueD3D12*>(Context->LockCommandQueue());
                 Uint64     GPU = 0, CPU = 0, Frequency = 0;
@@ -214,15 +193,10 @@ public:
         }
     }
 
-    void End(IDeviceContext* Context, Stage Pass)
+    void End(IDeviceContext* Context, Stage Pass) override
     {
-        if (Pass != Stage::Total)
-        {
-            if (m_Cpu)
-                m_Cpu->End(Pass);
-            if (m_Host)
-                m_Host->End(Context, Pass);
-        }
+        if (m_Mirror && Pass != Stage::Total)
+            m_Mirror->End(Context, Pass);
         if (m_Current < 0)
             return;
         Frame&       Sample = m_Frames[m_Current];
@@ -242,7 +216,6 @@ public:
     }
 
 private:
-    static constexpr size_t kStageCount     = static_cast<size_t>(Stage::Count);
     static constexpr Uint32 kBufferedFrames = 8;
     static constexpr Uint32 kReportFrames   = 120;
     struct Interval
@@ -257,12 +230,12 @@ private:
 
     struct Frame
     {
-        std::vector<Interval>           Intervals;
-        size_t                          Used = 0;
-        std::array<size_t, kStageCount> Active{};
-        Uint64                          Number      = 0;
-        Uint64                          SourceFrame = 0;
-        bool                            Pending     = false;
+        std::vector<Interval>                     Intervals;
+        size_t                                    Used = 0;
+        std::array<size_t, Result::StageCapacity> Active{};
+        Uint64                                    Number      = 0;
+        Uint64                                    SourceFrame = 0;
+        bool                                      Pending     = false;
     };
 
     void Initialize(IRenderDevice* Device, const std::string& CSVPath)
@@ -318,9 +291,9 @@ private:
             }
             if (!Ready)
                 continue;
-            std::array<double, kStageCount> Starts{}, Stops{};
-            std::array<Uint32, kStageCount> ContextIds{};
-            Result                          Completed;
+            std::array<double, Result::StageCapacity> Starts{}, Stops{};
+            std::array<Uint32, Result::StageCapacity> ContextIds{};
+            Result                                    Completed;
             Completed.FrameNumber = Sample.Number;
             Completed.SourceFrame = Sample.SourceFrame;
             Starts.fill(-1);
@@ -360,32 +333,36 @@ private:
                     m_CSV << ',' << ContextIds[I] << ',' << Starts[I] << ',' << Stops[I];
                 m_CSV << '\n';
             }
-            if (!m_Write)
-                for (size_t I = 0; I < kStageCount; ++I)
-                {
-                    if (Completed.Milliseconds[I] >= 0)
-                    {
-                        m_Sum[I] += Completed.Milliseconds[I];
-                        ++m_Count[I];
-                    }
-                }
             Sample.Pending = false;
             //Ring slots may complete out of order. Never replace a newer result with an older frame.
             if (Completed.FrameNumber > m_Latest.FrameNumber)
                 m_Latest = Completed;
-            if (!m_Write && ++m_Collected % kReportFrames == 0)
+            if (m_Options.ReportAverages)
+                AddToReport(Completed);
+        }
+    }
+
+    void AddToReport(const Result& Completed)
+    {
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
+        {
+            if (Completed.Milliseconds[I] >= 0)
             {
-                std::cout << "RTXPT GPU ms (" << kReportFrames << " frames):";
-                for (size_t I = 0; I < kStageCount; ++I)
-                    if (m_Count[I] != 0)
-                        std::cout << ' ' << Result::Names[I] << '=' << m_Sum[I] / m_Count[I];
-                std::cout << " dropped=" << m_Dropped << std::endl;
-                m_Sum.fill(0);
-                m_Count.fill(0);
-                if (m_CSV)
-                    m_CSV.flush();
+                m_Sum[I] += Completed.Milliseconds[I];
+                ++m_Count[I];
             }
         }
+        if (++m_Collected % kReportFrames != 0)
+            return;
+        std::cout << "RTXPT GPU ms (" << kReportFrames << " frames):";
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
+            if (m_Count[I] != 0)
+                std::cout << ' ' << Result::SampleStageNames[I] << '=' << m_Sum[I] / m_Count[I];
+        std::cout << " dropped=" << m_Dropped << std::endl;
+        m_Sum.fill(0);
+        m_Count.fill(0);
+        if (m_CSV)
+            m_CSV.flush();
     }
 
     void WriteUnmeasured(Uint64 Number, Uint64 SourceFrame, const char* Status)
@@ -407,23 +384,23 @@ private:
         m_CSV << '\n';
     }
 
-    std::array<Frame, kBufferedFrames> m_Frames;
-    std::array<double, kStageCount>    m_Sum{};
-    std::array<Uint32, kStageCount>    m_Count{};
-    std::ofstream                      m_CSV;
-    Uint64                             m_FrameNumber = 0;
-    Uint64                             m_Dropped     = 0;
-    Uint64                             m_Collected   = 0;
-    int                                m_Current     = -1;
-    bool                               m_Initialized = false;
-    bool                               m_Available   = false;
-    bool                               m_D3D12       = false;
-    Result                             m_Latest;
-    IRenderDevice*                     m_Device   = nullptr;
-    void*                              m_UserData = nullptr;
-    RTXPTCpuProfiler*                  m_Cpu      = nullptr;
-    RTXPTGpuProfiler*                  m_Host     = nullptr;
-    Output                             m_Write    = nullptr;
+    std::array<Frame, kBufferedFrames>           m_Frames;
+    std::array<double, Result::SampleStageCount> m_Sum{};
+    std::array<Uint32, Result::SampleStageCount> m_Count{};
+    std::ofstream                                m_CSV;
+    Uint64                                       m_FrameNumber = 0;
+    Uint64                                       m_Dropped     = 0;
+    Uint64                                       m_Collected   = 0;
+    int                                          m_Current     = -1;
+    bool                                         m_Initialized = false;
+    bool                                         m_Available   = false;
+    bool                                         m_D3D12       = false;
+    Result                                       m_Latest;
+    IRenderDevice*                               m_Device   = nullptr;
+    void*                                        m_UserData = nullptr;
+    IRTXPTPassMarkers*                           m_Mirror   = nullptr;
+    Output                                       m_Write    = nullptr;
+    Options                                      m_Options;
 };
 
 } // namespace Diligent

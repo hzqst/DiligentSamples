@@ -67,9 +67,9 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    std::array<Clock::time_point, Result::StageCount> m_Starts{};
-    Uint64                                            m_FrameNumber = 0;
-    Result                                            m_Current;
+    std::array<Clock::time_point, Result::StageCapacity> m_Starts{};
+    Uint64                                               m_FrameNumber = 0;
+    Result                                               m_Current;
 };
 
 } // namespace Diligent

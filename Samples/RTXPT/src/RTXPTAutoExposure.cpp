@@ -371,7 +371,7 @@ float RTXPTAutoExposure::GetLocalLogOffset() const
     return -m_Params.CompensationEV - std::log2(m_Params.Key);
 }
 
-RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, RTXPTGpuProfiler* Profiler)
+RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers)
 {
     if (!Context || !HDR || !Width || !Height || HDR->GetDesc().Width < Width || HDR->GetDesc().Height < Height)
         return RTXPTErrorCode::InvalidArgument;
@@ -385,8 +385,8 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
     if (!UpdateConstants(Context))
         return RTXPTErrorCode::AutoExposureFailed;
 
-    RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::AutoExposure};
-    const Uint32            Pending = 1 - m_Stats.CommittedIndex;
+    RTXPTPassScope Timing{Markers, Context, RTXPTProfileStage::AutoExposure};
+    const Uint32   Pending = 1 - m_Stats.CommittedIndex;
     m_MeterSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "t_HDR")->Set(HDR->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     m_MeterSRB->GetVariableByName(SHADER_TYPE_COMPUTE, "u_Tiles")->Set(m_Tiles->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
     Dispatch(Context, m_MeterSRB, m_MeterPSO, m_TilesX, m_TileCount / m_TilesX);
