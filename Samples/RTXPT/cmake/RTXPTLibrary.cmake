@@ -16,7 +16,7 @@ function(add_rtxpt_library target)
     cmake_parse_arguments(RTXPT "NO_UI;PATH_TRACING_ONLY;D3D_SHADER_REFLECTION;RAY_RECONSTRUCTION" "SHARC_SHADER_DIR;NRD_TARGET" "DEPENDENCIES" ${ARGN})
     get_property(root GLOBAL PROPERTY RTXPT_LIBRARY_ROOT)
     set(sources
-        RTXPTScene RTXPTSceneGraph RTXPTSceneJson RTXPTMaterials
+        RTXPTClockCalibration RTXPTScene RTXPTSceneGraph RTXPTSceneJson RTXPTMaterials
         RTXPTEmbeddedRenderer RTXPTLights RTXPTLightsBaker RTXPTLightsBakerPass
         RTXPTLightProxyBuildPass RTXPTEnvMapBaker RTXPTEnvMapBakerPass
         RTXPTEmissiveTrianglePass RTXPTRayTracingPass RTXPTSkinnedGeometry

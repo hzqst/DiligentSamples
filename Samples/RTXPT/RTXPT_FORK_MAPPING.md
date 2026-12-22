@@ -734,6 +734,11 @@ separate RR preparation/evaluation measurements without an active query across
 NGX. See `tests/README.md` for GPU regression coverage, timing commands and cache
 invalidation requirements.
 
+`RTXPTPassMarkers.hpp` declares `IRTXPTPassMarkers`, which the display passes mark instead of a concrete
+profiler. An embedding host implements it to time those passes with its own timers, and receives the passes of an
+embedded scene or view through `RTXPTGpuProfiler::PassMirror`. `RTXPTProfileStage` lists the stages of the sample
+alone; a host numbers its own from `Count` on, up to `RTXPTProfileResult::StageCapacity`.
+
 ### Unified sampler, MIS and temporal feedback (2026-09-14)
 
 `GenerateDirectLightCandidate` evaluates only the BSDF PDF. The selected visible

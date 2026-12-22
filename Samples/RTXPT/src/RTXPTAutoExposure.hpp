@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RTXPTGpuProfiler.hpp"
+#include "RTXPTPassMarkers.hpp"
 #include "RTXPTSceneRuntime.hpp"
 #include "Buffer.h"
 #include "PipelineState.h"
@@ -144,7 +144,7 @@ public:
     RTXPTErrorCode BeginFrame(IDeviceContext* Context, const RTXPTAutoExposureParameters& Params, double Time);
     //Step 2: meters the Width x Height top left of HDR, which must cover it. Fails with AutoExposureFailed when the
     //metering tiles cannot be created or the frame was not begun.
-    RTXPTErrorCode Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, RTXPTGpuProfiler* Profiler);
+    RTXPTErrorCode Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers);
     //Step 3. Both do nothing without a metered frame.
     void Commit();
     void Abort();

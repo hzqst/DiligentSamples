@@ -1,7 +1,7 @@
 #pragma once
 
 #include "RTXPTBloomPass.hpp"
-#include "RTXPTGpuProfiler.hpp"
+#include "RTXPTPassMarkers.hpp"
 #include "RTXPTSceneRuntime.hpp"
 
 namespace Diligent
@@ -38,7 +38,7 @@ public:
     //otherwise the display HDR target with Bloom applied. Source must be a display-size kRTXPTDisplayHDRFormat texture.
     //Fails with BloomSetupFailed when the resources cannot be created and BloomFailed when the pass fails, and then
     //leaves ToneSource null.
-    RTXPTErrorCode Apply(IDeviceContext* Context, ITexture* Source, const RTXPTBloomParameters& Params, RTXPTGpuProfiler* Profiler, ITextureView*& ToneSource);
+    RTXPTErrorCode Apply(IDeviceContext* Context, ITexture* Source, const RTXPTBloomParameters& Params, IRTXPTPassMarkers* Markers, ITextureView*& ToneSource);
     //The display HDR target when the latest Apply drew Bloom into it; null otherwise.
     ITexture*                     GetOutput() const { return m_Stats.LastApplied ? m_Target.RawPtr() : nullptr; }
     const RTXPTDisplayBloomStats& GetStats() const { return m_Stats; }

@@ -76,7 +76,7 @@ bool RTXPTViewPostProcess::Initialize(IRenderDevice* Device, IRenderStateCache* 
     return m_Ready;
 }
 
-RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler)
+RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers)
 {
     if (!m_Ready)
         return RTXPTErrorCode::NotInitialized;
@@ -90,12 +90,12 @@ RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HD
     //Auto exposure meters the HDR before Bloom, which leaves that HDR as the frame's captures publish it.
     if (AutoExposure)
     {
-        const auto MeterCode = AutoExposure->Meter(Context, HDR, m_Width, m_Height, Profiler);
+        const auto MeterCode = AutoExposure->Meter(Context, HDR, m_Width, m_Height, Markers);
         if (MeterCode != RTXPTErrorCode::Ok)
             return MeterCode;
     }
     ITextureView* ToneSource = nullptr;
-    const auto    BloomCode  = m_Bloom.Apply(Context, HDR, Bloom, Profiler, ToneSource);
+    const auto    BloomCode  = m_Bloom.Apply(Context, HDR, Bloom, Markers, ToneSource);
     if (BloomCode != RTXPTErrorCode::Ok)
         return BloomCode;
     RTXPTToneMappingRenderAttribs Tone;
@@ -116,13 +116,13 @@ RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HD
             Tone.LocalLogOffset    = AutoExposure->GetLocalLogOffset();
         }
     }
-    RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::ToneMapping};
+    RTXPTPassScope Timing{Markers, Context, RTXPTProfileStage::ToneMapping};
     if (!m_ToneMapping.Render(Context, Tone))
         return RTXPTErrorCode::ToneMappingFailed;
     return RTXPTErrorCode::Ok;
 }
 
-RTXPTErrorCode RTXPTViewPostProcess::Render(IDeviceContext* Context, ITexture* HDR, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, double Time, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler)
+RTXPTErrorCode RTXPTViewPostProcess::Render(IDeviceContext* Context, ITexture* HDR, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, double Time, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers)
 {
     const bool bAuto = Display.AutoExposure.Enabled;
     if (!IsValidRTXPTViewDisplaySettings(Display) || (bAuto && (!AutoExposure || !AutoExposure->IsReady())))
@@ -135,7 +135,7 @@ RTXPTErrorCode RTXPTViewPostProcess::Render(IDeviceContext* Context, ITexture* H
         if (BeginCode != RTXPTErrorCode::Ok)
             return BeginCode;
     }
-    const auto Code = Apply(Context, HDR, MakeRTXPTToneMappingParameters(Display), Display.Bloom, FrameAutoExposure, DisplayRTV, Profiler);
+    const auto Code = Apply(Context, HDR, MakeRTXPTToneMappingParameters(Display), Display.Bloom, FrameAutoExposure, DisplayRTV, Markers);
     if (Code == RTXPTErrorCode::Ok)
         AutoExposureGuard.Succeed();
     return Code;
