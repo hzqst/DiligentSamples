@@ -2,7 +2,8 @@
 // Licensed under the Apache License, Version 2.0.
 #pragma once
 
-#include <array>
+#include "RTXPTCpuProfiler.hpp"
+#include <vector>
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
@@ -37,45 +38,41 @@ public:
                 WriteUnmeasured(Sample.Number, Sample.SourceFrame, "pending");
     }
 
-    enum class Stage : Uint32
+    using Stage  = RTXPTProfileStage;
+    using Result = RTXPTProfileResult;
+
+    //Optional host output. The sink must outlive the profiler, including retirement of pending samples.
+    using Output = void (*)(void*, const Result&, const char*, Uint64);
+    void SetOutput(void* UserData, Output Write)
     {
-        Total,
-        PrefixEarly,
-        Build,
-        LightsBaker,
-        SharcUpdate,
-        SharcResolve,
-        SubSampling,
-        Fill,
-        Guides,
-        RRPrepare,
-        RR,
-        PostProcess,
-        Merge,
-        ToneMapping,
-        ScenePrepare,
-        SkinAndBLAS,
-        TLAS,
-        HostComposite,
-        //RealtimeNative: every layer's NRD prepare, dispatch and merge.
-        Denoise,
-        NrdPrepare0,
-        NrdPrepare1,
-        NrdPrepare2,
-        NrdDispatch0,
-        NrdDispatch1,
-        NrdDispatch2,
-        NrdMerge0,
-        NrdMerge1,
-        NrdMerge2,
-        //RealtimeDLSSSR: input preparation and the upscaler's evaluation.
-        SuperResolutionInputs,
-        SuperResolution,
-        //Every mode that applies the display Bloom of its view.
-        Bloom,
-        //Every mode in auto exposure: the meter and adaptation of the view's HDR (RTXPTAutoExposure::Meter).
-        AutoExposure,
-        Count
+        m_UserData = UserData;
+        m_Write    = Write;
+    }
+
+    //A host may also time the CPU work between pass markers, even when no timestamp frame
+    //was started. Total belongs to the host: its CPU submission includes work outside GPU timing.
+    void SetPassCpuProfiler(RTXPTCpuProfiler* Cpu)
+    {
+        m_Cpu = Cpu;
+    }
+
+    //An embedded scene or view has its own optional CSV clock. Mirror its inner passes to an
+    //independent host stream for the duration of the call without starting or ending a host frame.
+    class HostPasses
+    {
+    public:
+        HostPasses(RTXPTGpuProfiler& Embedded, RTXPTGpuProfiler* Host) :
+            m_Embedded{Embedded}, m_Previous{Embedded.m_Host}
+        {
+            m_Embedded.m_Host = Host != &Embedded ? Host : nullptr;
+        }
+        ~HostPasses() { m_Embedded.m_Host = m_Previous; }
+        HostPasses(const HostPasses&) = delete;
+        HostPasses& operator=(const HostPasses&) = delete;
+
+    private:
+        RTXPTGpuProfiler& m_Embedded;
+        RTXPTGpuProfiler* m_Previous;
     };
 
     class Scope
@@ -101,21 +98,13 @@ public:
         Stage             m_Stage;
     };
 
-    static constexpr size_t StageCount = static_cast<size_t>(Stage::Count);
-    struct Result
-    {
-        Uint64 FrameNumber = 0;
-        Uint64 SourceFrame = 0;
-        //Negative means the stage was not measured, never a zero-cost stage.
-        std::array<double, StageCount> Milliseconds;
-        Result() { Milliseconds.fill(-1); }
-    };
-    const Result&      GetLatest() const { return m_Latest; }
-    bool               IsAvailable() const { return m_Available; }
-    Uint64             GetDroppedCount() const { return m_Dropped; }
-    Uint64             GetAttemptCount() const { return m_FrameNumber; }
-    static const char* GetStageName(size_t Index) { return kNames.at(Index); }
-    void               Poll() { Collect(); }
+    static constexpr size_t StageCount = Result::StageCount;
+    const Result&           GetLatest() const { return m_Latest; }
+    bool                    IsAvailable() const { return m_Available; }
+    Uint64                  GetDroppedCount() const { return m_Dropped; }
+    Uint64                  GetAttemptCount() const { return m_FrameNumber; }
+    static const char*      GetStageName(size_t Index) { return Result::Names[Index]; }
+    void                    Poll() { Collect(); }
 
     //May be set after Initialize (embedded scenes prepare an initial frame there), before host frame sampling.
     //The host supplies a unique path. An output failure is observable and does not disable rendering.
@@ -127,10 +116,10 @@ public:
         if (!m_CSV)
             return false;
         m_CSV << "Frame,SourceFrame,Status,Dropped";
-        for (const char* Name : kNames)
-            m_CSV << ',' << Name << "_ms";
-        for (const char* Name : kNames)
-            m_CSV << ',' << Name << "_queue," << Name << "_begin_s," << Name << "_end_s";
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
+            m_CSV << ',' << Result::Names[I] << "_ms";
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
+            m_CSV << ',' << Result::Names[I] << "_queue," << Result::Names[I] << "_begin_s," << Result::Names[I] << "_end_s";
         m_CSV << '\n'
               << std::fixed << std::setprecision(9);
         m_CSV.flush();
@@ -164,7 +153,9 @@ public:
                 m_Current          = static_cast<int>(I);
                 Sample.Number      = m_FrameNumber;
                 Sample.SourceFrame = SourceFrame;
-                Sample.Ended.fill(false);
+                Sample.Used        = 0;
+                Sample.Active.fill(0);
+                m_Device = Device;
                 return true;
             }
         }
@@ -173,16 +164,38 @@ public:
         return false;
     }
 
+    bool HasPending() const
+    {
+        for (const auto& Sample : m_Frames)
+            if (Sample.Pending)
+                return true;
+        return false;
+    }
+
     void Begin(IDeviceContext* Context, Stage Pass)
     {
+        if (Pass != Stage::Total)
+        {
+            if (m_Host)
+                m_Host->Begin(Context, Pass);
+            if (m_Cpu)
+                m_Cpu->Begin(Pass);
+        }
         if (m_Current >= 0)
         {
-            auto&      Frame          = m_Frames[m_Current];
-            const auto Index          = static_cast<size_t>(Pass);
-            Frame.ContextIds[Index]   = Context->GetDesc().ContextId;
-            Frame.ClockOffsets[Index] = 0;
+            auto&      Frame = m_Frames[m_Current];
+            const auto Index = static_cast<size_t>(Pass);
+            //Keep the query pairs in their ring slot. Only allocate when this slot grows.
+            if (Frame.Used == Frame.Intervals.size() && !AllocateInterval(Frame))
+                return;
+            auto& Span          = Frame.Intervals[Frame.Used++];
+            Span.Pass           = Pass;
+            Span.ContextId      = Context->GetDesc().ContextId;
+            Span.ClockOffset    = 0;
+            Span.Ended          = false;
+            Frame.Active[Index] = Frame.Used;
 #if D3D12_SUPPORTED
-            if (m_D3D12)
+            if (m_D3D12 && !m_Write)
             {
                 auto*      Queue = static_cast<ICommandQueueD3D12*>(Context->LockCommandQueue());
                 Uint64     GPU = 0, CPU = 0, Frequency = 0;
@@ -192,23 +205,35 @@ public:
                 Context->UnlockCommandQueue();
                 LARGE_INTEGER QPCFrequency;
                 QueryPerformanceFrequency(&QPCFrequency);
-                Frame.ClockOffsets[Index] = Valid ? static_cast<double>(CPU) / QPCFrequency.QuadPart -
+                Span.ClockOffset = Valid ? static_cast<double>(CPU) / QPCFrequency.QuadPart -
                         static_cast<double>(GPU) / Frequency :
-                                                    -1;
+                                           -1;
             }
 #endif
-            Context->EndQuery(m_Frames[m_Current].Queries[static_cast<size_t>(Pass) * 2]);
+            Context->EndQuery(Span.Start);
         }
     }
 
     void End(IDeviceContext* Context, Stage Pass)
     {
+        if (Pass != Stage::Total)
+        {
+            if (m_Cpu)
+                m_Cpu->End(Pass);
+            if (m_Host)
+                m_Host->End(Context, Pass);
+        }
         if (m_Current < 0)
             return;
         Frame&       Sample = m_Frames[m_Current];
         const size_t Index  = static_cast<size_t>(Pass);
-        Context->EndQuery(Sample.Queries[Index * 2 + 1]);
-        Sample.Ended[Index] = true;
+        if (Sample.Active[Index])
+        {
+            auto& Span = Sample.Intervals[Sample.Active[Index] - 1];
+            Context->EndQuery(Span.Stop);
+            Span.Ended           = true;
+            Sample.Active[Index] = 0;
+        }
         if (Pass == Stage::Total)
         {
             Sample.Pending = true;
@@ -217,20 +242,27 @@ public:
     }
 
 private:
-    static constexpr size_t                               kStageCount     = static_cast<size_t>(Stage::Count);
-    static constexpr Uint32                               kBufferedFrames = 8;
-    static constexpr Uint32                               kReportFrames   = 120;
-    static constexpr std::array<const char*, kStageCount> kNames          = {
-        "Total", "PrefixEarly", "BUILD", "LightsBaker", "SHaRCUpdate", "SHaRCResolve", "SubSampling", "FILL", "Guides", "RRPrepare", "RR", "PostProcess", "Merge", "ToneMapping", "ScenePrepare", "SkinAndBLAS", "TLAS", "HostComposite", "NRD", "NRDPrepare0", "NRDPrepare1", "NRDPrepare2", "NRDDispatch0", "NRDDispatch1", "NRDDispatch2", "NRDMerge0", "NRDMerge1", "NRDMerge2", "SRInputs", "SR", "Bloom", "AutoExposure"};
+    static constexpr size_t kStageCount     = static_cast<size_t>(Stage::Count);
+    static constexpr Uint32 kBufferedFrames = 8;
+    static constexpr Uint32 kReportFrames   = 120;
+    struct Interval
+    {
+        RefCntAutoPtr<IQuery> Start;
+        RefCntAutoPtr<IQuery> Stop;
+        Stage                 Pass        = Stage::Total;
+        Uint32                ContextId   = 0;
+        double                ClockOffset = 0;
+        bool                  Ended       = false;
+    };
+
     struct Frame
     {
-        std::array<RefCntAutoPtr<IQuery>, kStageCount * 2> Queries;
-        std::array<bool, kStageCount>                      Ended{};
-        std::array<Uint32, kStageCount>                    ContextIds{};
-        std::array<double, kStageCount>                    ClockOffsets{};
-        Uint64                                             Number      = 0;
-        Uint64                                             SourceFrame = 0;
-        bool                                               Pending     = false;
+        std::vector<Interval>           Intervals;
+        size_t                          Used = 0;
+        std::array<size_t, kStageCount> Active{};
+        Uint64                          Number      = 0;
+        Uint64                          SourceFrame = 0;
+        bool                            Pending     = false;
     };
 
     void Initialize(IRenderDevice* Device, const std::string& CSVPath)
@@ -242,21 +274,33 @@ private:
             std::cerr << "RTXPT GPU profiling unavailable: timestamp queries are disabled\n";
             return;
         }
-        QueryDesc Desc;
-        Desc.Type = QUERY_TYPE_TIMESTAMP;
-        Desc.Name = "RTXPT GPU stage timestamp";
-        for (Frame& Sample : m_Frames)
-            for (auto& Query : Sample.Queries)
-            {
-                Device->CreateQuery(Desc, &Query);
-                if (!Query)
-                    return;
-            }
         if (!CSVPath.empty() && !SetOutputFile(CSVPath))
         {
             std::cerr << "Cannot open RTXPT GPU timing CSV: " << CSVPath << '\n';
         }
         m_Available = true;
+    }
+
+    bool AllocateInterval(Frame& Sample)
+    {
+        try
+        {
+            QueryDesc Desc;
+            Desc.Type = QUERY_TYPE_TIMESTAMP;
+            Desc.Name = "RTXPT GPU stage timestamp";
+            Interval Span;
+            m_Device->CreateQuery(Desc, &Span.Start);
+            m_Device->CreateQuery(Desc, &Span.Stop);
+            if (Span.Start && Span.Stop)
+            {
+                Sample.Intervals.emplace_back(std::move(Span));
+                return true;
+            }
+        }
+        catch (const std::bad_alloc&)
+        {}
+        m_Available = false;
+        return false;
     }
 
     void Collect()
@@ -266,62 +310,75 @@ private:
             if (!Sample.Pending)
                 continue;
             bool Ready = true;
-            for (size_t I = 0; I < kStageCount; ++I)
-                if (Sample.Ended[I])
-                    Ready &= Sample.Queries[I * 2]->GetData(nullptr, 0) && Sample.Queries[I * 2 + 1]->GetData(nullptr, 0);
+            for (size_t I = 0; I < Sample.Used && Ready; ++I)
+            {
+                const auto& Span = Sample.Intervals[I];
+                if (Span.Ended)
+                    Ready = Span.Start->GetData(nullptr, 0) && Span.Stop->GetData(nullptr, 0);
+            }
             if (!Ready)
                 continue;
-            if (m_CSV)
-                m_CSV << Sample.Number << ',' << Sample.SourceFrame << ",complete," << m_Dropped;
             std::array<double, kStageCount> Starts{}, Stops{};
+            std::array<Uint32, kStageCount> ContextIds{};
             Result                          Completed;
             Completed.FrameNumber = Sample.Number;
             Completed.SourceFrame = Sample.SourceFrame;
             Starts.fill(-1);
             Stops.fill(-1);
-            for (size_t I = 0; I < kStageCount; ++I)
+            for (size_t I = 0; I < Sample.Used; ++I)
             {
-                double Milliseconds = -1;
-                if (Sample.Ended[I])
+                const auto& Span = Sample.Intervals[I];
+                if (!Span.Ended)
+                    continue;
+                QueryDataTimestamp Start, Stop;
+                Span.Start->GetData(&Start, sizeof(Start));
+                Span.Stop->GetData(&Stop, sizeof(Stop));
+                if (Start.Frequency == 0 || Start.Frequency != Stop.Frequency || Stop.Counter < Start.Counter)
+                    continue;
+                Completed.Add(Span.Pass, 1000.0 * static_cast<double>(Stop.Counter - Start.Counter) / static_cast<double>(Start.Frequency));
+                const size_t Index = static_cast<size_t>(Span.Pass);
+                ContextIds[Index]  = Span.ContextId;
+                //Disjoint spans have a duration but no single begin/end interval.
+                if (Span.ClockOffset != -1 && Completed.Samples[Index] == 1)
                 {
-                    QueryDataTimestamp Start, Stop;
-                    Sample.Queries[I * 2]->GetData(&Start, sizeof(Start));
-                    Sample.Queries[I * 2 + 1]->GetData(&Stop, sizeof(Stop));
-                    if (Start.Frequency != 0 && Start.Frequency == Stop.Frequency && Stop.Counter >= Start.Counter)
-                    {
-                        Milliseconds = 1000.0 * static_cast<double>(Stop.Counter - Start.Counter) / static_cast<double>(Start.Frequency);
-                        if (Sample.ClockOffsets[I] != -1)
-                        {
-                            Starts[I] = static_cast<double>(Start.Counter) / Start.Frequency + Sample.ClockOffsets[I];
-                            Stops[I]  = static_cast<double>(Stop.Counter) / Stop.Frequency + Sample.ClockOffsets[I];
-                        }
-                    }
+                    Starts[Index] = static_cast<double>(Start.Counter) / Start.Frequency + Span.ClockOffset;
+                    Stops[Index]  = static_cast<double>(Stop.Counter) / Stop.Frequency + Span.ClockOffset;
                 }
-                if (m_CSV)
-                    m_CSV << ',' << Milliseconds;
-                Completed.Milliseconds[I] = Milliseconds;
-                if (Milliseconds >= 0)
+                else
                 {
-                    m_Sum[I] += Milliseconds;
-                    ++m_Count[I];
+                    Starts[Index] = Stops[Index] = -1;
                 }
             }
-            if (m_CSV)
+            if (m_Write)
+                m_Write(m_UserData, Completed, "complete", m_Dropped);
+            if (m_CSV.is_open())
             {
-                for (size_t I = 0; I < kStageCount; ++I)
-                    m_CSV << ',' << Sample.ContextIds[I] << ',' << Starts[I] << ',' << Stops[I];
+                m_CSV << Sample.Number << ',' << Sample.SourceFrame << ",complete," << m_Dropped;
+                for (size_t I = 0; I < Result::SampleStageCount; ++I)
+                    m_CSV << ',' << Completed.Milliseconds[I];
+                for (size_t I = 0; I < Result::SampleStageCount; ++I)
+                    m_CSV << ',' << ContextIds[I] << ',' << Starts[I] << ',' << Stops[I];
                 m_CSV << '\n';
             }
+            if (!m_Write)
+                for (size_t I = 0; I < kStageCount; ++I)
+                {
+                    if (Completed.Milliseconds[I] >= 0)
+                    {
+                        m_Sum[I] += Completed.Milliseconds[I];
+                        ++m_Count[I];
+                    }
+                }
             Sample.Pending = false;
             //Ring slots may complete out of order. Never replace a newer result with an older frame.
             if (Completed.FrameNumber > m_Latest.FrameNumber)
                 m_Latest = Completed;
-            if (++m_Collected % kReportFrames == 0)
+            if (!m_Write && ++m_Collected % kReportFrames == 0)
             {
                 std::cout << "RTXPT GPU ms (" << kReportFrames << " frames):";
                 for (size_t I = 0; I < kStageCount; ++I)
                     if (m_Count[I] != 0)
-                        std::cout << ' ' << kNames[I] << '=' << m_Sum[I] / m_Count[I];
+                        std::cout << ' ' << Result::Names[I] << '=' << m_Sum[I] / m_Count[I];
                 std::cout << " dropped=" << m_Dropped << std::endl;
                 m_Sum.fill(0);
                 m_Count.fill(0);
@@ -333,12 +390,19 @@ private:
 
     void WriteUnmeasured(Uint64 Number, Uint64 SourceFrame, const char* Status)
     {
+        if (m_Write)
+        {
+            Result Missing;
+            Missing.FrameNumber = Number;
+            Missing.SourceFrame = SourceFrame;
+            m_Write(m_UserData, Missing, Status, m_Dropped);
+        }
         if (!m_CSV.is_open() || !m_CSV)
             return;
         m_CSV << Number << ',' << SourceFrame << ',' << Status << ',' << m_Dropped;
-        for (size_t I = 0; I < kStageCount; ++I)
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
             m_CSV << ",-1";
-        for (size_t I = 0; I < kStageCount; ++I)
+        for (size_t I = 0; I < Result::SampleStageCount; ++I)
             m_CSV << ",-1,-1,-1";
         m_CSV << '\n';
     }
@@ -355,6 +419,11 @@ private:
     bool                               m_Available   = false;
     bool                               m_D3D12       = false;
     Result                             m_Latest;
+    IRenderDevice*                     m_Device   = nullptr;
+    void*                              m_UserData = nullptr;
+    RTXPTCpuProfiler*                  m_Cpu      = nullptr;
+    RTXPTGpuProfiler*                  m_Host     = nullptr;
+    Output                             m_Write    = nullptr;
 };
 
 } // namespace Diligent

@@ -197,7 +197,7 @@ public:
         const auto& Result = Profiler.GetLatest();
         Stream << "\"gpu_timing\":{\"available\":" << (Profiler.IsAvailable() ? "true" : "false")
                << ",\"source_frame\":" << Result.SourceFrame << ",\"dropped\":" << Profiler.GetDroppedCount() << ",\"milliseconds\":{";
-        for (size_t I = 0; I < RTXPTGpuProfiler::StageCount; ++I)
+        for (size_t I = 0; I < RTXPTProfileResult::SampleStageCount; ++I)
         {
             if (I) Stream << ',';
             Stream << '"' << RTXPTGpuProfiler::GetStageName(I) << "\":";
