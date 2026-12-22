@@ -5,6 +5,7 @@
 #include "RTXPTClockCalibration.hpp"
 #include "RTXPTPassMarkers.hpp"
 #include <array>
+#include <cassert>
 #include <vector>
 #include <fstream>
 #include <filesystem>
@@ -12,7 +13,6 @@
 #include <iostream>
 #include <string>
 
-#include "DebugUtilities.hpp"
 #include "DeviceContext.h"
 #include "Query.h"
 #include "RefCntAutoPtr.hpp"
@@ -56,13 +56,33 @@ public:
 
     void Release(Uint32 Count)
     {
-        VERIFY(Count <= m_Reserved, "More timestamps released than reserved");
+        assert(Count <= m_Reserved);
         m_Reserved -= Count;
+    }
+
+    //Releases timestamps whose queries were destroyed rather than collected. Vulkan returns those to its pool only with
+    //the next command buffer, so they stay reserved until the context has finished a frame since.
+    void ReleaseDestroyed(Uint32 Count) { m_Destroyed += Count; }
+
+    //Called with the number of the frame the context is recording. The first change it sees may precede the
+    //destruction of the queries, so they are released with the second.
+    void StartFrame(Uint64 FrameNumber)
+    {
+        if (FrameNumber == m_FrameNumber)
+            return;
+        m_FrameNumber = FrameNumber;
+        Release(m_DestroyedBefore);
+        m_DestroyedBefore = m_Destroyed;
+        m_Destroyed       = 0;
     }
 
 private:
     Uint32 m_Capacity;
     Uint32 m_Reserved = 0;
+    //The part of the reserved timestamps whose queries were destroyed since the last change of frame, and before it.
+    Uint32 m_Destroyed       = 0;
+    Uint32 m_DestroyedBefore = 0;
+    Uint64 m_FrameNumber     = 0;
 };
 
 // Timestamp pairs, not duration queries: NGX must not execute inside an active
@@ -73,12 +93,17 @@ public:
     ~RTXPTGpuProfiler()
     {
         //Do not wait for the GPU at retirement. Publish every unresolved tail sample explicitly.
+        AbandonFrame();
         Collect();
         for (const Frame& Sample : m_Frames)
+        {
             if (Sample.Pending)
-                WriteUnmeasured(Sample.Number, Sample.SourceFrame, "pending");
-        for (const Frame& Sample : m_Frames)
-            m_Budget->Release(Sample.Reserved);
+                WriteUnmeasured(Sample.Number, Sample.SourceFrame, Sample.Failure ? Sample.Failure : "pending");
+            if (m_HasQueryPool)
+                m_Budget->ReleaseDestroyed(Sample.Reserved);
+            else
+                m_Budget->Release(Sample.Reserved);
+        }
     }
 
     RTXPTGpuProfiler()                        = default;
@@ -219,9 +244,12 @@ public:
         Frame&       Sample = m_Frames[m_Current];
         const size_t Index  = static_cast<size_t>(Pass);
         const bool   Nested = Sample.Depth[Index]++ != 0;
-        VERIFY(!Nested, "A stage must not nest in itself: only its outer interval is measured");
+        //A stage must not nest in itself: only its outer interval is measured.
+        assert(!Nested);
         if (Nested)
             return;
+        if (Pass == Stage::Total)
+            m_Budget->StartFrame(Context->GetFrameNumber());
         Interval* const Span = AcquireInterval(Sample);
         if (!Span)
             return;
@@ -241,7 +269,7 @@ public:
             return;
         Frame&       Sample = m_Frames[m_Current];
         const size_t Index  = static_cast<size_t>(Pass);
-        VERIFY(Sample.Depth[Index] != 0, "A stage ends that did not begin");
+        assert(Sample.Depth[Index] != 0);
         if (Sample.Depth[Index] == 0 || --Sample.Depth[Index] != 0)
             return;
         if (Sample.Active[Index])
@@ -293,8 +321,11 @@ private:
 
     void Initialize(IRenderDevice* Device, const std::string& CSVPath)
     {
-        m_Initialized = true;
-        m_D3D12       = Device->GetDeviceInfo().Type == RENDER_DEVICE_TYPE_D3D12;
+        m_Initialized          = true;
+        const auto& DeviceInfo = Device->GetDeviceInfo();
+        m_D3D12                = DeviceInfo.Type == RENDER_DEVICE_TYPE_D3D12;
+        //D3D11 and OpenGL create every query on its own. OpenGL does not count the frames of its swap chain either.
+        m_HasQueryPool = DeviceInfo.Type != RENDER_DEVICE_TYPE_D3D11 && !DeviceInfo.IsGLDevice();
         if (!Device->GetDeviceInfo().Features.TimestampQueries)
         {
             std::cerr << "RTXPT GPU profiling unavailable: timestamp queries are disabled\n";
@@ -356,9 +387,11 @@ private:
     {
         if (m_Current < 0)
             return;
-        m_Frames[m_Current].Failure = "failed";
-        m_Frames[m_Current].Pending = true;
-        m_Current                   = -1;
+        Frame& Sample = m_Frames[m_Current];
+        if (!Sample.Failure)
+            Sample.Failure = "failed";
+        Sample.Pending = true;
+        m_Current      = -1;
     }
 
     void Collect()
@@ -503,13 +536,14 @@ private:
     std::array<double, Result::SampleStageCount> m_Sum{};
     std::array<Uint32, Result::SampleStageCount> m_Count{};
     std::ofstream                                m_CSV;
-    Uint64                                       m_FrameNumber = 0;
-    Uint64                                       m_Dropped     = 0;
-    Uint64                                       m_Collected   = 0;
-    int                                          m_Current     = -1;
-    bool                                         m_Initialized = false;
-    bool                                         m_Available   = false;
-    bool                                         m_D3D12       = false;
+    Uint64                                       m_FrameNumber  = 0;
+    Uint64                                       m_Dropped      = 0;
+    Uint64                                       m_Collected    = 0;
+    int                                          m_Current      = -1;
+    bool                                         m_Initialized  = false;
+    bool                                         m_Available    = false;
+    bool                                         m_D3D12        = false;
+    bool                                         m_HasQueryPool = false;
     Result                                       m_Latest;
     IRenderDevice*                               m_Device   = nullptr;
     void*                                        m_UserData = nullptr;

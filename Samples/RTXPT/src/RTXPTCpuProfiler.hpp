@@ -3,7 +3,7 @@
 #pragma once
 
 #include "RTXPTProfiler.hpp"
-#include "DebugUtilities.hpp"
+#include <cassert>
 #include <chrono>
 
 namespace Diligent
@@ -52,7 +52,8 @@ public:
     {
         const size_t Index  = static_cast<size_t>(Pass);
         const bool   Nested = m_Depth[Index]++ != 0;
-        VERIFY(!Nested, "A stage must not nest in itself: only its outer interval is measured");
+        //A stage must not nest in itself: only its outer interval is measured.
+        assert(!Nested);
         if (!Nested)
             m_Starts[Index] = Clock::now();
     }
@@ -60,7 +61,7 @@ public:
     void End(Stage Pass)
     {
         const size_t Index = static_cast<size_t>(Pass);
-        VERIFY(m_Depth[Index] != 0, "A stage ends that did not begin");
+        assert(m_Depth[Index] != 0);
         if (m_Depth[Index] == 0 || --m_Depth[Index] != 0)
             return;
         const auto Elapsed = Clock::now() - m_Starts[Index];
