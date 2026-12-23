@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include "RTXPTFrameConstants.hpp"
+#include "RTXPTLocalShadowPass.hpp"
 #include "RTXPTRealtimeSettings.hpp"
 #include "RTXPTSceneRuntime.hpp"
 #include "RTXPTSceneHistory.hpp"
@@ -263,6 +264,9 @@ public:
     RTXPTErrorCode Prepare(IDeviceContext* Context);
     //Prepares the frame of Snapshot, a snapshot committed by GetRuntime, as Prepare does.
     RTXPTErrorCode Prepare(IDeviceContext* Context, const RTXPTSceneSnapshotPtr& Snapshot);
+    //Traces the shadows of a host's local lights on a view it rasterized (RTXPTLocalShadowPass) in the last prepared
+    //frame. It needs inline ray tracing (IsRTXPTEffectsSupported) and no RTXPTEmbeddedView.
+    RTXPTErrorCode TraceLocalShadows(IDeviceContext* Context, const RTXPTLocalShadowAttribs& Attribs);
     //The runtime scene, with the imported scene as its first commit (none for an empty scene). Valid once the scene is
     //ready.
     RTXPTSceneRuntime&        GetRuntime();

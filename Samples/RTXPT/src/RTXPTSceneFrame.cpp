@@ -1736,6 +1736,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.HasScrollingNormalMaps      = HasResidentScrollingNormalMap();
         Frame.pMaterialSamplerSignature   = SamplerSignature;
         Frame.pMaterialSamplerSRB         = SamplerSRB;
+        Frame.ppMaterialSamplers          = SamplerTable.data();
+        Frame.MaterialSamplerCount        = static_cast<Uint32>(SamplerTable.size());
         Frame.pLights                     = &Lights;
         Frame.InstanceCount               = InstanceCount;
         Frame.SubInstanceCount            = static_cast<Uint32>(SubInstanceRows.size());
