@@ -2,8 +2,6 @@
 // Licensed under the Apache License, Version 2.0.
 #pragma once
 
-#include <vector>
-
 #include "BasicMath.hpp"
 #include "Buffer.h"
 #include "DeviceContext.h"
@@ -21,19 +19,23 @@ struct RTXPTSceneFrame;
 
 //The slots of a pixel, two 16-bit slots in each component of an RG32_UINT texel. The host writes the lights it selects
 //for the pixel, an index into its light array and Selected; the pass adds Traced and the visibility. A slot without
-//Traced holds no result. Keep in sync with shaders/PathTracer/LocalLightShadows.csh.
+//Traced holds no result. Keep in sync with shaders/PathTracer/LocalLightShadows.csh and the shaders of the host.
 struct RTXPTLocalShadowSlot
 {
-    static constexpr TEXTURE_FORMAT Format          = TEX_FORMAT_RG32_UINT;
-    static constexpr Uint32         SlotsPerPixel   = 4;
-    static constexpr Uint32         LightIndexMask  = 0xFF;
-    static constexpr Uint32         Selected        = 0x100;
-    static constexpr Uint32         Traced          = 0x200;
-    static constexpr Uint32         VisibilityShift = 10;
-    static constexpr Uint32         VisibilityMax   = 63;
+    static constexpr TEXTURE_FORMAT Format            = TEX_FORMAT_RG32_UINT;
+    static constexpr Uint32         SlotsPerPixel     = 4;
+    static constexpr Uint32         SlotsPerComponent = 2;
+    static constexpr Uint32         SlotBits          = 16;
+    static constexpr Uint32         SlotMask          = 0xFFFF;
+    static constexpr Uint32         LightIndexMask    = 0xFF;
+    static constexpr Uint32         Selected          = 0x100;
+    static constexpr Uint32         Traced            = 0x200;
+    static constexpr Uint32         VisibilityShift   = 10;
+    static constexpr Uint32         VisibilityMax     = 63;
 };
 
-//The stride of the host's light records, whose first float4 holds the position (xyz) in the scene's space.
+//The stride of the host's light records, whose first float4 holds the position (xyz) in the scene's space. Keep in sync with
+//LocalShadowLight in shaders/PathTracer/LocalLightShadows.csh.
 constexpr Uint32 kRTXPTLocalShadowLightStride = 64;
 
 //How the pixels of a perspective view map to the scene: a surface of view depth d (its clip-space w) at the pixel

@@ -11,6 +11,7 @@
 
 #include "PathTracer/PathTracerVisibility.hlsli"
 
+// Keep in sync with kThreadGroupSize in RTXPTLocalShadowPass.cpp.
 #define LOCAL_SHADOW_THREADS_PER_DIM 8
 
 // The layout of a slot. Keep in sync with RTXPTLocalShadowSlot in RTXPTLocalShadowPass.hpp.
@@ -32,7 +33,8 @@ static const float kLocalShadowDepthOffsetFactor = 0.0002;
 // A ray stops this far (m) from the center of its light: the path tracer gives the same lights this radius.
 static const float kLocalShadowLightRadius = 0.01;
 
-// A light of the host: only its position is read. The records keep the stride of the host's own light array.
+// A light of the host: only its position is read. The records keep the stride of the host's own light
+// array, kRTXPTLocalShadowLightStride in RTXPTLocalShadowPass.hpp.
 struct LocalShadowLight
 {
     float4 position;

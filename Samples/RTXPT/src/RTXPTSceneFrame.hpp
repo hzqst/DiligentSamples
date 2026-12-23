@@ -118,7 +118,7 @@ struct RTXPTSceneFrame
     IPipelineResourceSignature* pMaterialSamplerSignature = nullptr;
     IShaderResourceBinding*     pMaterialSamplerSRB       = nullptr;
     const RTXPTLights*          pLights                   = nullptr;
-    // The entries of that table, for a pass whose stages cannot share the signature of the ray tracing passes.
+    // The entries of the material sampler table, for a pass whose stages cannot share the signature of the ray tracing passes.
     IDeviceObject* const* ppMaterialSamplers   = nullptr;
     Uint32                MaterialSamplerCount = 0;
     // The effects of the snapshot (RTXPTSceneSnapshot::Effects) on a device that supports them

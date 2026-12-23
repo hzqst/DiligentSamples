@@ -13,6 +13,7 @@ namespace Diligent
 {
 namespace
 {
+//Keep in sync with LOCAL_SHADOW_THREADS_PER_DIM in LocalLightShadows.csh.
 constexpr Uint32 kThreadGroupSize = 8;
 
 //Keep in sync with LocalShadowConstants in shaders/PathTracer/LocalLightShadows.csh.
