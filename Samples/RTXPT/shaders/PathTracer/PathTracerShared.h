@@ -296,18 +296,21 @@ struct EffectData
 
 // The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as
 // RTXPTEntityLightFalloff::Windowed rather than Clamped; the light is a RTXPTEntityLightShape::Spot; its owner casts no
-// shadows of it (RTXPTSceneEntityLightDesc::OwnerCastsShadows). Keep in sync with Diligent::kEntityLightFlag_NoShadows,
-// Diligent::kEntityLightFlag_WindowedFalloff, Diligent::kEntityLightFlag_Spot and
-// Diligent::kEntityLightFlag_OwnerCastsNoShadows in RTXPTEffectData.hpp.
+// shadows of it (RTXPTSceneEntityLightDesc::OwnerCastsShadows); a Spot light projects the texture of its material
+// (RTXPTSceneEntityLightDesc::Material). Keep in sync with Diligent::kEntityLightFlag_NoShadows,
+// Diligent::kEntityLightFlag_WindowedFalloff, Diligent::kEntityLightFlag_Spot,
+// Diligent::kEntityLightFlag_OwnerCastsNoShadows and Diligent::kEntityLightFlag_SpotTexture in RTXPTEffectData.hpp.
 static const uint kEntityLightFlagNoShadows           = 0x100u;
 static const uint kEntityLightFlagWindowedFalloff     = 0x200u;
 static const uint kEntityLightFlagSpot                = 0x400u;
 static const uint kEntityLightFlagOwnerCastsNoShadows = 0x800u;
+static const uint kEntityLightFlagSpotTexture         = 0x1000u;
 
 // Mirrors Diligent::RTXPTEntityLightData in RTXPTEffectData.hpp. One entry per entity light of the frame
 // (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits of maskAndFlags, its kEntityLightFlag* bits
 // above, and, for a Spot light, its cone: the direction it shines in (UnpackLightDirection), the cosine of its outer
-// cone, how much greater the cosine of its inner cone is, and its range.
+// cone, how much greater the cosine of its inner cone is, and its range; with kEntityLightFlagSpotTexture, also the unit
+// direction across it that is up in its texture, and the ID of its material.
 struct EntityLightData
 {
     float3 position;
@@ -318,6 +321,8 @@ struct EntityLightData
     float  spotCosOuterCone;
     float  spotCosConeSoftness;
     float  spotRange;
+    float3 spotUp;
+    uint   spotMaterialID;
 };
 
 // Whether the vertices of subInstance mirror the geometry, winding their front faces the other way round.

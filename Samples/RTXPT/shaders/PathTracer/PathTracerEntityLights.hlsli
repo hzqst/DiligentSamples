@@ -10,6 +10,7 @@
 // includes this file after the helpers it uses.
 
 #include "PathTracerEffectResources.hlsli"
+#include "BSDFs/MaterialBridge.hlsli"
 #include "Lighting/LightPacking.hlsli"
 #include "Lighting/PolymorphicLight.hlsli"
 
@@ -59,20 +60,43 @@ namespace PathTracer
         return isSpot || attenuation >= kEntityLightMinAttenuation ? attenuation : 0.0;
     }
 
+    // The texel of the texture that light, a spot light with kEntityLightFlagSpotTexture, projects in the unit direction dir
+    // from it, cosTheta the cosine of the angle to its axis (see RTXPTSceneEntityLightDesc): 0 outside its outer cone.
+    float3 GetSpotTextureFactor(const EntityLightData light, const float3 axis, const float3 dir, const float cosTheta)
+    {
+        if (cosTheta < light.spotCosOuterCone)
+            return float3(0.0, 0.0, 0.0);
+
+        const float  sinOuterCone = sqrt(1.0 - light.spotCosOuterCone * light.spotCosOuterCone);
+        const float2 offset       = float2(dot(dir, cross(axis, light.spotUp)), -dot(dir, light.spotUp)) / sinOuterCone;
+        const float2 uv           = saturate(0.5 + 0.5 * offset);
+
+        const MaterialPTData material = Bridge::getMaterial(light.spotMaterialID);
+        const float4         texel    = Bridge::sampleMaterialTexture(material.baseColorTextureIndex, MaterialSamplerIndex(material, kSamplerBaseColor),
+                                                                      material.baseColorTextureSlice, uv, MakeLevelZeroFootprint(), material.baseColorUV);
+        return max(texel.rgb, 0.0);
+    }
+
     // The factor by which the shape of light (see RTXPTEntityLightShape) scales the irradiance it gives a surface in the
     // direction toLight from it, distance2 away: 1 for a point light; for a spot light, 0 farther than its range, and
-    // otherwise its cone falloff (EvalSpotConeFalloff) at the angle between its axis and the direction to the surface.
-    float GetEntityLightShapeFactor(const EntityLightData light, const float3 toLight, const float distance2)
+    // otherwise its texture (GetSpotTextureFactor) or, without one, its cone falloff (EvalSpotConeFalloff) at the angle
+    // between its axis and the direction to the surface.
+    float3 GetEntityLightShapeFactor(const EntityLightData light, const float3 toLight, const float distance2)
     {
         if ((light.maskAndFlags & kEntityLightFlagSpot) == 0u)
-            return 1.0;
+            return float3(1.0, 1.0, 1.0);
 
         if (distance2 > light.spotRange * light.spotRange)
-            return 0.0;
+            return float3(0.0, 0.0, 0.0);
 
         const float3 axis     = UnpackLightDirection(light.spotAxis);
-        const float  cosTheta = dot(axis, -toLight) * rsqrt(distance2);
-        return EvalSpotConeFalloff(light.spotCosOuterCone, light.spotCosConeSoftness, cosTheta);
+        const float3 dir      = -toLight * rsqrt(distance2);
+        const float  cosTheta = dot(axis, dir);
+        if ((light.maskAndFlags & kEntityLightFlagSpotTexture) != 0u)
+            return GetSpotTextureFactor(light, axis, dir, cosTheta);
+
+        const float falloff = EvalSpotConeFalloff(light.spotCosOuterCone, light.spotCosConeSoftness, cosTheta);
+        return float3(falloff, falloff, falloff);
     }
 
     // The TLAS instance mask of the shadow rays that leave the surface for an entity light whose owner casts no shadows
@@ -122,8 +146,8 @@ namespace PathTracer
             if (!(distance2 > kEntityLightMinDistanceSquared))
                 continue;
 
-            const float attenuation = GetEntityLightAttenuation(light, distance2) * GetEntityLightShapeFactor(light, toLight, distance2);
-            if (!(attenuation > 0.0))
+            const float3 attenuation = GetEntityLightAttenuation(light, distance2) * GetEntityLightShapeFactor(light, toLight, distance2);
+            if (!any(attenuation > 0.0))
                 continue;
 
             const float  distance = sqrt(distance2);

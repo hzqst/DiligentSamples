@@ -432,11 +432,12 @@ struct RTXPTSceneFrameBuilder::Impl
     std::shared_ptr<const std::vector<RTXPTSceneEffect>> BuiltEffects;
     Uint8                                                BuiltEffectMask         = 0;
     Uint32                                               BuiltDroppedEffectCount = 0;
-    // The records of the entity lights last uploaded (RTXPTSceneFrame::pEntityLightBuffer), on the same devices, and
-    // their mask.
-    UploadBuffer<RTXPTEntityLightData>                            EntityLightRecords;
-    std::shared_ptr<const std::vector<RTXPTSceneEntityLightDesc>> BuiltEntityLights;
-    Uint8                                                         BuiltEntityLightMask = 0;
+    // The records of the entity lights last uploaded (RTXPTSceneFrame::pEntityLightBuffer), on the same devices, their
+    // mask, and whether the materials of all of them were resident.
+    UploadBuffer<RTXPTEntityLightData>                        EntityLightRecords;
+    std::shared_ptr<const std::vector<RTXPTSceneEntityLight>> BuiltEntityLights;
+    Uint8                                                     BuiltEntityLightMask           = 0;
+    bool                                                      BuiltEntityLightsAllProjecting = false;
 
     RTXPTLights                        Lights;
     RTXPTEmissiveTrianglePass          EmissivePass;
@@ -1324,48 +1325,72 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
-    // Uploads the records of the entity lights of Snapshot when they changed.
-    RTXPTErrorCode PrepareEntityLights(IDeviceContext* pContext, const RTXPTSceneSnapshot& Snapshot, bool& BindingsChanged)
+    // The record of Light, whose material has the residency pMaterial; without one, a Spot light has its cone alone.
+    static RTXPTEntityLightData MakeEntityLightRecord(const RTXPTSceneEntityLightDesc& Light, const MaterialResidency* pMaterial)
     {
-        if (EntityLightRecords.Buffer && Snapshot.EntityLights == BuiltEntityLights)
-            return RTXPTErrorCode::Ok;
-
         static_assert(kEntityLightFlag_NoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_WindowedFalloff >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_Spot >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
         static_assert(kEntityLightFlag_OwnerCastsNoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
+        static_assert(kEntityLightFlag_SpotTexture >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
 
+        const bool   bSpot        = Light.Shape == RTXPTEntityLightShape::Spot;
+        const bool   bProjects    = bSpot && pMaterial != nullptr;
+        const Uint32 ShadowFlags  = (Light.CastShadows ? 0u : kEntityLightFlag_NoShadows) | (Light.OwnerCastsShadows ? 0u : kEntityLightFlag_OwnerCastsNoShadows);
+        const Uint32 FalloffFlags = Light.Falloff == RTXPTEntityLightFalloff::Windowed ? kEntityLightFlag_WindowedFalloff : 0u;
+        const Uint32 ShapeFlags   = (bSpot ? kEntityLightFlag_Spot : 0u) | (bProjects ? kEntityLightFlag_SpotTexture : 0u);
+
+        RTXPTEntityLightData Record;
+        Record.Position     = Light.Position;
+        Record.Radius       = Light.Radius;
+        Record.Color        = Light.Color;
+        Record.MaskAndFlags = Light.Mask | ShadowFlags | FalloffFlags | ShapeFlags;
+        if (bSpot)
+        {
+            Record.SpotAxis            = PackLightDirection(Light.Direction);
+            Record.SpotCosOuterCone    = Light.CosOuterCone;
+            Record.SpotCosConeSoftness = Light.CosInnerCone - Light.CosOuterCone;
+            Record.SpotRange           = Light.Range;
+        }
+        if (bProjects)
+        {
+            const float3 Right    = cross(Light.Direction, Light.Up);
+            Record.SpotUp         = normalize(cross(Right, Light.Direction));
+            Record.SpotMaterialID = pMaterial->Row;
+        }
+        return Record;
+    }
+
+    // Makes the materials of the entity lights of Snapshot resident, and uploads the records of the lights when they
+    // changed. A light whose material cannot become resident, as the bindless table is full, keeps the falloff of its
+    // cone rather than failing the scene.
+    RTXPTErrorCode PrepareEntityLights(IDeviceContext* pContext, const RTXPTSceneSnapshot& Snapshot, bool& BindingsChanged)
+    {
         std::vector<RTXPTEntityLightData> Records;
         Records.reserve(Snapshot.EntityLights->size());
         Uint8 EntityLightMask = 0;
-        for (const RTXPTSceneEntityLightDesc& Light : *Snapshot.EntityLights)
+        bool  AllProjecting   = true;
+        for (const RTXPTSceneEntityLight& Light : *Snapshot.EntityLights)
         {
-            const bool   bSpot        = Light.Shape == RTXPTEntityLightShape::Spot;
-            const Uint32 ShadowFlags  = (Light.CastShadows ? 0u : kEntityLightFlag_NoShadows) | (Light.OwnerCastsShadows ? 0u : kEntityLightFlag_OwnerCastsNoShadows);
-            const Uint32 FalloffFlags = Light.Falloff == RTXPTEntityLightFalloff::Windowed ? kEntityLightFlag_WindowedFalloff : 0u;
-            const Uint32 ShapeFlags   = bSpot ? kEntityLightFlag_Spot : 0u;
-
-            RTXPTEntityLightData Record;
-            Record.Position     = Light.Position;
-            Record.Radius       = Light.Radius;
-            Record.Color        = Light.Color;
-            Record.MaskAndFlags = Light.Mask | ShadowFlags | FalloffFlags | ShapeFlags;
-            if (bSpot)
+            const MaterialResidency* pMaterial = nullptr;
+            if (Light.Material && MakeMaterialResident(Light.Material, pMaterial, BindingsChanged) != RTXPTErrorCode::Ok)
             {
-                Record.SpotAxis            = PackLightDirection(Light.Direction);
-                Record.SpotCosOuterCone    = Light.CosOuterCone;
-                Record.SpotCosConeSoftness = Light.CosInnerCone - Light.CosOuterCone;
-                Record.SpotRange           = Light.Range;
+                pMaterial     = nullptr;
+                AllProjecting = false;
             }
-            Records.push_back(Record);
-            EntityLightMask |= Light.Mask;
+            Records.push_back(MakeEntityLightRecord(Light.Desc, pMaterial));
+            EntityLightMask |= Light.Desc.Mask;
         }
+        // Materials left out may fit now, so the records are uploaded until all of them are resident.
+        if (EntityLightRecords.Buffer && Snapshot.EntityLights == BuiltEntityLights && AllProjecting && BuiltEntityLightsAllProjecting)
+            return RTXPTErrorCode::Ok;
 
         BuiltEntityLights.reset();
         if (!EntityLightRecords.Upload(Device, pContext, Records, BindingsChanged))
             return RTXPTErrorCode::SceneTablesFailed;
-        BuiltEntityLights    = Snapshot.EntityLights;
-        BuiltEntityLightMask = EntityLightMask;
+        BuiltEntityLights              = Snapshot.EntityLights;
+        BuiltEntityLightMask           = EntityLightMask;
+        BuiltEntityLightsAllProjecting = AllProjecting;
         return RTXPTErrorCode::Ok;
     }
 
@@ -1834,7 +1859,8 @@ struct RTXPTSceneFrameBuilder::Impl
         BuiltDroppedEffectCount = 0;
         EntityLightRecords.Clear();
         BuiltEntityLights.reset();
-        BuiltEntityLightMask = 0;
+        BuiltEntityLightMask           = 0;
+        BuiltEntityLightsAllProjecting = false;
         Lights.Reset();
         EmissivePass.Reset();
         EmissivePassTextureCount = 0;

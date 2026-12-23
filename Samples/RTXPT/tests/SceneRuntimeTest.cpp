@@ -877,6 +877,58 @@ static void TestEntityLightValidation()
     Require(IsRTXPTSceneEntityLightValid(PointWithoutCone), "a point light ignores the cone");
 }
 
+// A spot light projects the texture of a registered material when its cone and its up direction give the texture a place.
+static void TestEntityLightMaterial()
+{
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle Material  = RegisterMaterial(Runtime);
+    const float               NaN       = std::numeric_limits<float>::quiet_NaN();
+    const auto                Projected = [Material](auto Modify) {
+        RTXPTSceneEntityLightDesc Light = MakeSpotEntityLight(MakeEntityLight(0x1));
+        Light.Up                        = float3{0, 0, 1};
+        Light.Material                  = Material;
+        Modify(Light);
+        return Light;
+    };
+    const RTXPTSceneEntityLightDesc Valid = Projected([](auto&) {});
+
+    Require(IsRTXPTSceneEntityLightValid(Valid), "a spot light with a material is valid");
+    Require(IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.Up = float3{5, 0, 1}; })), "the up direction may lean along the light");
+    Require(IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.CosOuterCone = 0; })), "a texture spans up to half the sphere");
+    Require(!IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.CosOuterCone = -0.1f; })), "a texture spans no more than half the sphere");
+    Require(!IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.CosOuterCone = Light.CosInnerCone = 1; })), "a cone without width has no texture");
+    Require(!IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.Up = float3{0, 0, 0}; })), "a texture needs an up direction");
+    Require(!IsRTXPTSceneEntityLightValid(Projected([](auto& Light) { Light.Up = Light.Direction; })), "a texture's up direction is not the light's");
+    Require(!IsRTXPTSceneEntityLightValid(Projected([NaN](auto& Light) { Light.Up = float3{0, NaN, 1}; })), "a texture's up direction is finite");
+
+    const auto Commit = [&Runtime](const RTXPTSceneEntityLightDesc& Light, const char* Text) {
+        RTXPTSceneSnapshotPtr Snapshot;
+        RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.SetEntityLights(&Light, 1), Text);
+        RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Snapshot), Text);
+        return Snapshot;
+    };
+
+    const RTXPTSceneSnapshotPtr First = Commit(Valid, "a light with a material");
+    Require((*First->EntityLights)[0].Material != nullptr, "a snapshot holds the material of its light");
+    Require(Commit(Valid, "the same light with a material")->EffectRevisions == First->EffectRevisions, "an unchanged light with a material changes no revision");
+
+    const RTXPTSceneSnapshotPtr Rolled = Commit(Projected([](auto& Light) { Light.Up = float3{0, 1, 0}; }), "the texture turns");
+    Require(Rolled->GetEffectRevision(0x1) != First->GetEffectRevision(0x1), "turning the texture advances the revision");
+
+    RTXPTSceneEntityLightDesc   Plain     = Projected([](auto& Light) { Light.Material = {}; });
+    const RTXPTSceneSnapshotPtr WithoutIt = Commit(Plain, "the light loses its material");
+    Require(WithoutIt->GetEffectRevision(0x1) != Rolled->GetEffectRevision(0x1), "losing the material advances the revision");
+    Require((*WithoutIt->EntityLights)[0].Material == nullptr, "a light without material holds none");
+    Plain.Up = float3{0, 1, 0};
+    Require(Commit(Plain, "a light without material turns")->EffectRevisions == WithoutIt->EffectRevisions, "a light without material ignores its up direction");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.ReleaseMaterial(Material), "release the light's material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin a light with a released material");
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetEntityLights(&Valid, 1), "a released material");
+    Runtime.CancelUpdate();
+}
+
 // Entity lights are versioned per mask bit like the effects: a bit advances only when the lights that have it change,
 // whatever the other bits of their masks.
 static void TestEntityLightRevisions()
@@ -915,7 +967,7 @@ static void TestEntityLightRevisions()
     const RTXPTSceneSnapshotPtr     Second  = Commit(Moved, 2, "the mirror's light moves");
     Require(Second->GetEffectRevision(MainBit) == First->GetEffectRevision(MainBit), "the main view's lights keep their revision");
     Require(Second->GetEffectRevision(MirrorBit) != First->GetEffectRevision(MirrorBit), "the mirror's lights advance");
-    Require((*First->EntityLights)[1].Position.x == 1, "a snapshot keeps its entity lights");
+    Require((*First->EntityLights)[1].Desc.Position.x == 1, "a snapshot keeps its entity lights");
 
     const auto RequireChanges = [](const RTXPTSceneSnapshotPtr& Before, const RTXPTSceneSnapshotPtr& After, bool bMain, bool bMirror,
                                    const char* Text) {
@@ -1058,6 +1110,7 @@ int main()
         TestEffects();
         TestEntityLightValidation();
         TestEntityLightRevisions();
+        TestEntityLightMaterial();
     }
     catch (const std::exception& Error)
     {
