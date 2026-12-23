@@ -72,6 +72,7 @@ set(INCLUDE
     src/RTXPTViewPostProcess.hpp
     src/RTXPTViewUpscaler.hpp
     src/RTXPTCoverageAlphaPass.hpp
+    src/RTXPTLocalShadowPass.hpp
     src/RTXPTBlitPass.hpp
     src/RTXPTPipelineStateCache.hpp
     RTXPT_FORK_MAPPING.md
@@ -92,6 +93,7 @@ set(SHADERS
     shaders/PathTracer/SharcResolve.hlsl
     shaders/PathTracer/SubSampling.h
     shaders/PathTracer/SubSamplingCompaction.hlsl
+    shaders/PathTracer/LocalLightShadows.csh
     shaders/PathTracer/Utils/MicroRng.hlsli
     shaders/PathTracer/Config.h
     shaders/PathTracer/PathTracerHelpers.hlsli

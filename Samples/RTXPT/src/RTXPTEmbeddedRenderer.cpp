@@ -89,6 +89,7 @@ struct RTXPTEmbeddedScene::Impl
     RTXPTImportedScene     Imported;
     RTXPTSceneFrameBuilder Frames;
     RTXPTEnvMapBaker       Environment;
+    RTXPTLocalShadowPass   LocalShadows;
     RTXPTEnvMapSettings    EnvironmentSettings;
     std::string            EnvironmentAssetsRoot;
     bool                   Ready{};
@@ -220,6 +221,14 @@ RTXPTErrorCode RTXPTEmbeddedScene::Prepare(IDeviceContext* Context, const RTXPTS
     if (!m_Impl->Ready)
         return RTXPTErrorCode::NotInitialized;
     return m_Impl->Prepare(Context, Snapshot);
+}
+
+RTXPTErrorCode RTXPTEmbeddedScene::TraceLocalShadows(IDeviceContext* Context, const RTXPTLocalShadowAttribs& Attribs)
+{
+    if (!m_Impl->Ready)
+        return RTXPTErrorCode::NotInitialized;
+    RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
+    return m_Impl->LocalShadows.Trace(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
 }
 
 RTXPTSceneRuntime& RTXPTEmbeddedScene::GetRuntime() { return m_Impl->Runtime; }

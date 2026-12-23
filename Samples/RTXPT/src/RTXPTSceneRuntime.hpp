@@ -146,6 +146,10 @@ enum class RTXPTErrorCode : Uint32
     SuperResolutionCoverageUnavailable,
     CoverageAlphaFailed,
 
+    // Local light shadows of a host's rasterized view
+    LocalShadowSetupFailed,
+    LocalShadowBindingsFailed,
+
     // RealtimeDLSSRR ray reconstruction
     RayReconstructionUnavailable,
     RayReconstructionQueryFailed,

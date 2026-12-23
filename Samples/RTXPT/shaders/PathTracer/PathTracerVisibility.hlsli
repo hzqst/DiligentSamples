@@ -6,6 +6,15 @@
 
 namespace Bridge
 {
+    // Whether a ray meets the back face of a triangle, which materials that cull back faces let through.
+    bool isBackFacing(SubInstanceData subInstance, GeometryVertexData v0, GeometryVertexData v1, GeometryVertexData v2, float3 objectRay)
+    {
+        // Mirrored vertices wind their front faces the other way round.
+        const bool mirrored    = HasMirroredVertices(subInstance);
+        const bool backWinding = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
+        return backWinding != mirrored;
+    }
+
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
     // Visibility rays also pass through materials excluded from NEE.
@@ -22,15 +31,8 @@ namespace Bridge
 
         GeometryVertexData v0, v1, v2;
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
-        if (cull)
-        {
-            // Mirrored vertices wind their front faces the other way round.
-            const bool mirrored    = HasMirroredVertices(subInstance);
-            const bool backWinding = dot(cross(v1.position - v0.position, v2.position - v0.position), objectRay) >= 0.0;
-            const bool backFacing  = backWinding != mirrored;
-            if (backFacing)
-                return false;
-        }
+        if (cull && isBackFacing(subInstance, v0, v1, v2, objectRay))
+            return false;
         if (!alpha)
             return true;
 
@@ -53,6 +55,23 @@ namespace Bridge
     bool acceptVisibilityCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
         return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, true);
+    }
+
+    // The candidate filter of the hard shadows of a rasterized view: the visibility rays', but the same for every sample,
+    // so that the shadows have no noise. Blended materials, whose coverage the others take at random, cast none.
+    bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
+        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
+        if ((material.flags & (kMaterialFlagExcludeFromNEE | kMaterialFlagAlphaBlend)) != 0u)
+            return false;
+
+        GeometryVertexData v0, v1, v2;
+        getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
+        if ((material.flags & kMaterialFlagCullBackFaces) != 0u && isBackFacing(subInstance, v0, v1, v2, objectRay))
+            return false;
+
+        return getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) >= 1.0;
     }
 
 #if USE_DX_HIT_OBJECT_EXTENSION

@@ -23,6 +23,7 @@ function(add_rtxpt_library target)
         RTXPTSceneRuntime RTXPTSceneFrame RTXPTSceneImporter RTXPTComputePass
         RTXPTAccumulationPass RTXPTAutoExposure RTXPTBloomPass RTXPTDisplayBloom RTXPTToneMappingPass RTXPTViewPostProcess RTXPTRenderTargets
         RTXPTDenoisingGuidesBaker RTXPTPostProcessPass RTXPTRealtimePipeline RTXPTSuperResolutionInputPass RTXPTViewUpscaler RTXPTCoverageAlphaPass
+        RTXPTLocalShadowPass
         RTXPTNrdConfig RTXPTNrdIntegration RTXPTNrdDenoiser)
     set(source_files)
     foreach(source IN LISTS sources)
