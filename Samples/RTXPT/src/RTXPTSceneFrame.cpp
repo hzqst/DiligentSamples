@@ -1325,7 +1325,8 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
-    // The record of Light, whose material has the residency pMaterial; without one, a Spot light has its cone alone.
+    // The record of Light, whose material has a base color texture and the residency pMaterial; without one, a Spot light
+    // has its cone alone.
     static RTXPTEntityLightData MakeEntityLightRecord(const RTXPTSceneEntityLightDesc& Light, const MaterialResidency* pMaterial)
     {
         static_assert(kEntityLightFlag_NoShadows >= (1u << kRTXPTEffectMaskBitCount), "The flags of an entity light lie above its view mask");
@@ -1372,8 +1373,9 @@ struct RTXPTSceneFrameBuilder::Impl
         bool  AllProjecting   = true;
         for (const RTXPTSceneEntityLight& Light : *Snapshot.EntityLights)
         {
-            const MaterialResidency* pMaterial = nullptr;
-            if (Light.Material && MakeMaterialResident(Light.Material, pMaterial, BindingsChanged) != RTXPTErrorCode::Ok)
+            const MaterialResidency* pMaterial  = nullptr;
+            const bool               HasTexture = Light.Material && (Light.Material->Data.flags & kMaterialFlag_HasBaseColorTexture) != 0u;
+            if (HasTexture && MakeMaterialResident(Light.Material, pMaterial, BindingsChanged) != RTXPTErrorCode::Ok)
             {
                 pMaterial     = nullptr;
                 AllProjecting = false;

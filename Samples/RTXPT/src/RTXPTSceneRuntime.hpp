@@ -480,7 +480,8 @@ enum class RTXPTEntityLightShape : Uint32
 // direction from Position to the surface and s the sine of the outer cone, u = 0.5 + 0.5 * dot(dir, Right) / s and
 // v = 0.5 - 0.5 * dot(dir, Up) / s, so that the first row of texels is on the side of Up. Right is
 // cross(Direction, Up). Such a light has 0 <= CosOuterCone < 1 and a finite Up not parallel to Direction, whose part
-// across Direction it takes; a light without Material ignores Up.
+// across Direction it takes; a light without Material ignores Up. A Material without base color texture leaves the light
+// the smoothstep of its cone.
 struct RTXPTSceneEntityLightDesc
 {
     float3                  Position          = float3{0, 0, 0};
