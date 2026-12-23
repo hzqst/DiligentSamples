@@ -456,7 +456,8 @@ enum class RTXPTEntityLightShape : Uint32
     // The directions within a cone around Direction, out to Range: the irradiance its falloff gives is scaled by
     // smoothstep(CosOuterCone, CosInnerCone, cos(theta)), theta the angle between Direction and the direction from
     // Position to the surface, as RTXPT's spot lights shape theirs (a hard edge where CosInnerCone equals CosOuterCone),
-    // and is zero farther than Range: GoldSrc's flashlights.
+    // and is zero farther than Range: GoldSrc's flashlights. With a Material, its base color texture shapes the light in
+    // place of the smoothstep (see RTXPTSceneEntityLightDesc::Material).
     Spot
 };
 
@@ -473,6 +474,14 @@ enum class RTXPTEntityLightShape : Uint32
 // finite and positive, Color finite and not negative, Mask not zero, Falloff one of RTXPTEntityLightFalloff and Shape
 // one of RTXPTEntityLightShape. A Spot light has a finite Direction that is not zero, -1 <= CosOuterCone <=
 // CosInnerCone <= 1 and a finite, positive Range; a Point light ignores them.
+//
+// A Spot light with a Material projects its base color texture, whose texels, as sampled, scale the irradiance in place
+// of the smoothstep of the cone. The square around the circle of the outer cone maps to the texture: with dir the unit
+// direction from Position to the surface and s the sine of the outer cone, u = 0.5 + 0.5 * dot(dir, Right) / s and
+// v = 0.5 - 0.5 * dot(dir, Up) / s, so that the first row of texels is on the side of Up. Right is
+// cross(Direction, Up). Such a light has 0 <= CosOuterCone < 1 and a finite Up not parallel to Direction, whose part
+// across Direction it takes; a light without Material ignores Up. A Material without base color texture leaves the light
+// the smoothstep of its cone.
 struct RTXPTSceneEntityLightDesc
 {
     float3                  Position          = float3{0, 0, 0};
@@ -487,10 +496,21 @@ struct RTXPTSceneEntityLightDesc
     float                   CosOuterCone      = -1.0f;
     float                   CosInnerCone      = -1.0f;
     float                   Range             = 0.0f;
+    float3                  Up                = float3{0, 0, 0};
+    RTXPTMaterialHandle     Material;
 };
 
-// Whether Desc describes an entity light SetEntityLights accepts (see RTXPTSceneEntityLightDesc).
+// Whether Desc describes an entity light SetEntityLights accepts, apart from whether its material is registered (see
+// RTXPTSceneEntityLightDesc).
 bool IsRTXPTSceneEntityLightValid(const RTXPTSceneEntityLightDesc& Desc);
+
+// The committed state of one entity light: its description, with the material it projects, null for none. Immutable once
+// published.
+struct RTXPTSceneEntityLight
+{
+    RTXPTSceneEntityLightDesc                 Desc;
+    std::shared_ptr<const RTXPTMaterialAsset> Material;
+};
 
 // The committed state of one instance. Immutable once published.
 struct RTXPTSceneInstanceState
@@ -536,7 +556,7 @@ struct RTXPTSceneSnapshot
     // The effects, in the order SetEffects gave them.
     std::shared_ptr<const std::vector<RTXPTSceneEffect>> Effects;
     // The entity lights, in the order SetEntityLights gave them.
-    std::shared_ptr<const std::vector<RTXPTSceneEntityLightDesc>> EntityLights;
+    std::shared_ptr<const std::vector<RTXPTSceneEntityLight>> EntityLights;
 
     // The latest revision of the effects and entity lights that share a bit with Mask: it changes exactly when those
     // change. Zero for an empty mask.

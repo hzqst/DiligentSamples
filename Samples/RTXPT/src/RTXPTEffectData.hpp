@@ -33,17 +33,21 @@ static_assert(offsetof(RTXPTEffectData, EmissionScale) == 24, "RTXPTEffectData E
 // The bits of RTXPTEntityLightData::MaskAndFlags above the view mask (kRTXPTEffectMaskBitCount bits): the light casts no
 // shadows (RTXPTSceneEntityLightDesc::CastShadows is false); the light falls off as RTXPTEntityLightFalloff::Windowed
 // rather than Clamped; the light is a RTXPTEntityLightShape::Spot; its owner casts no shadows of it
-// (RTXPTSceneEntityLightDesc::OwnerCastsShadows is false). Keep in sync with kEntityLightFlagNoShadows,
-// kEntityLightFlagWindowedFalloff, kEntityLightFlagSpot and kEntityLightFlagOwnerCastsNoShadows in
+// (RTXPTSceneEntityLightDesc::OwnerCastsShadows is false); a Spot light projects the texture of its material
+// (RTXPTSceneEntityLightDesc::Material). Keep in sync with kEntityLightFlagNoShadows, kEntityLightFlagWindowedFalloff,
+// kEntityLightFlagSpot, kEntityLightFlagOwnerCastsNoShadows and kEntityLightFlagSpotTexture in
 // PathTracer/PathTracerShared.h.
 constexpr Uint32 kEntityLightFlag_NoShadows           = 0x100u;
 constexpr Uint32 kEntityLightFlag_WindowedFalloff     = 0x200u;
 constexpr Uint32 kEntityLightFlag_Spot                = 0x400u;
 constexpr Uint32 kEntityLightFlag_OwnerCastsNoShadows = 0x800u;
+constexpr Uint32 kEntityLightFlag_SpotTexture         = 0x1000u;
 
 // One entry per entity light of a scene frame (RTXPTSceneEntityLightDesc), in scene units: its view mask in the low bits
 // of MaskAndFlags, its kEntityLightFlag_* bits above, and, for a Spot light, its cone: the direction it shines in
-// (PackLightDirection), the cosine of its outer cone, how much greater the cosine of its inner cone is, and its range.
+// (PackLightDirection), the cosine of its outer cone, how much greater the cosine of its inner cone is, and its range;
+// with kEntityLightFlag_SpotTexture, also the unit direction across it that is up in its texture, and the row of its
+// material.
 // Mirrors EntityLightData in PathTracer/PathTracerShared.h.
 struct RTXPTEntityLightData
 {
@@ -55,11 +59,15 @@ struct RTXPTEntityLightData
     float  SpotCosOuterCone    = -1.0f;
     float  SpotCosConeSoftness = 0.0f;
     float  SpotRange           = 0.0f;
+    float3 SpotUp              = float3{0, 0, 0};
+    Uint32 SpotMaterialID      = 0;
 };
-static_assert(sizeof(RTXPTEntityLightData) == 48, "RTXPTEntityLightData layout must match EntityLightData in PathTracer/PathTracerShared.h");
+static_assert(sizeof(RTXPTEntityLightData) == 64, "RTXPTEntityLightData layout must match EntityLightData in PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEntityLightData, Radius) == 12, "RTXPTEntityLightData Radius offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEntityLightData, MaskAndFlags) == 28, "RTXPTEntityLightData MaskAndFlags offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEntityLightData, SpotAxis) == 32, "RTXPTEntityLightData SpotAxis offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTEntityLightData, SpotRange) == 44, "RTXPTEntityLightData SpotRange offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTEntityLightData, SpotUp) == 48, "RTXPTEntityLightData SpotUp offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTEntityLightData, SpotMaterialID) == 60, "RTXPTEntityLightData SpotMaterialID offset must match PathTracer/PathTracerShared.h");
 
 } // namespace Diligent
