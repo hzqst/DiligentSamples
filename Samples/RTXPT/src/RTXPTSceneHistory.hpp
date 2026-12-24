@@ -76,6 +76,10 @@ public:
         if (Previous.Materials.size() != Current.Materials.size()) return nullptr;
         for (size_t I = 0; I < Current.Materials.size(); ++I)
         {
+            // Cel shading makes another image of the surface, whose colors its history does not have.
+            if (!HasSameCelshadeStyle(Previous.GetCelshade(I), Current.GetCelshade(I)))
+                return nullptr;
+
             const auto& pBefore = Previous.Materials[I];
             const auto& pAfter  = Current.Materials[I];
             if (pBefore != pAfter && (pBefore->HasCoverage() || pAfter->HasCoverage() || ((pBefore->Data.flags ^ pAfter->Data.flags) & kMaterialVisibilityFlags) != 0))

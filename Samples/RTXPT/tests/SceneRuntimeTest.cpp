@@ -422,6 +422,33 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameFade), "commit same near fade");
     Require(SameFade->ContentRevision == Faded->ContentRevision, "the same near fade, or that of a disabled instance, keeps the content revision");
 
+    // The cel shading of an instance has a record per material slot. It is kept, and another one is a content change.
+    const auto                     SlotCount = static_cast<Uint32>(SameFade->Instances[0]->Materials.size());
+    std::vector<RTXPTCelshadeData> Celshades(SlotCount);
+    Celshades[0].Flags                  = kRTXPTCelshadeFlag_Enabled;
+    Celshades[0].Params.Midpoint        = 0.25f;
+    Celshades[0].LightDirection         = {0, -1, 0};
+    auto InvalidCelshades               = Celshades;
+    InvalidCelshades[0].Params.Softness = std::numeric_limits<float>::quiet_NaN();
+    RTXPTSceneSnapshotPtr Celshaded, SameCelshade, Uncelshaded;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin cel shading");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceCelshades(A, Celshades.data(), SlotCount + 1), "a cel shading record without slot");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceCelshades(A, nullptr, SlotCount), "missing cel shading records");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceCelshades(A, InvalidCelshades.data(), SlotCount), "cel shading that is not finite");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceCelshades(A, Celshades.data(), SlotCount), "cel shade A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Celshaded), "commit cel shading");
+    Require(Celshaded->ContentRevision != SameFade->ContentRevision, "cel shading changes the content revision");
+    Require(SameFade->Instances[0]->GetCelshade(0) == nullptr, "an earlier snapshot keeps no cel shading");
+    Require(Celshaded->Instances[0]->GetCelshade(0) != nullptr && Celshades[0] == *Celshaded->Instances[0]->GetCelshade(0), "the next snapshot has the cel shading");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin same cel shading");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceCelshades(A, Celshades.data(), SlotCount), "same cel shading");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameCelshade), "commit same cel shading");
+    Require(Celshaded->ContentRevision == SameCelshade->ContentRevision, "the same cel shading keeps the content revision");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin without cel shading");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceCelshades(A, nullptr, 0), "end the cel shading of A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Uncelshaded), "commit without cel shading");
+    Require(SameCelshade->ContentRevision != Uncelshaded->ContentRevision && Uncelshaded->Instances[0]->GetCelshade(0) == nullptr, "ending cel shading changes the content revision");
+
     // A removed instance leaves the next snapshot; its handle becomes stale and its slot gets a new generation.
     RTXPTSceneSnapshotPtr Sixth;
     RTXPTInstanceHandle   C;
@@ -591,6 +618,29 @@ static void TestPreparedRigidHistory()
     auto Faded     = *Runtime.GetSnapshot()->Instances[0];
     Faded.NearFade = {8, 24};
     Require(!History.FindPreviousRigid(Faded), "another near fade rejects surface history");
+    auto CelshadeOff          = std::make_shared<std::vector<RTXPTCelshadeData>>(Runtime.GetSnapshot()->Instances[0]->Materials.size());
+    auto CelshadeOn           = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOff);
+    CelshadeOn->front().Flags = kRTXPTCelshadeFlag_Enabled;
+    auto Celshaded            = *Runtime.GetSnapshot()->Instances[0];
+    Celshaded.Celshades       = CelshadeOff;
+    Require(History.FindPreviousRigid(Celshaded), "records that do not cel shade keep surface history");
+    Celshaded.Celshades = CelshadeOn;
+    Require(!History.FindPreviousRigid(Celshaded), "turning cel shading on rejects surface history");
+
+    auto CelshadedSnapshot = std::make_shared<RTXPTSceneSnapshot>();
+    CelshadedSnapshot->Instances.push_back(std::make_shared<RTXPTSceneInstanceState>(Celshaded));
+    RTXPTSceneHistory CelshadedHistory;
+    CelshadedHistory.Publish(CelshadedSnapshot);
+    auto Posed                    = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
+    Posed->front().LightDirection = {1, 0, 0};
+    Posed->front().HeadForward    = {0, 0, 1};
+    Posed->front().HeadOrigin     = {1, 2, 3};
+    Celshaded.Celshades           = Posed;
+    Require(CelshadedHistory.FindPreviousRigid(Celshaded), "a moving light and head of cel shading keep surface history");
+    auto Restyled                     = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
+    Restyled->front().Params.Midpoint = 0.5f;
+    Celshaded.Celshades               = Restyled;
+    Require(!CelshadedHistory.FindPreviousRigid(Celshaded), "other parameters of cel shading reject surface history");
     auto OpaqueChanged         = *TrackedAgain->Instances[0];
     OpaqueChanged.Materials[0] = std::make_shared<RTXPTMaterialAsset>(*OpaqueChanged.Materials[0]);
     Require(History.FindPreviousRigid(OpaqueChanged), "opaque material identity alone does not change geometric correspondence");

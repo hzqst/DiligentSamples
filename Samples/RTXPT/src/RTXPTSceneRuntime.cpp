@@ -38,6 +38,11 @@ bool IsFinite(float Value)
     return std::isfinite(Value);
 }
 
+bool IsFinite(const float3& Vector)
+{
+    return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z);
+}
+
 bool IsFinite(const float4& Vector)
 {
     return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z) && IsFinite(Vector.w);
@@ -482,7 +487,7 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
 
     // Every texture the flags enable must name one of the material's views.
     const MaterialPTData& Data = Desc.Data;
-    for (const auto& UV : {Data.baseColorUV, Data.metallicRoughnessUV, Data.normalUV, Data.emissiveUV})
+    for (const auto& UV : {Data.baseColorUV, Data.metallicRoughnessUV, Data.normalUV, Data.emissiveUV, Data.celshadeMaskUV})
     {
         for (const auto& Row : {UV.U, UV.V})
             if (!IsFinite(Row.x) || !IsFinite(Row.y) || !IsFinite(Row.z))
@@ -512,6 +517,7 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
         {kMaterialFlag_HasNormalTexture, Data.normalTextureIndex},
         {kMaterialFlag_HasTransmissionTexture, Data.transmissionTextureIndex},
         {kMaterialFlag_HasThicknessTexture, Data.thicknessTextureIndex},
+        {kMaterialFlag_HasCelshadeMaskTexture, Data.celshadeMaskTextureIndex},
     };
     for (const auto& Ref : TextureRefs)
     {
@@ -683,6 +689,25 @@ static bool IsValidInstanceNearFade(const RTXPTInstanceNearFade& NearFade)
     return std::isfinite(NearFade.End) && NearFade.Start >= 0 && NearFade.End >= NearFade.Start;
 }
 
+// Whether every number of Celshade is finite.
+static bool IsValidCelshade(const RTXPTCelshadeData& Celshade)
+{
+    static_assert(sizeof(RTXPTCelshadeParams) % sizeof(float) == 0, "The parameters hold floats alone");
+    std::array<float, sizeof(RTXPTCelshadeParams) / sizeof(float)> Values;
+    std::memcpy(Values.data(), &Celshade.Params, sizeof(Celshade.Params));
+
+    const bool bFiniteParams = std::all_of(Values.begin(), Values.end(), [](float Value) { return IsFinite(Value); });
+    return bFiniteParams && IsFinite(Celshade.LightDirection) && IsFinite(Celshade.HeadForward) && IsFinite(Celshade.HeadOrigin);
+}
+
+// Whether the Count records at pCelshades cel shade an instance of Geometry: a valid one per material slot, or none.
+static bool AreValidInstanceCelshades(const RTXPTGeometryAsset& Geometry, const RTXPTCelshadeData* pCelshades, Uint32 Count)
+{
+    if (Count == 0)
+        return true;
+    return pCelshades != nullptr && Count == Geometry.MaterialSlotCount && std::all_of(pCelshades, pCelshades + Count, IsValidCelshade);
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc, RTXPTInstanceHandle& Handle)
 {
     Handle  = {};
@@ -700,6 +725,9 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         Desc.Continuity > RTXPTInstanceContinuity::Reset || !IsValidInstanceNearFade(Desc.NearFade))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MaterialCount != Geometry.MaterialSlotCount || Desc.pMaterials == nullptr)
+        return RTXPTSceneResult::InvalidArgument;
+    const Uint32 CelshadeCount = Desc.pCelshades != nullptr ? Desc.MaterialCount : 0u;
+    if (!AreValidInstanceCelshades(Geometry, Desc.pCelshades, CelshadeCount))
         return RTXPTSceneResult::InvalidArgument;
     for (Uint32 i = 0; i < Desc.MaterialCount; ++i)
     {
@@ -730,6 +758,8 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         pState->ViewModel        = Desc.ViewModel;
         pState->MirroredVertices = Desc.MirroredVertices;
         pState->NearFade         = Desc.NearFade;
+        if (CelshadeCount != 0)
+            pState->Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(Desc.pCelshades, Desc.pCelshades + CelshadeCount);
 
         // Reserve first, so that nothing below throws once the pending state changes.
         Impl::SceneState& Pending = I.Pending;
@@ -939,6 +969,34 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceNearFade(RTXPTInstanceHandle Hand
     });
 }
 
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceCelshades(RTXPTInstanceHandle Handle, const RTXPTCelshadeData* pCelshades, Uint32 Count)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const std::shared_ptr<const RTXPTSceneInstanceState> pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (!AreValidInstanceCelshades(*pCurrent->Geometry, pCelshades, Count))
+        return RTXPTSceneResult::InvalidArgument;
+    const bool bSame = pCurrent->Celshades ?
+        std::equal(pCurrent->Celshades->begin(), pCurrent->Celshades->end(), pCelshades, pCelshades + Count) :
+        Count == 0;
+    if (bSame)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState       = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Celshades = nullptr;
+        if (Count != 0)
+            pState->Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(pCelshades, pCelshades + Count);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        if (pCurrent->Enabled)
+            I.bContentChanged = true;
+        return RTXPTSceneResult::Ok;
+    });
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::SetInstanceContinuity(RTXPTInstanceHandle Handle, RTXPTInstanceContinuity Continuity)
 {
     Impl& I = *m_Impl;
@@ -1010,12 +1068,9 @@ RTXPTSceneResult RTXPTSceneRuntime::SetLights(const RTXPTSceneLight* pLights, Ui
 
 bool IsRTXPTSceneEffectValid(const RTXPTSceneEffectDesc& Desc)
 {
-    const auto IsFinite3 = [](const float3& Vector) {
-        return IsFinite(Vector.x) && IsFinite(Vector.y) && IsFinite(Vector.z);
-    };
     const float3 Normal           = cross(Desc.Right, Desc.Up);
-    const bool   bSpansArea       = IsFinite3(Desc.Origin) && IsFinite3(Desc.Right) && IsFinite3(Desc.Up) && IsFinite3(Normal) && dot(Normal, Normal) > 0.0f;
-    const bool   bColorValid      = IsFinite3(Desc.Color) && Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
+    const bool   bSpansArea       = IsFinite(Desc.Origin) && IsFinite(Desc.Right) && IsFinite(Desc.Up) && IsFinite(Normal) && dot(Normal, Normal) > 0.0f;
+    const bool   bColorValid      = IsFinite(Desc.Color) && Desc.Color.x >= 0.0f && Desc.Color.y >= 0.0f && Desc.Color.z >= 0.0f;
     const bool   bGammaValid      = IsFinite(Desc.TextureGamma) && Desc.TextureGamma > 0.0f;
     const bool   bBlendShiftValid = IsFinite(Desc.BlendShift) && Desc.BlendShift >= kMinEffectBlendShift && Desc.BlendShift <= kMaxEffectBlendShift;
     const bool   bEmissionValid   = IsFinite(Desc.EmissionScale) && Desc.EmissionScale >= 0.0f;

@@ -91,7 +91,7 @@ constexpr const char* kDynamicResourceNames[] = {
 
 // None of these buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
 constexpr const char* kNoDynamicBufferNames[] = {
-    "t_PTMaterialData", "t_SubInstanceData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
+    "t_PTMaterialData", "t_SubInstanceData", "t_CelshadeData", "t_VertexBuffer", "t_SkinnedVertexBuffer", "t_Directions", "t_Lights", "t_LightsEx",
     "t_LightingControl", "t_LightProxyCounters", "t_LightSamplingProxies", "t_LocalSamplingBuffer", "t_EffectData",
     "t_EntityLightData"};
 
@@ -524,6 +524,7 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pTLAS == m_Bound.pTLAS &&
         Bindings.pMaterialBuffer == m_Bound.pMaterialBuffer &&
         Bindings.pSubInstanceBuffer == m_Bound.pSubInstanceBuffer &&
+        Bindings.pCelshadeBuffer == m_Bound.pCelshadeBuffer &&
         Bindings.pVertexBuffer == m_Bound.pVertexBuffer &&
         Bindings.pSkinnedVertexBuffer == m_Bound.pSkinnedVertexBuffer &&
         Bindings.pDirectionBuffer == m_Bound.pDirectionBuffer &&
@@ -618,6 +619,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"t_SceneBVH", Bindings.pTLAS, true},
         {"t_PTMaterialData", BufferSRV(Bindings.pMaterialBuffer), true},
         {"t_SubInstanceData", BufferSRV(Bindings.pSubInstanceBuffer), true},
+        {"t_CelshadeData", BufferSRV(Bindings.pCelshadeBuffer), false},
         {"t_VertexBuffer", BufferSRV(Bindings.pVertexBuffer), true},
         {"t_SkinnedVertexBuffer", BufferSRV(Bindings.pSkinnedVertexBuffer), true},
         {"t_Directions", BufferSRV(Bindings.pDirectionBuffer), false},

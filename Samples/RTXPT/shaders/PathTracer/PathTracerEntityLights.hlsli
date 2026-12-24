@@ -31,10 +31,11 @@ namespace PathTracer
     // variant (see Bridge::traceVisibilityRay).
     bool IsEntityLightVisible(const SurfaceData surfaceData, const float3 dir, const float distance, const uint instanceMask)
     {
-        const ShadingData shadingData = surfaceData.shadingData;
+        const ShadingData shadingData      = surfaceData.shadingData;
+        const float3      visibilityNormal = GetLightVisibilityNormal(surfaceData.bsdf.standardData, false);
 
         RayDesc ray;
-        ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, surfaceData.bsdf.standardData.N, dir, shadingData.posErrorScale);
+        ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, visibilityNormal, dir, shadingData.posErrorScale);
         ray.Direction = dir;
         ray.TMin      = kVisibilityRayTMin;
         ray.TMax      = distance;
@@ -153,7 +154,7 @@ namespace PathTracer
             const float  distance = sqrt(distance2);
             const float3 dir      = toLight / distance;
             float3       diffuse, specular;
-            EvalBSDFValueComponents(surfaceData.bsdf.standardData, shadingData.V, dir, diffuse, specular);
+            EvalLightBSDFValueComponents(surfaceData.bsdf.standardData, shadingData.V, dir, diffuse, specular);
             const float  fadeOut      = ComputeShadowNoLFadeout(dir, shadingData.faceNCorrected, shadingData.shadowNoLFadeout);
             const float3 contribution = (diffuse + specular) * light.color * (K_PI * attenuation * fadeOut);
             if (!any(contribution > 0.0))

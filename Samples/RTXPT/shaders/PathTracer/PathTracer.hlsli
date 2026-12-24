@@ -125,6 +125,13 @@ namespace PathTracer
         return ComputeRayOrigin(hitPos, faceNormal * side, posErrorScale);
     }
 
+    // The shading normal by which a visibility ray toward a light picks its side of the surface (MakeVisibilityOrigin): of
+    // a cel shaded surface, the one EvalLightBSDFValueComponents lights it by, for a light that BSDF rays cannot hit.
+    float3 GetLightVisibilityNormal(SurfaceBSDFData bsdfData, bool sampleableByBSDF)
+    {
+        return bsdfData.IsCelshaded() && !sampleableByBSDF ? bsdfData.celshadeNormal : bsdfData.N;
+    }
+
     float ComputeShadowNoLFadeout(float3 lightDir, float3 vertexNormal, float shadowNoLFadeout)
     {
         return shadowNoLFadeout > 0.0 ?
@@ -193,6 +200,18 @@ namespace PathTracer
         return EvalLightSamplingMIS(1.0, lightPdf, 1.0, bsdfPdf);
     }
 
+    // EvalBSDFValue for the light of a sample: one that BSDF rays can hit too takes the BSDF, any other one
+    // EvalLightBSDFValueComponents.
+    float4 EvalSampledLightBSDFValue(SurfaceBSDFData bsdfData, float3 wo, DirectLightSample sample)
+    {
+        if (sample.sampleableByBSDF)
+            return EvalBSDFValue(bsdfData, wo, sample.dir);
+
+        float3 diffuse, specular;
+        EvalLightBSDFValueComponents(bsdfData, wo, sample.dir, diffuse, specular);
+        return float4(diffuse + specular, Average(specular));
+    }
+
     DirectLightSample GenerateDirectLightSample(SurfaceBSDFData bsdfData, float3 hitPos, float3 wo,
                                                 uint2 pixelPos, bool coherent, uint candidateSamples, inout SampleGenerator sg)
     {
@@ -240,7 +259,8 @@ namespace PathTracer
             const bool isEmissiveTriangle = picked.index >= ctrl.EnvmapQuadNodeCount + ctrl.AnalyticLightCount;
             const float visibilityDistance =
                 isEmissiveTriangle ? picked.distance * 0.9985 : picked.distance;
-            const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, bsdfData.N, picked.dir, posErrorScale);
+            const float3 visibilityNormal = GetLightVisibilityNormal(bsdfData, picked.sampleableByBSDF);
+            const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
             const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, visibilityDistance, instanceMask);
             if (!visible)
                 continue;
@@ -255,7 +275,7 @@ namespace PathTracer
             const float bsdfPdf = EvalBSDFPdf(bsdfData, wo, picked.dir);
             const float misWeight  = ComputeLightVsBSDFMISForLightSample(picked, fullSamples, candidateSamples, thisPdf, otherPdf, bsdfPdf);
             const float fadeOut    = ComputeShadowNoLFadeout(picked.dir, faceNormal, shadowNoLFadeout);
-            const float4 bsdfValue = EvalBSDFValue(bsdfData, wo, picked.dir);
+            const float4 bsdfValue = EvalSampledLightBSDFValue(bsdfData, wo, picked);
             // Light records stay in scene units; the radiance of the path is in working units from here on.
             const float3 incidentRadiance = picked.radianceOverPdf * (g_Const.ptConsts.radianceScale * fadeOut * wrsScale * misWeight / float(fullSamples));
             float3 contribution = bsdfValue.rgb * incidentRadiance;
@@ -300,7 +320,7 @@ namespace PathTracer
         if (tryNormalize(-sun.directionRange.xyz, axis))
         {
             float3 diffuse, specular;
-            EvalBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
+            EvalLightBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
             const float  fadeOut    = ComputeShadowNoLFadeout(axis, faceNormal, shadowNoLFadeout);
             const float3 irradiance = max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * max(sun.shaping.w, 0.0);
             directLighting          = pathThroughput * diffuse * irradiance * (g_Const.ptConsts.radianceScale * fadeOut);
@@ -324,7 +344,7 @@ namespace PathTracer
         if (!ls.valid || ls.solidAnglePdf <= 0.0)
             return float3(0.0, 0.0, 0.0);
 
-        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, bsdfData.N, ls.dir, posErrorScale);
+        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, GetLightVisibilityNormal(bsdfData, false), ls.dir, posErrorScale);
         bool visible;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
         if (sunShadowDenoiser)
@@ -342,7 +362,7 @@ namespace PathTracer
             return float3(0.0, 0.0, 0.0);
 
         float3 diffuse, specular;
-        EvalBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
+        EvalLightBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
         const float  fadeOut          = ComputeShadowNoLFadeout(ls.dir, faceNormal, shadowNoLFadeout);
         const float3 incidentRadiance = ls.radiance * (g_Const.ptConsts.radianceScale * fadeOut / ls.solidAnglePdf);
         const float3 bsdfValue        = sunShadowDenoiser ? specular : diffuse + specular;

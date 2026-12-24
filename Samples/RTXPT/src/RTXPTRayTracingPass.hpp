@@ -131,6 +131,7 @@ struct RTXPTRayTracingBindings
     Uint64                TLASBuildIndex       = 0;
     IBuffer*              pMaterialBuffer      = nullptr;
     IBuffer*              pSubInstanceBuffer   = nullptr;
+    IBuffer*              pCelshadeBuffer      = nullptr;
     IBuffer*              pVertexBuffer        = nullptr;
     IBuffer*              pSkinnedVertexBuffer = nullptr;
     IBuffer*              pDirectionBuffer     = nullptr;

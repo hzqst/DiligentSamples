@@ -155,6 +155,16 @@ namespace Bridge
         return max(thickness, 0.0);
     }
 
+    // The mask of a cel shaded surface: in red, the strength of its highlights; in blue, how far the normals of a face
+    // turn into those of a sphere around the head. Without a texture, highlights are not masked and normals do not turn.
+    float4 getCelshadeMask(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
+    {
+        if ((material.flags & kMaterialFlagHasCelshadeMaskTexture) == 0u)
+            return float4(1.0, 0.0, 0.0, 0.0);
+        return sampleMaterialTexture(material.celshadeMaskTextureIndex, MaterialSamplerIndex(material, kSamplerCelshadeMask),
+            material.celshadeMaskTextureSlice, uv, footprint, material.celshadeMaskUV);
+    }
+
     float loadIoR(uint materialID)
     {
         MaterialPTData material = getMaterial(materialID);

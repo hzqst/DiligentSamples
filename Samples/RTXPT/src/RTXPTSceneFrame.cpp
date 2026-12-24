@@ -50,6 +50,7 @@ constexpr Uint32 kMinTLASInstances        = 64;
 constexpr Uint32 kMinSubInstances         = 256;
 constexpr Uint32 kMinEffects              = 16;
 constexpr Uint32 kMinEntityLights         = 16;
+constexpr Uint32 kMinCelshadeRecords      = 16;
 constexpr Uint32 kEffectHitGroupIndex     = 0;   // The effect TLAS binds no hit groups: only inline rays trace it.
 constexpr Uint64 kBLASRetainPrepares      = 120; // Unused BLASes survive this many prepares, so toggled instances reuse them.
 constexpr Uint32 kTextureTableSizes[]     = {256, 1024, 4096};
@@ -376,6 +377,7 @@ struct RTXPTSceneFrameBuilder::Impl
     std::vector<MaterialPTData>                 MaterialData;
     std::vector<Uint32>                         DirtyMaterialRows;
     UploadBuffer<SubInstanceData>               SubInstances;
+    UploadBuffer<RTXPTCelshadeData>             CelshadeRecords;
     RTXPTSceneHistory                           History;
     UploadBuffer<float4x4>                      SubInstanceTransforms;
 
@@ -823,6 +825,7 @@ struct RTXPTSceneFrameBuilder::Impl
         RebaseUsage(kMaterialFlag_HasEmissiveTexture, Data.emissiveTextureIndex, RTXPTSamplerSlot::Emissive);
         RebaseUsage(kMaterialFlag_HasTransmissionTexture, Data.transmissionTextureIndex, RTXPTSamplerSlot::Transmission);
         RebaseUsage(kMaterialFlag_HasThicknessTexture, Data.thicknessTextureIndex, RTXPTSamplerSlot::Thickness);
+        RebaseUsage(kMaterialFlag_HasCelshadeMaskTexture, Data.celshadeMaskTextureIndex, RTXPTSamplerSlot::CelshadeMask);
         return Data;
     }
 
@@ -1325,6 +1328,17 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
+    // The index in Records of *pCelshade, added unless the last record equals it, as those of the primitives of an instance
+    // often do; kRTXPTNoCelshadeIndex for a null pCelshade.
+    static Uint32 AddCelshadeRecord(const RTXPTCelshadeData* pCelshade, std::vector<RTXPTCelshadeData>& Records)
+    {
+        if (pCelshade == nullptr)
+            return kRTXPTNoCelshadeIndex;
+        if (!(Records.back() == *pCelshade))
+            Records.push_back(*pCelshade);
+        return static_cast<Uint32>(Records.size() - 1);
+    }
+
     // The record of Light, whose material has a base color texture and the residency pMaterial; without one, a Spot light
     // has its cone alone.
     static RTXPTEntityLightData MakeEntityLightRecord(const RTXPTSceneEntityLightDesc& Light, const MaterialResidency* pMaterial)
@@ -1432,6 +1446,7 @@ struct RTXPTSceneFrameBuilder::Impl
             return RTXPTErrorCode::SceneBuffersFailed;
 
         std::vector<SubInstanceData>       SubInstanceRows;
+        std::vector<RTXPTCelshadeData>     CelshadeRows(kRTXPTNoCelshadeIndex + 1);
         std::vector<float4x4>              SubInstanceMatrices;
         std::vector<TLASBuildInstanceData> TLASInstances;
         std::vector<std::string>           InstanceNames;
@@ -1557,13 +1572,16 @@ struct RTXPTSceneFrameBuilder::Impl
                     Row.Flags |= kSubInstanceFlag_MirroredVertices;
                 Row.NearFadeStart = pState->NearFade.Start;
                 Row.NearFadeEnd   = pState->NearFade.End;
+                Row.CelshadeIndex = AddCelshadeRecord(pState->GetCelshade(Primitive.MaterialSlot), CelshadeRows);
                 if (Previous)
                 {
                     Row.Flags |= Geometry.IsDeformable() ? kSubInstanceFlag_PreviousSkinnedSurface : kSubInstanceFlag_PreviousRigidSurface;
                     if (Previous->Materials[Primitive.MaterialSlot] == pState->Materials[Primitive.MaterialSlot] &&
                         (Previous->Vertices.pDirections != nullptr) == (pState->Vertices.pDirections != nullptr))
                         Row.Flags |= kSubInstanceFlag_PreviousMaterial;
-                    if (Previous->Transform == pState->Transform && (!Geometry.IsDeformable() || Previous->PoseRevision == pState->PoseRevision))
+                    const bool bSamePose     = !Geometry.IsDeformable() || Previous->PoseRevision == pState->PoseRevision;
+                    const bool bSameCelshade = IsSameCelshade(Previous->GetCelshade(Primitive.MaterialSlot), pState->GetCelshade(Primitive.MaterialSlot));
+                    if (Previous->Transform == pState->Transform && bSamePose && bSameCelshade)
                         Row.Flags |= kSubInstanceFlag_UnchangedSurface;
                     Row.PreviousTransform = Previous->Transform;
                     if (Geometry.IsDeformable())
@@ -1662,7 +1680,8 @@ struct RTXPTSceneFrameBuilder::Impl
 
         if (!ReserveTextureTable(1u, BindingsChanged) || !UploadMaterials(pContext, BindingsChanged) ||
             !SubInstances.Upload(Device, pContext, SubInstanceRows, BindingsChanged) ||
-            !SubInstanceTransforms.Upload(Device, pContext, SubInstanceMatrices, BindingsChanged))
+            !SubInstanceTransforms.Upload(Device, pContext, SubInstanceMatrices, BindingsChanged) ||
+            !CelshadeRecords.Upload(Device, pContext, CelshadeRows, BindingsChanged))
             return RTXPTErrorCode::SceneTablesFailed;
         {
             RTXPTGpuProfiler::Scope Timing{Profiler, pContext, RTXPTGpuProfiler::Stage::TLAS};
@@ -1733,6 +1752,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pIndexBuffer                = Indices.Buffer;
         Frame.pSubInstanceBuffer          = SubInstances.Buffer;
         Frame.pSubInstanceTransformBuffer = SubInstanceTransforms.Buffer;
+        Frame.pCelshadeBuffer             = CelshadeRecords.Buffer;
         Frame.pMaterialBuffer             = MaterialBuffer;
         Frame.ppMaterialTextures          = TextureTable.data();
         Frame.MaterialTextureCount        = static_cast<Uint32>(TextureTable.size());
@@ -1837,6 +1857,7 @@ struct RTXPTSceneFrameBuilder::Impl
         MaterialData.clear();
         DirtyMaterialRows.clear();
         SubInstances.Clear();
+        CelshadeRecords.Clear();
         History.Reset();
         SubInstanceTransforms.Clear();
         Geometries.clear();
@@ -1930,6 +1951,8 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
 
     I.SubInstances.Name             = "RTXPT sub-instance buffer";
     I.SubInstances.Minimum          = kMinSubInstances;
+    I.CelshadeRecords.Name          = "RTXPT cel shading buffer";
+    I.CelshadeRecords.Minimum       = kMinCelshadeRecords;
     I.SubInstanceTransforms.Name    = "RTXPT sub-instance transform buffer";
     I.SubInstanceTransforms.Minimum = kMinSubInstances;
     I.SceneTLAS.Name                = "RTXPT scene TLAS";

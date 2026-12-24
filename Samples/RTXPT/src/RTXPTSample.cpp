@@ -1628,6 +1628,7 @@ bool RTXPTSample::BindSceneFrame()
     Bindings.TLASBuildIndex                = Frame.BuildIndex;
     Bindings.pMaterialBuffer               = Frame.pMaterialBuffer;
     Bindings.pSubInstanceBuffer            = Frame.pSubInstanceBuffer;
+    Bindings.pCelshadeBuffer               = Frame.pCelshadeBuffer;
     Bindings.pVertexBuffer                 = Frame.pVertexBuffer;
     Bindings.pSkinnedVertexBuffer          = Frame.pSkinnedVertexBuffer;
     Bindings.pDirectionBuffer              = Frame.pDirectionBuffer;

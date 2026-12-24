@@ -386,8 +386,10 @@ float EvalDirectLightCandidateWeight(DirectLightSample sample, SurfaceBSDFData b
     if (!sample.Valid())
         return 0.0;
 
-    // The PDF is a temporary weight input, not part of the reservoir candidate.
-    const float bsdfPdf = EvalBSDFPdf(bsdfData, wo, sample.dir);
+    // The PDF is a temporary weight input, not part of the reservoir candidate. A light that only light sampling finds
+    // weighs by the flat response of a cel shaded surface, which is not zero everywhere the PDF is.
+    const bool  flat    = bsdfData.IsCelshaded() && !sample.sampleableByBSDF;
+    const float bsdfPdf = flat ? K_1_PI * bsdfData.GetCelshadeLightShare(sample.dir) : EvalBSDFPdf(bsdfData, wo, sample.dir);
     return max(sample.radianceOverPdf.x, max(sample.radianceOverPdf.y, sample.radianceOverPdf.z)) *
         bsdfPdf;
 }

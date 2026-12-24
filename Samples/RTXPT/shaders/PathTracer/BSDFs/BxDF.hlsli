@@ -11,6 +11,7 @@
 #include "LobeType.hlsli"
 #include "../Utils/Packing.hlsli"
 #include "StandardBSDFData.hlsli"
+#include "../StudioCelshade.hlsli"
 
 static const float K_PI   = 3.14159265358979323846;
 static const float K_1_PI = 0.31830988618379067154;
@@ -42,6 +43,20 @@ struct SurfaceBSDFData
     uint   psdExclude;
     uint   psdBlockMotionVectorsAtSurface;
     uint   psdDominantDeltaLobeP1;
+    // The cosine of incidence from which on a cel shaded surface takes a light in full (GetStudioCelshadeLightEdge), 0
+    // for a surface that is not cel shaded. See EvalLightBSDFValueComponents.
+    float  celshadeEdge;
+    // The normal by which a cel shaded surface faces its lights, not normalized: N before it was corrected for the BSDF,
+    // which a face may turn away from the viewer (PathTracer::GetCelshadeNormal).
+    float3 celshadeNormal;
+
+    bool IsCelshaded() { return celshadeEdge > 0.0; }
+
+    // The share of its irradiance that a cel shaded surface takes of a light in direction wi, whatever its angle.
+    float GetCelshadeLightShare(float3 wi)
+    {
+        return STUDIO_FLAT_SHADE_FACTOR * smoothstep(0.0, celshadeEdge, dot(celshadeNormal, wi));
+    }
 
     lpfloat3 Diffuse() { return material.Diffuse(); }
     lpfloat3 Specular() { return material.Specular(); }
@@ -120,6 +135,8 @@ SurfaceBSDFData MakeStandardBSDFData(float3 N,
     bsdfData.psdExclude                     = psdExclude ? 1u : 0u;
     bsdfData.psdBlockMotionVectorsAtSurface = psdBlockMotionVectorsAtSurface ? 1u : 0u;
     bsdfData.psdDominantDeltaLobeP1         = psdDominantDeltaLobeP1;
+    bsdfData.celshadeEdge                   = 0.0;
+    bsdfData.celshadeNormal                 = N;
     return bsdfData;
 }
 
@@ -812,7 +829,7 @@ struct FalcorBSDF
         if (specTransValue > 0.0)
             lobes |= isDelta ? kLobeTypeDeltaTransmission : kLobeTypeSpecularTransmission;
 
-        return lobes;
+        return lobes & data.activeLobes;
     }
 
     void evalDeltaLobes(const float3 wi, out BxDFDeltaLobe deltaLobes[cBxDFMaxDeltaLobes], out uint deltaLobeCount, out float nonDeltaPart)
@@ -1033,6 +1050,20 @@ void EvalBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out
     }
     FalcorBSDF bsdf = FalcorBSDF::make(MakeMaterialHeader(bsdfData), bsdfData.N, wo, bsdfData);
     bsdf.evalComponents(viewLocal, scatterLocal, diffuse, specular);
+}
+
+// EvalBSDFValueComponents for a light that no BSDF ray can hit: the sun, an analytic light or an entity light. A cel shaded
+// surface takes such a light alike from every direction it faces, so that it shows no gradient. The other lights keep the
+// BSDF, which their MIS weights rely on.
+void EvalLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out float3 diffuse, out float3 specular)
+{
+    if (bsdfData.IsCelshaded())
+    {
+        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetCelshadeLightShare(wi));
+        specular = float3(0.0, 0.0, 0.0);
+        return;
+    }
+    EvalBSDFValueComponents(bsdfData, wo, wi, diffuse, specular);
 }
 
 float4 EvalBSDFValue(SurfaceBSDFData bsdfData, float3 wo, float3 wi)

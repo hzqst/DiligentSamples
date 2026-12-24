@@ -97,6 +97,10 @@ namespace PathTracer
                                    path.hasFlag(PathFlags::denoisingLayerOnBranch),
                                    ShouldCollectGISecondaryRadiance(path));
         }
+#if PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+        // Build stores the layer without the gain, and Fill applies it here to what it adds to the layer.
+        UpdatePathThroughput(path, surfaceData.celshadeGain.xxx);
+#endif
         const bool pathStopping = path.isTerminatingAtNextBounce();
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
         Bridge::ExportSurface(path, surfaceData, path.GetSceneLength(), float3(0.0, 0.0, 0.0));
@@ -117,7 +121,7 @@ namespace PathTracer
         // The base of a layer is the end of a camera path through delta lobes alone (PathTracerEntityLights.hlsli).
         if (layerBase)
         {
-            const float3 entityLightRadiance = surfaceThp * EvalEntityLights(surfaceData);
+            const float3 entityLightRadiance = surfaceThp * surfaceData.celshadeGain * EvalEntityLights(surfaceData);
             if (any(entityLightRadiance > 0.0))
                 AddEffectRadiance(path.GetPixelPos(), entityLightRadiance);
         }

@@ -25,6 +25,7 @@
 #include "RefCntAutoPtr.hpp"
 #include "Sampler.h"
 #include "TextureView.h"
+#include "RTXPTCelshadeData.hpp"
 #include "RTXPTFrameConstants.hpp"
 #include "RTXPTMaterialData.hpp"
 #include "../shaders/PathTracer/Lighting/PolymorphicLight.h"
@@ -244,7 +245,7 @@ struct RTXPTGeometryDesc
 };
 
 // Immutable material: the GPU record and the texture views it samples. The texture index fields of Data
-// (baseColor, emissive, metallicRoughness, normal, transmission, thickness) index ppTextures; the frame builder
+// (baseColor, emissive, metallicRoughness, normal, transmission, thickness, celshadeMask) index ppTextures; the frame builder
 // rebases them into its bindless table. The repository keeps references to the views. EmissionMagnitude weighs the
 // emissive triangles of the material for light sampling.
 struct RTXPTMaterialDesc
@@ -329,6 +330,10 @@ struct RTXPTInstanceNearFade
 // inclusion mask (see RTXPTViewInstanceMasks).
 // ViewModel marks the surface of a view model: the rays leaving it take the camera's inclusion mask, so that a view model
 // a view's camera rays see also shows in its own reflections and shadows.
+// pCelshades, when not null, tells how the surfaces of each of the MaterialCount material slots are cel shaded
+// (RTXPTCelshadeData); it is copied. The camera rays of a view and the rays that follow them through delta lobes alone see
+// them cel shaded, every other ray with their materials. A cel shaded surface reflects diffusely alone, so its material
+// should not transmit light.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
@@ -346,6 +351,7 @@ struct RTXPTInstanceDesc
     bool                       ViewModel        = false;
     bool                       MirroredVertices = false;
     RTXPTInstanceNearFade      NearFade;
+    const RTXPTCelshadeData*   pCelshades = nullptr;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
     RTXPTInstanceVertices   Vertices;
@@ -548,12 +554,20 @@ struct RTXPTSceneInstanceState
     bool                                                   ViewModel        = false;
     bool                                                   MirroredVertices = false;
     RTXPTInstanceNearFade                                  NearFade;
+    // One record per material slot, null for an instance without cel shading (RTXPTInstanceDesc::pCelshades).
+    std::shared_ptr<const std::vector<RTXPTCelshadeData>> Celshades;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
     Uint64                  TransformRevision = 0;
     Uint64                  PoseRevision      = 0;
     Uint64                  MaterialRevision  = 0;
     RTXPTInstanceContinuity Continuity        = RTXPTInstanceContinuity::Continuous;
     Uint64                  HistoryRevision   = 0;
+
+    // The cel shading of the material slot at index Slot, null for none.
+    const RTXPTCelshadeData* GetCelshade(size_t Slot) const
+    {
+        return Celshades && (*Celshades)[Slot].IsEnabled() ? &(*Celshades)[Slot] : nullptr;
+    }
 };
 
 // An immutable committed scene version. Later updates never change it.
@@ -620,6 +634,9 @@ public:
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
     // Changes where the instance fades in near the cameras. It is a content change.
     RTXPTSceneResult SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade);
+    // Changes how the instance is cel shaded (see RTXPTInstanceDesc::pCelshades): Count is the number of its material
+    // slots, or 0 to end its cel shading. It is a content change.
+    RTXPTSceneResult SetInstanceCelshades(RTXPTInstanceHandle Handle, const RTXPTCelshadeData* pCelshades, Uint32 Count);
     // Reset marks a discontinuity; later Continuous updates may use that reset frame as their new baseline.
     RTXPTSceneResult SetInstanceContinuity(RTXPTInstanceHandle Handle, RTXPTInstanceContinuity Continuity);
     RTXPTSceneResult RemoveInstance(RTXPTInstanceHandle Handle);
