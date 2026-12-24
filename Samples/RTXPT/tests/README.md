@@ -814,6 +814,9 @@ Automatic window resize is implemented for Windows; other platforms require a
 manual resize check. Windows resizing goes through the actual window's WM_SIZE
 path, preserving the framework's window/ImGui/swap-chain dimension contract.
 
+After the smooth camera motion it reads the RR motion vectors back: no pixel may
+have lost its history (motion that ends outside the previous image).
+
 The sequence reports failed production frames, RR create/execute/reset counts,
 and stage wall time per frame (including stage setup/compilation). It keeps the
 window running afterwards for inspection; close normally to exercise shutdown.

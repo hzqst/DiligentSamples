@@ -128,6 +128,8 @@ void SetPerspectiveRig(SampleConstants& Frame, bool bRightHanded, bool bPrevious
     Camera.AspectRatio                = AspectRatio;
     Camera.ViewportWidth              = kRigWidth;
     Camera.ViewportHeight             = kRigHeight;
+    Frame.ptConsts.imageWidth         = kRigWidth;
+    Frame.ptConsts.imageHeight        = kRigHeight;
     Camera.Jitter                     = float2{0.5f - kRigWidth * 0.5f, kRigHeight * 0.5f - 0.5f};
 
     // float4x4::Projection takes the vertical FOV. The motion helper reads MatWorldToClipNoOffset, so every clip

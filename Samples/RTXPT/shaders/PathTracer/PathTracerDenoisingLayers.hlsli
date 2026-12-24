@@ -53,7 +53,7 @@ namespace PathTracer
         newPath.setFlag(PathFlags::changedMotionPath,
             oldPath.hasFlag(PathFlags::changedMotionPath) || !surfaceData.previousSurfaceUnchanged);
         newPath.setFlag(PathFlags::lostSurfacePath,
-            oldPath.hasFlag(PathFlags::lostSurfacePath) || !surfaceData.previousSurfaceValid);
+            oldPath.hasFlag(PathFlags::lostSurfacePath) || !surfaceData.hasPreviousSurface);
         newPath.previousReflectionPlane = surfaceData.previousReflectionPlane;
 
         if (lobe.transmission == 0)
@@ -239,7 +239,7 @@ namespace PathTracer
             historyValid = historyValid && all(isfinite(motionVectors)) && all(abs(motionVectors) <= HLF_MAX) &&
                 mul(float4(previousVirtualPos, 1.0), g_Const.previousView.MatWorldToClipNoOffset).w > 0.0;
             motionVectors = all(isfinite(motionVectors)) ? clamp(motionVectors, -HLF_MAX, HLF_MAX) : 0.0.xxx;
-            const bool lostSurface = !surfaceData.previousSurfaceValid || path.hasFlag(PathFlags::lostSurfacePath);
+            const bool lostSurface = !surfaceData.hasPreviousSurface || path.hasFlag(PathFlags::lostSurfacePath);
             const float history = historyValid ? kLayerHistoryValid : lostSurface ? kLayerHistoryLostSurface : kLayerHistoryUnsupported;
 
             float roughness    = saturate(surfaceData.bsdf.standardData.Roughness());
