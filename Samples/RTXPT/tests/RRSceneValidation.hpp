@@ -3,8 +3,45 @@
  */
 #pragma once
 
-// Included by RTXPTSample.cpp after the class definition. This opt-in sequence
-// exercises the production scene, frame scheduler and post-processing passes.
+// Included by RTXPTSample.cpp after the class definition, and after Float16.hpp.
+namespace
+{
+// Pixels whose RR motion ends outside the previous image, so that RR takes no history for them.
+Uint32 CountRRPixelsWithoutHistory(IRenderDevice* Device, IDeviceContext* Context, ITexture* Motion)
+{
+    // Keep in sync with kRROutsideImageScale in DenoisingGuidesRR.hlsli.
+    constexpr float OutsideImageScale = 2.0f;
+
+    TextureDesc Desc    = Motion->GetDesc();
+    Desc.Name           = "RR validation motion readback";
+    Desc.BindFlags      = BIND_NONE;
+    Desc.Usage          = USAGE_STAGING;
+    Desc.CPUAccessFlags = CPU_ACCESS_READ;
+    RefCntAutoPtr<ITexture> Readback;
+    Device->CreateTexture(Desc, nullptr, &Readback);
+    VERIFY_EXPR(Readback != nullptr);
+    CopyTextureAttribs Copy{Motion, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, RESOURCE_STATE_TRANSITION_MODE_TRANSITION};
+    Context->CopyTexture(Copy);
+    Context->WaitForIdle();
+    MappedTextureSubresource Mapped;
+    Context->MapTextureSubresource(Readback, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, Mapped);
+    VERIFY_EXPR(Mapped.pData != nullptr);
+
+    const Uint16 OutsideX = Float16{OutsideImageScale * static_cast<float>(Desc.Width)}.Raw();
+    const Uint16 OutsideY = Float16{OutsideImageScale * static_cast<float>(Desc.Height)}.Raw();
+    Uint32       Count    = 0;
+    for (Uint32 Y = 0; Y < Desc.Height; ++Y)
+    {
+        const Uint16* Row = reinterpret_cast<const Uint16*>(static_cast<const Uint8*>(Mapped.pData) + Y * Mapped.Stride);
+        for (Uint32 X = 0; X < Desc.Width; ++X)
+            Count += Row[2 * X] == OutsideX && Row[2 * X + 1] == OutsideY ? 1u : 0u;
+    }
+    Context->UnmapTextureSubresource(Readback, 0, 0);
+    return Count;
+}
+} // namespace
+
+// This opt-in sequence exercises the production scene, frame scheduler and post-processing passes.
 void RTXPTSample::RunRayReconstructionValidation(double CurrTime)
 {
     if (!m_ValidateRayReconstruction)
@@ -30,6 +67,17 @@ void RTXPTSample::RunRayReconstructionValidation(double CurrTime)
         {
             ++m_RayReconstructionValidationFailures;
             LOG_ERROR_MESSAGE("Light feedback history was reset during camera/environment changes at frame ", Frame);
+        }
+        if (Frame == 2 * FramesPerStage)
+        {
+            // The camera moved in the last frame, which restarted the accumulation, but no surface is lost.
+            const Uint32 LostPixels = CountRRPixelsWithoutHistory(m_pDevice, m_pImmediateContext, m_RenderTargets.GetRRMotionVectorsSRV()->GetTexture());
+            LOG_INFO_MESSAGE("RR pixels without history after smooth camera motion: ", LostPixels);
+            if (LostPixels != 0)
+            {
+                ++m_RayReconstructionValidationFailures;
+                LOG_ERROR_MESSAGE("Smooth camera motion dropped the RR history of ", LostPixels, " pixels");
+            }
         }
         LOG_INFO_MESSAGE("RR validation stage ", Frame / FramesPerStage - 1, " wall time: ",
                          (CurrTime - m_RayReconstructionValidationStageStart) * 1000.0 / FramesPerStage,

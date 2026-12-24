@@ -133,6 +133,9 @@ namespace PathTracer
         ActiveBSDF             bsdf;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         float3 prevPosW;
+        // The surface has a correspondence to the previous frame. The standalone sample restarts the accumulation in every
+        // frame the camera or an instance moves; previousSurfaceValid is then false, but the surface is not lost.
+        bool hasPreviousSurface;
         bool previousSurfaceValid;
         // The surface did not move or change its material since the previous frame.
         bool previousSurfaceUnchanged;
@@ -152,6 +155,7 @@ namespace PathTracer
                                 ActiveBSDF bsdf,
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
                                 float3 prevPosW,
+                                bool hasPreviousSurface,
                                 bool previousSurfaceValid,
                                 bool previousSurfaceUnchanged,
                                 float4 previousReflectionPlane,
@@ -167,6 +171,7 @@ namespace PathTracer
             ret.bsdf                  = bsdf;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
             ret.prevPosW              = prevPosW;
+            ret.hasPreviousSurface = hasPreviousSurface;
             ret.previousSurfaceValid = previousSurfaceValid;
             ret.previousSurfaceUnchanged = previousSurfaceUnchanged;
             ret.previousReflectionPlane = previousReflectionPlane;

@@ -28,7 +28,9 @@ enum class PathFlags
     // The next ray of the path leaves the camera or a view model, and sees view models (see PathTracer::GetInstanceMask).
     // Takes the bit of the ReSTIR GI flag of RTXPT, which the fork does not port.
     seesViewModels                  = (1 << 7),
-    restirGICollectSecondarySurface = (1 << 8),
+    // The path left a surface without correspondence to the previous frame through a delta lobe: what it shows now is
+    // not what the surface showed then. Takes the bit of another ReSTIR GI flag of RTXPT, which the fork does not port.
+    lostSurfacePath                 = (1 << 8),
     enableThreadReorder             = (1 << 9),
     // The path is the camera ray, continued only through delta transmission (glass) and rejected dielectric
     // boundaries: its next ray sees the effects (PathTracerEffects.hlsli).

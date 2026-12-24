@@ -52,6 +52,8 @@ namespace PathTracer
             oldPath.hasFlag(PathFlags::unsupportedMotionPath) || !supportedReflection);
         newPath.setFlag(PathFlags::changedMotionPath,
             oldPath.hasFlag(PathFlags::changedMotionPath) || !surfaceData.previousSurfaceUnchanged);
+        newPath.setFlag(PathFlags::lostSurfacePath,
+            oldPath.hasFlag(PathFlags::lostSurfacePath) || !surfaceData.hasPreviousSurface);
         newPath.previousReflectionPlane = surfaceData.previousReflectionPlane;
 
         if (lobe.transmission == 0)
@@ -237,6 +239,8 @@ namespace PathTracer
             historyValid = historyValid && all(isfinite(motionVectors)) && all(abs(motionVectors) <= HLF_MAX) &&
                 mul(float4(previousVirtualPos, 1.0), g_Const.previousView.MatWorldToClipNoOffset).w > 0.0;
             motionVectors = all(isfinite(motionVectors)) ? clamp(motionVectors, -HLF_MAX, HLF_MAX) : 0.0.xxx;
+            const bool lostSurface = !surfaceData.hasPreviousSurface || path.hasFlag(PathFlags::lostSurfacePath);
+            const float history = historyValid ? kLayerHistoryValid : lostSurface ? kLayerHistoryLostSurface : kLayerHistoryUnsupported;
 
             float roughness    = saturate(surfaceData.bsdf.standardData.Roughness());
             float3 worldNormal = normalize(mul((float3x3)imageXform, surfaceData.shadingData.N));
@@ -267,7 +271,7 @@ namespace PathTracer
                                                          isDominant,
                                                          path.flagsAndVertexIndex,
                                                          path.packedCounters,
-                                                         float4(previousVirtualPos, historyValid ? 1.0 : 0.0));
+                                                         float4(previousVirtualPos, history));
             StoreDenoisingLayerInteriorList(path, workingContext);
 
             if (isDominant)
@@ -369,6 +373,7 @@ namespace PathTracer
         bool isDominant = path.hasFlag(PathFlags::denoisingLayerOnDominantBranch);
         float3 skyAlbedo = sqrt(ReinhardMax(emission));
         const float missSceneLength = blockedAtSurface ? sceneLengthForMVs : asfloat(0x7f800000);
+        const float history = path.hasFlag(PathFlags::lostSurfacePath) ? kLayerHistoryLostSurface : kLayerHistoryUnsupported;
 
         workingContext.DenoisingLayers.StoreDenoisingLayer(pixelPos,
                                                      path.getDenoisingLayerIndex(),
@@ -387,7 +392,7 @@ namespace PathTracer
                                                      isDominant,
                                                      path.flagsAndVertexIndex,
                                                      path.packedCounters,
-                                                     float4(virtualWorldPos, 0.0));
+                                                     float4(virtualWorldPos, history));
         StoreDenoisingLayerInteriorList(path, workingContext);
 
         if (isDominant)

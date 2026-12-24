@@ -18,6 +18,12 @@ static const uint cDenoisingLayerJustStartedID    = 0;
 // RTXPTRenderTargets.cpp counts them).
 static const uint cDenoisingLayersHeaderBaseInteriorListSlice = 4;
 
+// DenoisingLayer::PreviousVirtualPosition.w: the path of the layer has a valid correspondence to the previous frame; or
+// its motion is not supported, while its surfaces may still look alike; or a surface along it has no correspondence.
+static const float kLayerHistoryValid       = 1.0;
+static const float kLayerHistoryUnsupported = 0.0;
+static const float kLayerHistoryLostSurface = -1.0;
+
 uint DenoisingLayersAdvanceBranchID(const uint prevStableBranchID, const uint deltaLobeID);
 uint DenoisingLayersGetParentLobeID(const uint stableBranchID);
 uint DenoisingLayersVertexIndexFromBranchID(const uint stableBranchID);
@@ -43,7 +49,7 @@ struct DenoisingLayer
     uint2  PackedNoisyRadianceAndSpecAvg;
     uint   FlagsAndVertexIndex;
     uint   PackedCounters;
-    // Final layer: xyz is the previous virtual surface, w is path correspondence validity.
+    // Final layer: xyz is the previous virtual surface, w is the correspondence of the path (kLayerHistory*).
     // Enqueued exploration: stores the extra Build payload containing the previous reflection plane.
     float4 PreviousVirtualPosition;
     DenoisingHitDistance HitDistance;
@@ -51,6 +57,7 @@ struct DenoisingLayer
 #if !defined(__cplusplus)
     bool IsEmpty() { return (VertexIndexAndRoughness >> 16) == 0; }
     bool HasValidHistory() { return PreviousVirtualPosition.w > 0.0; }
+    bool HasLostSurface() { return PreviousVirtualPosition.w == kLayerHistoryLostSurface; }
     float3 GetNormal() { return OctToNDirUnorm32(PackedNormal); }
     float GetRoughness() { return f16tof32(VertexIndexAndRoughness & 0xffff); }
     float3 GetNoisyRadiance() { return Fp16ToFp32(PackedNoisyRadianceAndSpecAvg).xyz; }
