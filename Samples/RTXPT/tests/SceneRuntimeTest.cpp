@@ -404,6 +404,24 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(MaskedDisabled), "commit disabled mask");
     Require(MaskedDisabled->ContentRevision == Masked->ContentRevision, "masking a disabled instance keeps the content revision");
 
+    // The near fade of an instance is kept, and a new one is a content change unless the instance is disabled.
+    constexpr RTXPTInstanceNearFade kNearFade{8, 24};
+    RTXPTSceneSnapshotPtr           Faded, SameFade;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin near fade");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceNearFade(A, {24, 8}), "near fade ending before it starts");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceNearFade(A, {-1, 8}), "near fade starting behind the camera");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceNearFade(A, {0, std::numeric_limits<float>::infinity()}), "near fade without end");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceNearFade(A, kNearFade), "fade A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Faded), "commit near fade");
+    Require(Faded->ContentRevision != MaskedDisabled->ContentRevision, "a new near fade changes the content revision");
+    Require(!MaskedDisabled->Instances[0]->NearFade.IsEnabled(), "an earlier snapshot keeps the earlier near fade");
+    Require(kNearFade == Faded->Instances[0]->NearFade && Faded->Instances[0]->NearFade.IsEnabled(), "the next snapshot has the new near fade");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin same near fade");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceNearFade(A, kNearFade), "same near fade");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceNearFade(B, kNearFade), "fade disabled B");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameFade), "commit same near fade");
+    Require(SameFade->ContentRevision == Faded->ContentRevision, "the same near fade, or that of a disabled instance, keeps the content revision");
+
     // A removed instance leaves the next snapshot; its handle becomes stale and its slot gets a new generation.
     RTXPTSceneSnapshotPtr Sixth;
     RTXPTInstanceHandle   C;

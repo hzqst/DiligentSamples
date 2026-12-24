@@ -28,12 +28,15 @@ struct SubInstanceData
     // Current triangle indices/local positions are also the previous rigid surface when the validity flag is set.
     float4x4 PreviousTransform    = float4x4::Identity();
     Uint32   PreviousVertexOffset = 0;
-    Uint32   _padding2            = 0;
-    Uint32   _padding3            = 0;
-    Uint32   _padding4            = 0;
+    // RTXPTInstanceNearFade; NearFadeEnd is 0 for a surface that does not fade.
+    float  NearFadeStart = 0;
+    float  NearFadeEnd   = 0;
+    Uint32 _padding4     = 0;
 };
 static_assert(sizeof(SubInstanceData) == 112, "SubInstanceData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, PreviousVertexOffset) == 96, "PreviousVertexOffset must match the shader");
+static_assert(offsetof(SubInstanceData, NearFadeStart) == 100, "NearFadeStart must match the shader");
+static_assert(offsetof(SubInstanceData, NearFadeEnd) == 104, "NearFadeEnd must match the shader");
 static_assert(offsetof(SubInstanceData, PreviousTransform) == 32, "PreviousTransform offset must match the shader");
 static_assert(offsetof(SubInstanceData, IndexOffset) == 8, "SubInstanceData IndexOffset offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, VertexOffset) == 16, "SubInstanceData VertexOffset offset must match PathTracer/PathTracerShared.h");

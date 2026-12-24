@@ -15,10 +15,26 @@ namespace Bridge
         return backWinding != mirrored;
     }
 
+    // The share of the surface of subInstance that is there at worldPosition: none nearer to the camera than where it
+    // starts to fade in, all of it from where the fade ends. The host forces the instances that fade non-opaque, so that
+    // their candidates are filtered whatever their materials (RTXPTInstanceNearFade).
+    float getNearFadeCoverage(SubInstanceData subInstance, float3 worldPosition)
+    {
+        if (subInstance.nearFadeEnd <= 0.0)
+            return 1.0;
+
+        const float cameraDistance = distance(worldPosition, g_Const.ptConsts.camera.PosW);
+        if (cameraDistance < subInstance.nearFadeStart)
+            return 0.0;
+        if (cameraDistance >= subInstance.nearFadeEnd)
+            return 1.0;
+        return (cameraDistance - subInstance.nearFadeStart) / (subInstance.nearFadeEnd - subInstance.nearFadeStart);
+    }
+
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
     // Visibility rays also pass through materials excluded from NEE.
-    bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, bool visibilityRay)
+    bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition, bool visibilityRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         const MaterialPTData material = getMaterial(subInstance.MaterialID);
@@ -26,17 +42,19 @@ namespace Bridge
             return false;
         const bool cull = (material.flags & kMaterialFlagCullBackFaces) != 0u;
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
-        if (!alpha && !cull)
+        const float nearFade = getNearFadeCoverage(subInstance, worldPosition);
+        if (nearFade <= 0.0)
+            return false;
+        if (!alpha && !cull && nearFade >= 1.0)
             return true;
 
         GeometryVertexData v0, v1, v2;
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
         if (cull && isBackFacing(subInstance, v0, v1, v2, objectRay))
             return false;
-        if (!alpha)
-            return true;
 
-        const float coverage = getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics));
+        const float materialCoverage = alpha ? getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
+        const float coverage         = materialCoverage * nearFade;
         if (coverage <= 0.0 || coverage >= 1.0)
             return coverage >= 1.0;
         uint seed = Hash32Combine(getSampleIndex(), subInstanceIndex);
@@ -47,18 +65,19 @@ namespace Bridge
     }
 
     // The candidate filter of the primary hit group, which primary and scatter rays use.
-    bool acceptPrimaryCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    bool acceptPrimaryCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
     {
-        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, false);
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, false);
     }
 
-    bool acceptVisibilityCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    bool acceptVisibilityCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
     {
-        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, true);
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true);
     }
 
     // The candidate filter of the hard shadows of a rasterized view: the visibility rays', but the same for every sample,
-    // so that the shadows have no noise. Blended materials, whose coverage the others take at random, cast none.
+    // so that the shadows have no noise. Blended materials, whose coverage the others take at random, cast none; surfaces
+    // that fade in near the camera cast theirs whole.
     bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
@@ -82,7 +101,8 @@ namespace Bridge
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
                 acceptPrimaryCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                       rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                                       rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
+                                       ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
     }
@@ -110,7 +130,8 @@ namespace Bridge
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
                 if (acceptVisibilityCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
+                                              ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
                     rayQuery.CommitNonOpaqueTriangleHit();
             }
         }
@@ -128,7 +149,8 @@ namespace Bridge
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
                 if (acceptVisibilityCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
+                                              ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
                     rayQuery.CommitNonOpaqueTriangleHit();
             }
         }

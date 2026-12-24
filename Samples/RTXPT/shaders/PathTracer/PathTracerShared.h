@@ -277,8 +277,9 @@ struct SubInstanceData
     uint               directionOffset;
     row_major float4x4 PreviousTransform;
     uint               PreviousVertexOffset;
-    uint               _padding2;
-    uint               _padding3;
+    // The distances from the camera between which the surface fades in; nearFadeEnd is 0 for one that does not fade.
+    float              nearFadeStart;
+    float              nearFadeEnd;
     uint               _padding4;
 };
 
