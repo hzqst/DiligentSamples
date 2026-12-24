@@ -99,6 +99,10 @@ constexpr int    kPrimarySurfaceReplacementCase = 15; // issue #288: layer 0 at 
 constexpr int    kDominantLayerCase             = 16; // dominant layer 1; layer 0 deliberately differs
 constexpr int    kBlockedAnchorCase             = 17; // depth stops at an earlier motion-blocking surface
 constexpr int    kFailedProjectionCase          = 18; // the specular image is behind the previous camera
+constexpr int    kLostSurfaceCase               = 19; // issue #2712: the surface has no correspondence
+constexpr int    kLostSecondaryLayerCase        = 20; // the surface of a layer that is not dominant has none
+constexpr int    kLostSurfaceBeforeSkyCase      = 21; // a glass pane without correspondence before the sky
+constexpr int    kInputCaseCount                = 22;
 constexpr Uint32 kRigWidth                      = 1280;
 constexpr Uint32 kRigHeight                     = 720;
 constexpr float  kRigHorizontalFovRadians       = 1.0f;
@@ -106,6 +110,12 @@ constexpr float  kRigPreviousCameraX            = -0.05f;
 constexpr float  kRigReversedCameraZ            = 3.5f;
 constexpr float  kRigRoughness                  = 0.1f; // below the 0.25 planar-reflector gate
 constexpr float  kRigRadiance                   = 4.0f;
+
+// Keep in sync with kLayerHistory* in DenoisingLayers.hlsli and kRROutsideImageScale in DenoisingGuidesRR.hlsli.
+constexpr float kLayerHistoryValid       = 1;
+constexpr float kLayerHistoryUnsupported = 0;
+constexpr float kLayerHistoryLostSurface = -1;
+constexpr float kRROutsideImageScale     = 2;
 
 void SetPerspectiveRig(SampleConstants& Frame, bool bRightHanded, bool bPreviousCameraReversed)
 {
@@ -169,6 +179,7 @@ struct RigLayer
     float  LastRayT    = 0;
     float  SceneLength = 0;
     float3 WorldMotion = {};
+    float  History     = kLayerHistoryUnsupported;
 };
 
 struct PerspectiveCase
@@ -176,9 +187,11 @@ struct PerspectiveCase
     RigLayer Layer0;
     RigLayer Layer1;
     Uint32   DominantIndex  = 0;
-    float    ExportedDepth  = 0; // the dominant ray distance, or the earlier blocking surface's
+    bool     bSecondLayer   = false; // a dominant layer 1 is always present
+    float    ExportedDepth  = 0;     // the dominant ray distance, or the earlier blocking surface's
     float    HitT           = 0;
     bool     bSpecularImage = false; // otherwise the surface motion must be kept
+    bool     bLostSurface   = false; // both motions must end outside the previous image
 };
 
 PerspectiveCase GetPerspectiveCase(int Test)
@@ -226,6 +239,27 @@ PerspectiveCase GetPerspectiveCase(int Test)
             Case.ExportedDepth = MirrorDistance;
             break;
 
+        case kLostSurfaceCase:
+            Case.Layer0         = {1, AxisOrigin, AxisDir, WallDistance, WallDistance, float3{0.25f, 0, 0}};
+            Case.Layer0.History = kLayerHistoryLostSurface;
+            Case.ExportedDepth  = WallDistance;
+            Case.bLostSurface   = true;
+            break;
+
+        case kLostSecondaryLayerCase:
+        case kLostSurfaceBeforeSkyCase:
+            // Layer 0 keeps its correspondence.
+            Case.Layer0         = {1, AxisOrigin, AxisDir, MirrorDistance, MirrorDistance, float3{0, 0, 0}};
+            Case.Layer0.History = kLayerHistoryValid;
+            Case.Layer1         = Mirrored;
+            Case.Layer1.History = kLayerHistoryLostSurface;
+            if (Test == kLostSurfaceBeforeSkyCase)
+                Case.Layer1.SceneLength = std::numeric_limits<float>::infinity();
+            Case.bSecondLayer  = true;
+            Case.ExportedDepth = MirrorDistance;
+            Case.bLostSurface  = true;
+            break;
+
         default:
             Require(Test == kFailedProjectionCase, "Unknown perspective case");
             Case.Layer0        = {1, AxisOrigin, AxisDir, WallDistance, WallDistance, float3{0.125f, 0, 0}};
@@ -244,6 +278,7 @@ Plane MakeRigLayer(const RigLayer& Layer)
     Data.SceneLength             = Layer.SceneLength;
     Data.VertexIndexAndRoughness = (Layer.VertexIndex << 16) | Float16{kRigRoughness}.Raw();
     Data.PackedThpAndMVs         = uint3{Pack(Layer.WorldMotion.x, 1), Pack(Layer.WorldMotion.y, 1), Pack(Layer.WorldMotion.z, 1)};
+    Data.PreviousVirtualPosition = float4{0, 0, 0, Layer.History};
     return Data;
 }
 } // namespace
@@ -344,7 +379,6 @@ void main(uint3 tid : SV_DispatchThreadID)
     // Every case runs twice: with the Sample's left-handed view (forward = +Z) and with the game's right-handed view
     // (forward = -Z), the same world, rays and clip space expressed as View * FlipZ and FlipZ * Projection. RR depth is
     // the forward distance in both, so the expectations do not depend on the convention.
-    constexpr int   kInputCaseCount  = 19;
     constexpr float kTestFovRadians  = 1.0f;
     constexpr float kTestAspectRatio = 1.0f;
     for (int Run = 0; Run < 2 * kInputCaseCount; ++Run)
@@ -430,7 +464,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (Test == 7)
             Header = {{0xffffffffu, 1u, 0xffffffffu, 3u}}; // missing primary and invalid dominant
         if (bPerspective)
-            Header = {{1u, Rig.DominantIndex == 1 ? 1u : 0xffffffffu, 0xffffffffu, Rig.DominantIndex}};
+            Header = {{1u, Rig.DominantIndex == 1 || Rig.bSecondLayer ? 1u : 0xffffffffu, 0xffffffffu, Rig.DominantIndex}};
         std::array<TextureSubResData, 4> HeaderData;
         for (size_t Layer = 0; Layer < Header.size(); ++Layer)
             HeaderData[Layer] = TextureSubResData{&Header[Layer], sizeof(Uint32)};
@@ -552,7 +586,15 @@ void main(uint3 tid : SV_DispatchThreadID)
                   << "; specular " << Results[6][0] << ", " << Results[6][1] << '\n';
         const float ExpectedDepth = bPerspective ? kTestNearZ + Rig.ExportedDepth : Test < 2 ? 5000000.0f : Test < 10 ? 2.1f : 3.0f;
         NearRelative(ExpectedDepth, Results[4][0], kRRDepthRelativeTolerance, "RR depth is not the forward view distance");
-        if (bPerspective)
+        if (Rig.bLostSurface)
+        {
+            for (size_t Index : {size_t{5}, size_t{6}})
+            {
+                Near(kRROutsideImageScale * Frame.ptConsts.imageWidth, Results[Index][0]);
+                Near(kRROutsideImageScale * Frame.ptConsts.imageHeight, Results[Index][1]);
+            }
+        }
+        else if (bPerspective)
         {
             NearHalf(SurfaceMotionInput.x, Results[5][0]);
             NearHalf(SurfaceMotionInput.y, Results[5][1]);

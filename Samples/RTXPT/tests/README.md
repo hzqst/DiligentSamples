@@ -646,6 +646,7 @@ From an x64 VS 2022 Developer Command Prompt, at the superproject root:
 cl /nologo /std:c++17 /EHsc /MDd /D_DEBUG /DDEVELOPMENT /DPLATFORM_WIN32=1 /DNOMINMAX /DRTXPT_HAS_NRD=0 /DRTXPT_SHARC_SHADER_DIR=\"unused\" ^
  /IDiligentCore\Platforms\Basic\interface /IDiligentCore\Primitives\interface /IDiligentCore\Common\interface ^
  /IDiligentCore\Graphics\GraphicsEngine\interface /IDiligentCore\Graphics\RayReconstruction\interface /IDiligentCore\Graphics\GraphicsTools\interface /IDiligentCore\Graphics\GraphicsAccessories\interface ^
+ /IDiligentCore\Platforms\interface /IDiligentTools\AssetLoader\interface /IDiligentTools\TextureLoader\interface /IDiligentTools\ThirdParty\json\single_include /IDiligentTools\ThirdParty\json\single_include\nlohmann ^
  DiligentSamples\Samples\RTXPT\tests\RRPrepareInputsTest.cpp DiligentSamples\Samples\RTXPT\src\RTXPTRenderTargets.cpp DiligentSamples\Samples\RTXPT\src\RTXPTPostProcessPass.cpp ^
  DiligentSamples\Samples\RTXPT\src\RTXPTRayTracingPass.cpp ^
  /Fo"%TEMP%\\" /Fe"%TEMP%\RRPrepareInputsTest.exe" /link user32.lib ^
@@ -723,7 +724,12 @@ makes the D3D12 run fail at the case named:
 
 Dropping the depth comparison altogether already fails the earlier sky-marker case.
 
-All 19 cases run twice: with the Sample's left-handed view (forward = +Z) and
+Three perspective cases (HLND2T/HLND2T-DiligentGraphics#2712) have a layer whose path lost a surface
+(`kLayerHistoryLostSurface`): the direct surface, a layer that is not dominant, and a glass pane before the sky. The
+surface motion and the specular motion must both end outside the previous image. In every other perspective case the
+history is unsupported, which must leave both motions as they are.
+
+All 22 cases run twice: with the Sample's left-handed view (forward = +Z) and
 with the game's right-handed view (forward = -Z). The second run expresses the
 same world, rays and clip space as `View * FlipZ` and `FlipZ * Projection`, so
 both runs share the same expectations. RR depth must be the forward view distance

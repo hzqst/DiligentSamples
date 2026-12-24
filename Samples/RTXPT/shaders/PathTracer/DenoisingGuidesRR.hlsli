@@ -8,6 +8,10 @@ VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_RRNormalsAndRoughness;
 VK_IMAGE_FORMAT("r32f") RWTexture2D<float> u_RRDepth;
 VK_IMAGE_FORMAT("rg16f") RWTexture2D<float2> u_RRMotionVectors;
 
+// DLSS RR 310.9 ignores its history masks (bias current color, disocclusion, responsivity), but takes no history for
+// motion that ends outside the previous image. This many image sizes away no pixel ends inside it.
+static const float kRROutsideImageScale = 2.0;
+
 // Sanitize before arithmetic: fp16 transport may contain overflow or invalid values.
 float RRFiniteNonNegative(float value)
 {
@@ -34,7 +38,6 @@ void DLSSRRDenoiserPrepareInputs(uint2 pixelPos)
     const float kSkyViewZ = kEnvironmentMapSceneDistance;
     u_RRDepth[pixelPos] = isfinite(rayDistance) && rayDistance > 0.0 && isfinite(viewZ) && viewZ > 0.0 ? viewZ : kSkyViewZ;
     const float2 motion = t_MotionVectors[pixelPos].xy;
-    u_RRMotionVectors[pixelPos] = all(isfinite(motion)) ? clamp(motion, -HLF_MAX, HLF_MAX) : 0.0.xx;
 
     DenoisingLayersContext denoisingLayers = DenoisingLayersContext::make(
         u_DenoisingLayersHeader, u_DenoisingLayersBuffer, u_StableRadiance, g_Frame.ptConsts);
@@ -78,11 +81,13 @@ void DLSSRRDenoiserPrepareInputs(uint2 pixelPos)
     float3 diffAlbedo = 0.0.xxx;
     float3 specAlbedo = 0.0.xxx;
     float roughness = 0.0;
+    bool lostSurface = false;
     for (uint planeIndex = 0; planeIndex < activeCount; ++planeIndex)
     {
         if (available[planeIndex] == 0.0)
             continue;
         DenoisingLayer sp = denoisingLayers.LoadDenoisingLayer(pixelPos, planeIndex);
+        lostSurface = lostSurface || sp.HasLostSurface();
         if (!isfinite(sp.SceneLength))
             continue; // Sky/emission already belongs to StableRadiance.
         combinedRadiance += RRFiniteNonNegative(sp.GetNoisyRadiance());
@@ -122,6 +127,13 @@ void DLSSRRDenoiserPrepareInputs(uint2 pixelPos)
     u_RRDiffuseAlbedo[pixelPos] = float4(saturate(diffAlbedo), 1);
     u_RRSpecAlbedo[pixelPos] = float4(saturate(specAlbedo), 1);
     u_RRNormalsAndRoughness[pixelPos] = float4(guideNormals, saturate(roughness));
+
+    // The pixel shows a surface the previous frame did not have, or had with another look (such as cel shading): its
+    // history would leave a ghost. A path whose motion is merely unsupported keeps its history: it lasts as long as the
+    // camera moves, and RR needs the history to denoise.
+    const float2 outsideMotion = kRROutsideImageScale * float2(g_Frame.ptConsts.imageWidth, g_Frame.ptConsts.imageHeight);
+    const float2 surfaceMotion = all(isfinite(motion)) ? clamp(motion, -HLF_MAX, HLF_MAX) : 0.0.xx;
+    u_RRMotionVectors[pixelPos] = lostSurface ? outsideMotion : surfaceMotion;
 #if RTXPT_PREPARE_DLSS_RR
     // v1.9 planar-reflector guide. Planar reflections unfold into the camera ray,
     // so the specular image lies the (spatially filtered) hitT beyond the virtual
@@ -152,7 +164,8 @@ void DLSSRRDenoiserPrepareInputs(uint2 pixelPos)
             }
         }
     }
-    u_RRSpecMotionVectors[pixelPos] = all(isfinite(specularMotion)) ? clamp(specularMotion, -HLF_MAX, HLF_MAX) : 0.0.xx;
+    specularMotion = all(isfinite(specularMotion)) ? clamp(specularMotion, -HLF_MAX, HLF_MAX) : 0.0.xx;
+    u_RRSpecMotionVectors[pixelPos] = lostSurface ? outsideMotion : specularMotion;
 #endif
 }
 #endif

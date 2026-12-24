@@ -1230,6 +1230,15 @@ then `(width/2,-height/2)`. Virtual object motion and previous camera transforms
 both contribute. RR copies XY to RG16F without normalization or sign reversal;
 nonfinite vectors become zero. `MotionVectorsJittered=False`.
 
+A pixel with a layer whose path lost a surface (`DenoisingLayer::HasLostSurface`: a surface along it has no
+correspondence to the previous frame, for example because its cel shading changed) gets a surface and a specular motion
+that end outside the previous image instead, so that RR takes no history for it
+(HLND2T/HLND2T-DiligentGraphics#2712). This is a difference from the reference. NGX has inputs for such a mask
+(`pInBiasCurrentColorMask`, `pInDisocclusionMask`, `pInResponsivityMask`), but DLSS RR 310.9.16 ignored all three with
+presets E and F, even when they covered the whole image in every frame. A path whose motion is only unsupported (such as
+several reflections while the camera moves) keeps its motion and its history: it would otherwise lose the history in
+every frame, and RR gets noisy radiance.
+
 `Frame.view.PixelOffset` is RR's pixel-space jitter, with the same values returned
 by `IRayReconstruction::GetJitterOffset`. Camera storage is that value times
 `(1,-1)`, following `MakePathTracerCameraData`; the adapter rejects mismatches.

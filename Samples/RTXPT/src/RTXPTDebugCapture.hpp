@@ -175,7 +175,7 @@ public:
                      << ",\"line_stride\":" << ComputeRTXPTLayerLineStride(Color.Size.Width)
                      << ",\"plane_stride\":" << ComputeRTXPTLayerPlaneStride(Color.Size.Width, Color.Size.Height)
                      << ",\"layout\":\"shaders/PathTracer/DenoisingLayers.hlsli:DenoisingLayer\","
-                        "\"validity\":\"layer header and VertexIndexAndRoughness high 16 bits; PreviousVirtualPosition.w is path history validity; inactive/padding undefined\"},\n";
+                        "\"validity\":\"layer header and VertexIndexAndRoughness high 16 bits; PreviousVirtualPosition.w is path history: 1 valid, 0 unsupported motion, -1 lost surface; inactive/padding undefined\"},\n";
             View.GetProfiler().Poll();
             WriteTiming(Manifest, View.GetProfiler());
             Manifest << ",\"unavailable_stages\":[" << (bNative ? "" : "\"NRD\",") << (bSR ? "" : "\"SR\",") << "\"TAA\"" << (bRR ? "" : ",\"RR\"") << (bBloom ? "" : ",\"Bloom\"") << "]\n}\n";
