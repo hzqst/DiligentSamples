@@ -50,25 +50,27 @@ namespace PathTracer
         return float3(direction.x, -direction.z, direction.y);
     }
 
+    bool IsCelshadeFace(const CelshadeData celshade) { return (celshade.flags & kCelshadeFlagFace) != 0u; }
+    bool IsCelshadeHair(const CelshadeData celshade) { return (celshade.flags & kCelshadeFlagHair) != 0u; }
+
     // The normal by which a surface at position is cel shaded, not normalized: that of a face turned by its mask.
     float3 GetCelshadeNormal(const CelshadeData celshade, const float4 mask, const float3 normal, const float3 position)
     {
-        const bool isFace = (celshade.flags & kCelshadeFlagFace) != 0u;
-        return isFace ? GetStudioFaceNormal(normal, position, celshade.headOrigin, mask.b) : normal;
+        return IsCelshadeFace(celshade) ? GetStudioFaceNormal(normal, position, celshade.headOrigin, mask.b) : normal;
     }
 
     // The surface of baseColor with the normal of GetCelshadeNormal, seen from the unit direction view. steppedHighlight
-    // tells whether it has the stepped highlight, and u is the texture coordinate across strands of hair.
+    // tells whether it has the stepped highlight, and strandU is the texture coordinate across strands of hair.
     CelshadeSurface ShadeCelshadeSurface(const CelshadeData celshade,
                                          const float4       mask,
                                          const bool         steppedHighlight,
                                          const float3       baseColor,
                                          const float3       normal,
                                          const float3       view,
-                                         const float        u)
+                                         const float        strandU)
     {
-        const bool isFace = (celshade.flags & kCelshadeFlagFace) != 0u;
-        const bool isHair = (celshade.flags & kCelshadeFlagHair) != 0u;
+        const bool isFace = IsCelshadeFace(celshade);
+        const bool isHair = IsCelshadeHair(celshade);
 
         const float3 studioNormal   = WorldToStudioDirection(normal);
         const float3 toView         = WorldToStudioDirection(view);
@@ -87,7 +89,7 @@ namespace PathTracer
         if (isHair)
         {
             const float3 viewForward = WorldToStudioDirection(NormalizeStudioDirection(g_Const.ptConsts.camera.DirectionW));
-            highlights += GetStudioHairSpecular(celshade.params, studioNormal, bandLight, viewForward, u);
+            highlights += GetStudioHairSpecular(celshade.params, studioNormal, bandLight, viewForward, strandU);
         }
 
         float3 rims = float3(0.0, 0.0, 0.0);

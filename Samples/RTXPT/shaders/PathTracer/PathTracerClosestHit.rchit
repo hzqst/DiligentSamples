@@ -133,7 +133,7 @@ namespace PathTracer
 
         const float3 view = normalize(-rayDir);
 
-        const bool   celshaded     = celshadeVisible && subInstance.celshadeIndex != 0u;
+        const bool   celshaded     = celshadeVisible && subInstance.celshadeIndex != kNoCelshadeIndex;
         CelshadeData celshade      = (CelshadeData)0;
         float4       celshadeMask  = 0.0;
         float3       celshadeNormal = worldNormal;
@@ -241,7 +241,10 @@ namespace PathTracer
             const bool highlighted = (materialFlags & kMaterialFlagHasCelshadeMaskTexture) != 0u;
             celshadeSurface        = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, view, texCoord.x);
             baseColor              = celshadeSurface.albedo;
-            metallic               = 0.0;
+            // All of the light is reflected diffusely.
+            metallic                  = 0.0;
+            transmissionFactor        = 0.0;
+            diffuseTransmissionFactor = 0.0;
         }
 
         ActiveBSDF bsdf;
@@ -259,7 +262,8 @@ namespace PathTracer
                                                  mtl.isPSDExclude(),
                                                  mtl.isPSDBlockMotionVectorsAtSurface(),
                                                  mtl.getPSDDominantDeltaLobeP1());
-        bsdf.standardData.celshadeEdge = celshadeSurface.edge;
+        bsdf.standardData.celshadeEdge   = celshadeSurface.edge;
+        bsdf.standardData.celshadeNormal = celshadeNormal;
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // M2.4 supports rigid, flat reflectors. A smooth/normal-mapped or deformed reflector cannot use

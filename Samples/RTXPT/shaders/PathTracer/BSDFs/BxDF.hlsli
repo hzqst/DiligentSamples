@@ -46,6 +46,17 @@ struct SurfaceBSDFData
     // The cosine of incidence from which on a cel shaded surface takes a light in full (GetStudioCelshadeLightEdge), 0
     // for a surface that is not cel shaded. See EvalLightBSDFValueComponents.
     float  celshadeEdge;
+    // The normal by which a cel shaded surface faces its lights, not normalized: N before it was corrected for the BSDF,
+    // which a face may turn away from the viewer (PathTracer::GetCelshadeNormal).
+    float3 celshadeNormal;
+
+    bool IsCelshaded() { return celshadeEdge > 0.0; }
+
+    // The share of its irradiance that a cel shaded surface takes of a light in direction wi, whatever its angle.
+    float GetCelshadeLightShare(float3 wi)
+    {
+        return STUDIO_FLAT_SHADE_FACTOR * smoothstep(0.0, celshadeEdge, dot(celshadeNormal, wi));
+    }
 
     lpfloat3 Diffuse() { return material.Diffuse(); }
     lpfloat3 Specular() { return material.Specular(); }
@@ -125,6 +136,7 @@ SurfaceBSDFData MakeStandardBSDFData(float3 N,
     bsdfData.psdBlockMotionVectorsAtSurface = psdBlockMotionVectorsAtSurface ? 1u : 0u;
     bsdfData.psdDominantDeltaLobeP1         = psdDominantDeltaLobeP1;
     bsdfData.celshadeEdge                   = 0.0;
+    bsdfData.celshadeNormal                 = N;
     return bsdfData;
 }
 
@@ -817,7 +829,7 @@ struct FalcorBSDF
         if (specTransValue > 0.0)
             lobes |= isDelta ? kLobeTypeDeltaTransmission : kLobeTypeSpecularTransmission;
 
-        return lobes;
+        return lobes & data.activeLobes;
     }
 
     void evalDeltaLobes(const float3 wi, out BxDFDeltaLobe deltaLobes[cBxDFMaxDeltaLobes], out uint deltaLobeCount, out float nonDeltaPart)
@@ -1045,11 +1057,10 @@ void EvalBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out
 // BSDF, which their MIS weights rely on.
 void EvalLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out float3 diffuse, out float3 specular)
 {
-    if (bsdfData.celshadeEdge > 0.0)
+    if (bsdfData.IsCelshaded())
     {
-        const float share = STUDIO_FLAT_SHADE_FACTOR * smoothstep(0.0, bsdfData.celshadeEdge, dot(bsdfData.N, wi));
-        diffuse           = bsdfData.Diffuse() * (K_1_PI * share);
-        specular          = float3(0.0, 0.0, 0.0);
+        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetCelshadeLightShare(wi));
+        specular = float3(0.0, 0.0, 0.0);
         return;
     }
     EvalBSDFValueComponents(bsdfData, wo, wi, diffuse, specular);

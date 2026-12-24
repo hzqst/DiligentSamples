@@ -1328,19 +1328,12 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
-    // Whether both surfaces are cel shaded alike, or neither is.
-    static bool IsSameCelshade(const RTXPTCelshadeData* pLhs, const RTXPTCelshadeData* pRhs)
-    {
-        const bool bBothCelshaded = pLhs != nullptr && pRhs != nullptr;
-        return bBothCelshaded ? *pLhs == *pRhs : pLhs == pRhs;
-    }
-
     // The index in Records of *pCelshade, added unless the last record equals it, as those of the primitives of an instance
-    // often do; 0, the record of the surfaces without cel shading, for a null pCelshade.
+    // often do; kRTXPTNoCelshadeIndex for a null pCelshade.
     static Uint32 AddCelshadeRecord(const RTXPTCelshadeData* pCelshade, std::vector<RTXPTCelshadeData>& Records)
     {
         if (pCelshade == nullptr)
-            return 0;
+            return kRTXPTNoCelshadeIndex;
         if (!(Records.back() == *pCelshade))
             Records.push_back(*pCelshade);
         return static_cast<Uint32>(Records.size() - 1);
@@ -1453,7 +1446,7 @@ struct RTXPTSceneFrameBuilder::Impl
             return RTXPTErrorCode::SceneBuffersFailed;
 
         std::vector<SubInstanceData>       SubInstanceRows;
-        std::vector<RTXPTCelshadeData>     CelshadeRows(1);
+        std::vector<RTXPTCelshadeData>     CelshadeRows(kRTXPTNoCelshadeIndex + 1);
         std::vector<float4x4>              SubInstanceMatrices;
         std::vector<TLASBuildInstanceData> TLASInstances;
         std::vector<std::string>           InstanceNames;

@@ -77,11 +77,7 @@ public:
         for (size_t I = 0; I < Current.Materials.size(); ++I)
         {
             // Cel shading makes another image of the surface, whose colors its history does not have.
-            const RTXPTCelshadeData* pCelshadeBefore = Previous.GetCelshade(I);
-            const RTXPTCelshadeData* pCelshadeAfter  = Current.GetCelshade(I);
-            const bool               bBothCelshaded  = pCelshadeBefore != nullptr && pCelshadeAfter != nullptr;
-            const bool               bSameStyle      = bBothCelshaded ? pCelshadeBefore->HasSameStyle(*pCelshadeAfter) : pCelshadeBefore == pCelshadeAfter;
-            if (!bSameStyle)
+            if (!HasSameCelshadeStyle(Previous.GetCelshade(I), Current.GetCelshade(I)))
                 return nullptr;
 
             const auto& pBefore = Previous.Materials[I];

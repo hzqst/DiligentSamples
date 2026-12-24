@@ -98,7 +98,7 @@ namespace PathTracer
                                    ShouldCollectGISecondaryRadiance(path));
         }
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
-        // Build leaves it out of the layer it stores, as Fill applies it here to what it adds to the layer.
+        // Build stores the layer without the gain, and Fill applies it here to what it adds to the layer.
         UpdatePathThroughput(path, surfaceData.celshadeGain.xxx);
 #endif
         const bool pathStopping = path.isTerminatingAtNextBounce();

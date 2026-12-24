@@ -281,7 +281,7 @@ struct SubInstanceData
     // The distances from the camera between which the surface fades in; nearFadeEnd is 0 for one that does not fade.
     float              nearFadeStart;
     float              nearFadeEnd;
-    // The entry of t_CelshadeData that cel shades the surface, 0 for one that is not.
+    // The entry of t_CelshadeData that cel shades the surface, kNoCelshadeIndex for one that is not.
     uint               celshadeIndex;
 };
 
@@ -302,8 +302,11 @@ struct EffectData
 static const uint kCelshadeFlagFace = 0x2u;
 static const uint kCelshadeFlagHair = 0x4u;
 
-// Mirrors Diligent::RTXPTCelshadeData in RTXPTCelshadeData.hpp, in world space: how a surface is cel shaded. Entry 0 of
-// t_CelshadeData is that of the surfaces that are not.
+// The entry of t_CelshadeData that the surfaces without cel shading select. Keep in sync with
+// Diligent::kRTXPTNoCelshadeIndex in RTXPTCelshadeData.hpp.
+static const uint kNoCelshadeIndex = 0u;
+
+// Mirrors Diligent::RTXPTCelshadeData in RTXPTCelshadeData.hpp, in world space: how a surface is cel shaded.
 struct CelshadeData
 {
     studio_celshade_ubo_t params;

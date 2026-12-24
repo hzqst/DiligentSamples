@@ -93,6 +93,8 @@ namespace PathTracer
                 dataDiffuseTransmission *
                 dataTransmission *
                 (lpfloat(1.0) - dataSpecularTransmission);
+            // A surface restricted to other lobes reflects no highlight, whatever its reflectance at normal incidence.
+            const bool     reflectsSpecular = (standardData.activeLobes & (kLobeTypeSpecularReflection | kLobeTypeDeltaReflection)) != 0u;
             const lpfloat3 specularReflectionAlbedo =
                 (lpfloat(1.0) - dataSpecularTransmission) *
                 standardData.Specular();
@@ -107,8 +109,9 @@ namespace PathTracer
             const float roughness     = alpha < kMinGGXAlpha ? 0.0 : dataRoughness;
             const float NdotV         = saturate(dot(normal, view));
             const float ggxAlpha      = roughness * roughness;
-            specBSDFEstimate = approxSpecularIntegralGGX(specularReflectionAlbedo, ggxAlpha, NdotV) +
-                specularTransmissionAlbedo;
+            specBSDFEstimate = specularTransmissionAlbedo;
+            if (reflectsSpecular)
+                specBSDFEstimate += approxSpecularIntegralGGX(specularReflectionAlbedo, ggxAlpha, NdotV);
         }
     };
 

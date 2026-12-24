@@ -62,6 +62,10 @@ static_assert(offsetof(RTXPTCelshadeParams, Midpoint) == 56, "Midpoint offset mu
 static_assert(offsetof(RTXPTCelshadeParams, RimDarkColor) == 112, "RimDarkColor offset must match PathTracer/StudioCelshade.hlsli");
 static_assert(offsetof(RTXPTCelshadeParams, HairSpecularExponent) == 208, "HairSpecularExponent offset must match PathTracer/StudioCelshade.hlsli");
 
+// The record of RTXPTSceneFrame::pCelshadeBuffer that the surfaces without cel shading select. Keep in sync with
+// kNoCelshadeIndex in PathTracer/PathTracerShared.h.
+constexpr Uint32 kRTXPTNoCelshadeIndex = 0;
+
 // The flags of RTXPTCelshadeData::Flags: the surface is cel shaded; it is a face, whose normals turn around the head and
 // whose light follows it; it is hair, with highlights across its strands. Keep in sync with kCelshadeFlag* in
 // PathTracer/PathTracerShared.h.
@@ -93,6 +97,21 @@ struct RTXPTCelshadeData
         return HasSameStyle(Other) && LightDirection == Other.LightDirection && HeadForward == Other.HeadForward && HeadOrigin == Other.HeadOrigin;
     }
 };
+
+// Whether two surfaces are cel shaded alike, or neither is: null for one that is not.
+inline bool IsSameCelshade(const RTXPTCelshadeData* pLhs, const RTXPTCelshadeData* pRhs)
+{
+    const bool bBothCelshaded = pLhs != nullptr && pRhs != nullptr;
+    return bBothCelshaded ? *pLhs == *pRhs : pLhs == pRhs;
+}
+
+// IsSameCelshade, but for the light and the pose of the head (RTXPTCelshadeData::HasSameStyle).
+inline bool HasSameCelshadeStyle(const RTXPTCelshadeData* pLhs, const RTXPTCelshadeData* pRhs)
+{
+    const bool bBothCelshaded = pLhs != nullptr && pRhs != nullptr;
+    return bBothCelshaded ? pLhs->HasSameStyle(*pRhs) : pLhs == pRhs;
+}
+
 static_assert(sizeof(RTXPTCelshadeData) == 272, "RTXPTCelshadeData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTCelshadeData, LightDirection) == 224, "LightDirection offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTCelshadeData, HeadForward) == 240, "HeadForward offset must match PathTracer/PathTracerShared.h");

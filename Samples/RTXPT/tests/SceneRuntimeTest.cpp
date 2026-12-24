@@ -626,6 +626,21 @@ static void TestPreparedRigidHistory()
     Require(History.FindPreviousRigid(Celshaded), "records that do not cel shade keep surface history");
     Celshaded.Celshades = CelshadeOn;
     Require(!History.FindPreviousRigid(Celshaded), "turning cel shading on rejects surface history");
+
+    auto CelshadedSnapshot = std::make_shared<RTXPTSceneSnapshot>();
+    CelshadedSnapshot->Instances.push_back(std::make_shared<RTXPTSceneInstanceState>(Celshaded));
+    RTXPTSceneHistory CelshadedHistory;
+    CelshadedHistory.Publish(CelshadedSnapshot);
+    auto Posed                    = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
+    Posed->front().LightDirection = {1, 0, 0};
+    Posed->front().HeadForward    = {0, 0, 1};
+    Posed->front().HeadOrigin     = {1, 2, 3};
+    Celshaded.Celshades           = Posed;
+    Require(CelshadedHistory.FindPreviousRigid(Celshaded), "a moving light and head of cel shading keep surface history");
+    auto Restyled                     = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
+    Restyled->front().Params.Midpoint = 0.5f;
+    Celshaded.Celshades               = Restyled;
+    Require(!CelshadedHistory.FindPreviousRigid(Celshaded), "other parameters of cel shading reject surface history");
     auto OpaqueChanged         = *TrackedAgain->Instances[0];
     OpaqueChanged.Materials[0] = std::make_shared<RTXPTMaterialAsset>(*OpaqueChanged.Materials[0]);
     Require(History.FindPreviousRigid(OpaqueChanged), "opaque material identity alone does not change geometric correspondence");

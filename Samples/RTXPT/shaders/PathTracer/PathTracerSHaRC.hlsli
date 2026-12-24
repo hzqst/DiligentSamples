@@ -74,8 +74,7 @@ namespace PathTracer
         radiance = 0.0.xxx;
         // BUILD already owns the deterministic branch: consuming there would discard radiance in FILL.
         // The cache holds no cel shading, which only the camera and its delta paths see (PathTracerCelshade.hlsli).
-        const bool celshaded = surface.bsdf.standardData.celshadeEdge > 0.0;
-        bool valid = !path.hasFlag(PathFlags::denoisingLayerOnBranch) && !celshaded && rayT > voxel * sqrt(3.0) &&
+        bool valid = !path.hasFlag(PathFlags::denoisingLayerOnBranch) && !surface.bsdf.standardData.IsCelshaded() && rayT > voxel * sqrt(3.0) &&
             path.rayCone.getWidth() > voxel * g_Sharc.TerminateThreshold &&
             (FalcorBSDF::getLobes(surface.bsdf.standardData) & kLobeTypeNonDelta) != 0;
         bool found = valid && SharcGetCachedRadiance(p, hit, radiance, false);

@@ -31,10 +31,11 @@ namespace PathTracer
     // variant (see Bridge::traceVisibilityRay).
     bool IsEntityLightVisible(const SurfaceData surfaceData, const float3 dir, const float distance, const uint instanceMask)
     {
-        const ShadingData shadingData = surfaceData.shadingData;
+        const ShadingData shadingData      = surfaceData.shadingData;
+        const float3      visibilityNormal = GetLightVisibilityNormal(surfaceData.bsdf.standardData, false);
 
         RayDesc ray;
-        ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, surfaceData.bsdf.standardData.N, dir, shadingData.posErrorScale);
+        ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, visibilityNormal, dir, shadingData.posErrorScale);
         ray.Direction = dir;
         ray.TMin      = kVisibilityRayTMin;
         ray.TMax      = distance;

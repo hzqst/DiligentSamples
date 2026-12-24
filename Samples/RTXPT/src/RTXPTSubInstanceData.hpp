@@ -31,7 +31,7 @@ struct SubInstanceData
     // RTXPTInstanceNearFade; NearFadeEnd is 0 for a surface that does not fade.
     float NearFadeStart = 0;
     float NearFadeEnd   = 0;
-    // The record of RTXPTSceneFrame::pCelshadeBuffer that cel shades the surface, 0 for none.
+    // The record of RTXPTSceneFrame::pCelshadeBuffer that cel shades the surface, kRTXPTNoCelshadeIndex for none.
     Uint32 CelshadeIndex = 0;
 };
 static_assert(sizeof(SubInstanceData) == 112, "SubInstanceData layout must match PathTracer/PathTracerShared.h");

@@ -117,7 +117,7 @@ static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialP
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
                   offsetof(MaterialPTData, transmissionUV) == 272 && offsetof(MaterialPTData, thicknessUV) == 304 &&
                   offsetof(MaterialPTData, samplerIndices) == 336 && offsetof(MaterialPTData, normalScrollVelocities) == 352 &&
-                  offsetof(MaterialPTData, celshadeMaskTextureIndex) == 344 && offsetof(MaterialPTData, celshadeMaskUV) == 384 &&
+                  offsetof(MaterialPTData, celshadeMaskTextureIndex) == 344 && offsetof(MaterialPTData, celshadeMaskTextureSlice) == 348 && offsetof(MaterialPTData, celshadeMaskUV) == 384 &&
                   sizeof(MaterialPTData) == 416,
               "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,

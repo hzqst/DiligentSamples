@@ -125,6 +125,13 @@ namespace PathTracer
         return ComputeRayOrigin(hitPos, faceNormal * side, posErrorScale);
     }
 
+    // The shading normal by which a visibility ray toward a light picks its side of the surface (MakeVisibilityOrigin): of
+    // a cel shaded surface, the one EvalLightBSDFValueComponents lights it by, for a light that BSDF rays cannot hit.
+    float3 GetLightVisibilityNormal(SurfaceBSDFData bsdfData, bool sampleableByBSDF)
+    {
+        return bsdfData.IsCelshaded() && !sampleableByBSDF ? bsdfData.celshadeNormal : bsdfData.N;
+    }
+
     float ComputeShadowNoLFadeout(float3 lightDir, float3 vertexNormal, float shadowNoLFadeout)
     {
         return shadowNoLFadeout > 0.0 ?
@@ -193,7 +200,8 @@ namespace PathTracer
         return EvalLightSamplingMIS(1.0, lightPdf, 1.0, bsdfPdf);
     }
 
-    // EvalBSDFValue for the light of a sample, by whether BSDF rays can hit it too.
+    // EvalBSDFValue for the light of a sample: one that BSDF rays can hit too takes the BSDF, any other one
+    // EvalLightBSDFValueComponents.
     float4 EvalSampledLightBSDFValue(SurfaceBSDFData bsdfData, float3 wo, DirectLightSample sample)
     {
         if (sample.sampleableByBSDF)
@@ -251,7 +259,8 @@ namespace PathTracer
             const bool isEmissiveTriangle = picked.index >= ctrl.EnvmapQuadNodeCount + ctrl.AnalyticLightCount;
             const float visibilityDistance =
                 isEmissiveTriangle ? picked.distance * 0.9985 : picked.distance;
-            const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, bsdfData.N, picked.dir, posErrorScale);
+            const float3 visibilityNormal = GetLightVisibilityNormal(bsdfData, picked.sampleableByBSDF);
+            const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
             const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, visibilityDistance, instanceMask);
             if (!visible)
                 continue;
@@ -335,7 +344,7 @@ namespace PathTracer
         if (!ls.valid || ls.solidAnglePdf <= 0.0)
             return float3(0.0, 0.0, 0.0);
 
-        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, bsdfData.N, ls.dir, posErrorScale);
+        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, GetLightVisibilityNormal(bsdfData, false), ls.dir, posErrorScale);
         bool visible;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
         if (sunShadowDenoiser)
