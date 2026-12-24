@@ -677,6 +677,12 @@ static bool IsValidInstanceVertices(const RTXPTGeometryAsset& Geometry, const RT
         (Vertices.pBuffer->GetDesc().BindFlags & BIND_RAY_TRACING) != 0;
 }
 
+// Whether NearFade is that of an instance that does not fade, or a range of finite distances.
+static bool IsValidInstanceNearFade(const RTXPTInstanceNearFade& NearFade)
+{
+    return std::isfinite(NearFade.End) && NearFade.Start >= 0 && NearFade.End >= NearFade.Start;
+}
+
 RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc, RTXPTInstanceHandle& Handle)
 {
     Handle  = {};
@@ -691,7 +697,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
     if (!IsValidInstanceVertices(Geometry, Desc.Vertices))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MeshIndex >= Geometry.Meshes.size() || !IsValidRTXPTInstanceTransform(Desc.Transform) ||
-        Desc.Continuity > RTXPTInstanceContinuity::Reset)
+        Desc.Continuity > RTXPTInstanceContinuity::Reset || !IsValidInstanceNearFade(Desc.NearFade))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MaterialCount != Geometry.MaterialSlotCount || Desc.pMaterials == nullptr)
         return RTXPTSceneResult::InvalidArgument;
@@ -723,6 +729,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         pState->Continuity       = Desc.Continuity;
         pState->ViewModel        = Desc.ViewModel;
         pState->MirroredVertices = Desc.MirroredVertices;
+        pState->NearFade         = Desc.NearFade;
 
         // Reserve first, so that nothing below throws once the pending state changes.
         Impl::SceneState& Pending = I.Pending;
@@ -905,6 +912,29 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceMask(RTXPTInstanceHandle Handle, 
         auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Mask                     = Mask;
         I.Pending.Instances[Handle.Slot] = std::move(pState);
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const std::shared_ptr<const RTXPTSceneInstanceState> pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (!IsValidInstanceNearFade(NearFade))
+        return RTXPTSceneResult::InvalidArgument;
+    if (pCurrent->NearFade == NearFade)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->NearFade                 = NearFade;
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        if (pCurrent->Enabled)
+            I.bContentChanged = true;
         return RTXPTSceneResult::Ok;
     });
 }

@@ -308,6 +308,19 @@ struct RTXPTInstanceVertices
     RefCntAutoPtr<IBuffer> pDirections;
 };
 
+// The distances from the camera of a view, in world units, between which an instance fades in: rays pass through its
+// surface nearer than Start, and hit it from End on; between them they hit a share of it that grows linearly, at random
+// per sample as with blended materials. End 0, with Start 0, for an instance that does not fade.
+struct RTXPTInstanceNearFade
+{
+    float Start = 0;
+    float End   = 0;
+
+    bool IsEnabled() const { return End > 0; }
+
+    bool operator==(const RTXPTInstanceNearFade& Other) const { return Start == Other.Start && End == Other.End; }
+};
+
 // One mesh under one transform with all material slots bound. Supply a palette for joint-based skinning or
 // Vertices for external deformation. UserKey identifies the instance in light sampling history and diagnostics.
 // Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the ray's
@@ -330,6 +343,7 @@ struct RTXPTInstanceDesc
     Uint64                     UserKey          = 0;
     bool                       ViewModel        = false;
     bool                       MirroredVertices = false;
+    RTXPTInstanceNearFade      NearFade;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
     RTXPTInstanceVertices   Vertices;
@@ -531,6 +545,7 @@ struct RTXPTSceneInstanceState
     Uint64                                                 UserKey          = 0;
     bool                                                   ViewModel        = false;
     bool                                                   MirroredVertices = false;
+    RTXPTInstanceNearFade                                  NearFade;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
     Uint64                  TransformRevision = 0;
     Uint64                  PoseRevision      = 0;
@@ -601,6 +616,8 @@ public:
     // Changes which views' rays hit the instance (see RTXPTInstanceDesc::Mask). It is not a content change: a view
     // whose visible instances change resets its own history (see RTXPTEmbeddedView::Render).
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
+    // Changes where the instance fades in near the cameras. It is a content change.
+    RTXPTSceneResult SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade);
     // Reset marks a discontinuity; later Continuous updates may use that reset frame as their new baseline.
     RTXPTSceneResult SetInstanceContinuity(RTXPTInstanceHandle Handle, RTXPTInstanceContinuity Continuity);
     RTXPTSceneResult RemoveInstance(RTXPTInstanceHandle Handle);

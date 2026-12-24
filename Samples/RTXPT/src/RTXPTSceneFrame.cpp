@@ -1555,6 +1555,8 @@ struct RTXPTSceneFrameBuilder::Impl
                     Row.Flags |= kSubInstanceFlag_ViewModel;
                 if (pState->MirroredVertices)
                     Row.Flags |= kSubInstanceFlag_MirroredVertices;
+                Row.NearFadeStart = pState->NearFade.Start;
+                Row.NearFadeEnd   = pState->NearFade.End;
                 if (Previous)
                 {
                     Row.Flags |= Geometry.IsDeformable() ? kSubInstanceFlag_PreviousSkinnedSurface : kSubInstanceFlag_PreviousRigidSurface;
@@ -1601,8 +1603,9 @@ struct RTXPTSceneFrameBuilder::Impl
             Instance.pBLAS     = pBLAS;
             Instance.Transform = ToInstanceMatrix(pState->Transform);
             Instance.CustomId  = SubInstanceBase;
-            Instance.Flags     = RAYTRACING_INSTANCE_NONE;
-            Instance.Mask      = pState->Mask;
+            // An instance that fades in filters the candidates of its opaque materials too (Bridge::getNearFadeCoverage).
+            Instance.Flags = pState->NearFade.IsEnabled() ? RAYTRACING_INSTANCE_FORCE_NO_OPAQUE : RAYTRACING_INSTANCE_NONE;
+            Instance.Mask  = pState->Mask;
             TLASInstances.push_back(Instance);
         }
 

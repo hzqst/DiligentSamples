@@ -366,7 +366,8 @@ RWStructuredBuffer<uint4> u_Hits;
     while (identity.Proceed())
         if (identity.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
             Bridge::acceptPrimaryCandidate(identity.CandidateInstanceID() + identity.CandidateGeometryIndex(), identity.CandidatePrimitiveIndex(),
-                                           identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection()))
+                                           identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection(),
+                                           ray.Origin + ray.Direction * identity.CandidateTriangleRayT()))
             identity.CommitNonOpaqueTriangleHit();
     u_Hits[n] = uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
     if (identity.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -595,6 +596,41 @@ RWStructuredBuffer<uint4> u_Hits;
     Constants.ptConsts.cameraInstanceInclusionMask = kRTXPTDefaultInstanceMask;
     Constants.ptConsts.worldInstanceInclusionMask  = kRTXPTDefaultInstanceMask;
     Context->UpdateBuffer(ConstantBuffer, 0, sizeof(Constants), &Constants, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    // Every ray passes through the surfaces nearer to the camera than where they fade in, opaque ones too once their
+    // instance is forced non-opaque, and hits the others as before.
+    constexpr float kHardFadeDistance = 5;
+    const auto      OpaqueSubs        = Subs;
+    for (auto& Sub : Subs)
+        Sub.NearFadeStart = Sub.NearFadeEnd = kHardFadeDistance;
+    for (auto& Instance : Instances)
+    {
+        Instance.Mask = kRTXPTDefaultInstanceMask;
+        Instance.Flags |= RAYTRACING_INSTANCE_FORCE_NO_OPAQUE;
+    }
+    Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->BuildTLAS(BuildTLAS);
+    const auto Faded = TraceAndRead();
+    for (Uint32 N = 0; N < 48; ++N)
+    {
+        // The camera is at the origin. Of the rays that hit, those of rows 0 and 2 start beside it, 4 units apart along X,
+        // and meet the surfaces 1 or 2 units ahead: only the first two are within the fade distance.
+        const Uint32 Row   = N / 8;
+        const bool   bNear = (Row == 0 || Row == 2) && N % 8 < 2;
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+        {
+            const Uint32 ChannelExpected = bNear ? 1u : Result[N * 4 + Channel];
+            if (ChannelExpected != Faded[N * 4 + Channel])
+            {
+                std::cerr << "Faded ray " << N << " channel " << Channel << ": expected " << ChannelExpected << ", got " << Faded[N * 4 + Channel] << '\n';
+                throw std::runtime_error{"Near fade mismatch"};
+            }
+        }
+    }
+    Subs = OpaqueSubs;
+    Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    for (auto& Instance : Instances)
+        Instance.Flags = RAYTRACING_INSTANCE_TRIANGLE_FACING_CULL_DISABLE;
 
     std::array<float4x4, 33>             Transforms;
     std::array<GPUTLAS::InstanceData, 3> GPUInstances;
