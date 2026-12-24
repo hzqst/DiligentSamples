@@ -14,6 +14,7 @@ RaytracingAccelerationStructure     t_SceneBVH;
 ConstantBuffer<SampleConstants>        g_Const;
 ConstantBuffer<SampleMiniConstants>    g_MiniConst;
 StructuredBuffer<SubInstanceData>      t_SubInstanceData;
+StructuredBuffer<CelshadeData>         t_CelshadeData;
 StructuredBuffer<PolymorphicLightInfo> t_Lights;
 StructuredBuffer<PolymorphicLightInfoEx> t_LightsEx;
 StructuredBuffer<LightingControlData>  t_LightingControl;

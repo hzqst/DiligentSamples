@@ -230,7 +230,7 @@ static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContex
 {
     constexpr Uint32 SlotCount = static_cast<Uint32>(RTXPTSamplerSlot::Count);
     // The last index sets the top bit of its byte.
-    Uint32         Expected[SlotCount] = {0x11, 0x22, 0x33, 0x44, 0x55, 0xFF};
+    Uint32         Expected[SlotCount] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xFF};
     MaterialPTData Data{};
     for (Uint32 Slot = 0; Slot < SlotCount; ++Slot)
         SetMaterialSamplerIndex(Data, static_cast<RTXPTSamplerSlot>(Slot), Expected[Slot]);
@@ -238,8 +238,8 @@ static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContex
     constexpr auto Replaced                 = RTXPTSamplerSlot::Transmission;
     Expected[static_cast<Uint32>(Replaced)] = 0xA5;
     SetMaterialSamplerIndex(Data, Replaced, Expected[static_cast<Uint32>(Replaced)]);
-    // The first word holds the first four usages from the low byte up, the second word the last two.
-    Require(0x44332211u == Data.samplerIndices[0] && 0x0000FFA5u == Data.samplerIndices[1], "CPU sampler index packing");
+    // The first word holds the first four usages from the low byte up, the second word the last three.
+    Require(0x44332211u == Data.samplerIndices[0] && 0x00FF66A5u == Data.samplerIndices[1], "CPU sampler index packing");
 
     const std::string                              ShaderRoot = (std::filesystem::absolute(__FILE__).parent_path().parent_path() / "shaders").string();
     RefCntAutoPtr<IShaderSourceInputStreamFactory> Streams;
@@ -249,7 +249,7 @@ static void TestMaterialSamplerIndexPacking(IRenderDevice* Device, IDeviceContex
 StructuredBuffer<MaterialPTData> Materials;
 RWStructuredBuffer<uint>         Output;
 static const uint Usages[SAMPLER_SLOT_COUNT] = {kSamplerBaseColor, kSamplerMetallicRoughness, kSamplerNormal,
-                                                kSamplerEmissive, kSamplerTransmission, kSamplerThickness};
+                                                kSamplerEmissive, kSamplerTransmission, kSamplerThickness, kSamplerCelshadeMask};
 [numthreads(SAMPLER_SLOT_COUNT,1,1)] void main(uint slot : SV_GroupIndex)
 {
     Output[slot] = MaterialSamplerIndex(Materials[0], Usages[slot]);

@@ -102,15 +102,18 @@ struct RTXPTSceneFrame
     // Changes when the emissive triangles were rebuilt with unchanged sources.
     Uint64 EmissiveRevision = 0;
 
-    ITopLevelAS*          pTLAS                       = nullptr;
-    IBuffer*              pVertexBuffer               = nullptr;
-    IBuffer*              pSkinnedVertexBuffer        = nullptr;
-    IBuffer*              pDirectionBuffer            = nullptr;
-    IBuffer*              pIndexBuffer                = nullptr;
-    IBuffer*              pSubInstanceBuffer          = nullptr;
-    IBuffer*              pSubInstanceTransformBuffer = nullptr;
-    IBuffer*              pMaterialBuffer             = nullptr;
-    IDeviceObject* const* ppMaterialTextures          = nullptr;
+    ITopLevelAS* pTLAS                       = nullptr;
+    IBuffer*     pVertexBuffer               = nullptr;
+    IBuffer*     pSkinnedVertexBuffer        = nullptr;
+    IBuffer*     pDirectionBuffer            = nullptr;
+    IBuffer*     pIndexBuffer                = nullptr;
+    IBuffer*     pSubInstanceBuffer          = nullptr;
+    IBuffer*     pSubInstanceTransformBuffer = nullptr;
+    // The cel shading records (RTXPTCelshadeData) that SubInstanceData::CelshadeIndex selects. The first one is that of the
+    // surfaces without cel shading, so the buffer is bound even without cel shaded instances.
+    IBuffer*              pCelshadeBuffer    = nullptr;
+    IBuffer*              pMaterialBuffer    = nullptr;
+    IDeviceObject* const* ppMaterialTextures = nullptr;
     // The size of the bindless table; unused entries hold a placeholder texture.
     Uint32 MaterialTextureCount = 0;
     // The binding of the material sampler table that every ray tracing pass of the frame shares. The signature is

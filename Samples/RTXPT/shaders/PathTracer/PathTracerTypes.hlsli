@@ -141,6 +141,9 @@ namespace PathTracer
         float   emissiveLightPdf;
         // The surface of a view model (kSubInstanceFlagViewModel), whose rays see view models.
         bool    viewModel;
+        // The factor of the light a cel shaded surface reflects, beyond the albedo of its BSDF (see CelshadeSurface); 1
+        // for another surface.
+        float   celshadeGain;
 
         static SurfaceData make(ShadingData shadingData,
                                 ActiveBSDF bsdf,
@@ -153,7 +156,8 @@ namespace PathTracer
                                 uint neeTriangleLightIndex,
                                 uint neeAnalyticLightIndex,
                                 float emissiveLightPdf,
-                                bool viewModel)
+                                bool viewModel,
+                                float celshadeGain)
         {
             SurfaceData ret;
             ret.shadingData           = shadingData;
@@ -168,6 +172,7 @@ namespace PathTracer
             ret.neeAnalyticLightIndex = neeAnalyticLightIndex;
             ret.emissiveLightPdf      = emissiveLightPdf;
             ret.viewModel             = viewModel;
+            ret.celshadeGain          = celshadeGain;
             return ret;
         }
     };

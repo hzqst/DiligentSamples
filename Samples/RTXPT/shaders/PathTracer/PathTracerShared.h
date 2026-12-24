@@ -2,6 +2,7 @@
 #define __PATH_TRACER_SHARED_H__
 
 #include "Lighting/PolymorphicLight.h"
+#include "StudioCelshade.hlsli"
 
 // Mirrors Diligent::kSubInstanceFlag_Indexed in RTXPTAccelerationStructures.hpp.
 static const uint kSubInstanceFlagIndexed                = 0x1u;
@@ -280,7 +281,8 @@ struct SubInstanceData
     // The distances from the camera between which the surface fades in; nearFadeEnd is 0 for one that does not fade.
     float              nearFadeStart;
     float              nearFadeEnd;
-    uint               _padding4;
+    // The entry of t_CelshadeData that cel shades the surface, 0 for one that is not.
+    uint               celshadeIndex;
 };
 
 // Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at
@@ -293,6 +295,24 @@ struct EffectData
     float  blendShift;
     float  emissionScale;
     uint   _padding0;
+};
+
+// The flags of CelshadeData::flags: the surface is a face, or hair. Keep in sync with Diligent::kRTXPTCelshadeFlag_Face
+// and Diligent::kRTXPTCelshadeFlag_Hair in RTXPTCelshadeData.hpp.
+static const uint kCelshadeFlagFace = 0x2u;
+static const uint kCelshadeFlagHair = 0x4u;
+
+// Mirrors Diligent::RTXPTCelshadeData in RTXPTCelshadeData.hpp, in world space: how a surface is cel shaded. Entry 0 of
+// t_CelshadeData is that of the surfaces that are not.
+struct CelshadeData
+{
+    studio_celshade_ubo_t params;
+    float3                lightDirection;
+    uint                  flags;
+    float3                headForward;
+    float                 _padding0;
+    float3                headOrigin;
+    float                 _padding1;
 };
 
 // The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as
@@ -354,7 +374,7 @@ float2 TransformMaterialUV(MaterialUVTransform transform, float2 uv)
 static const uint kMaxNormalScrollLayers       = 4;
 static const uint kNormalScrollLayersPerVector = 2;
 
-// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (384 bytes).
+// Mirrors Diligent::MaterialPTData in RTXPTMaterialData.hpp (416 bytes).
 struct MaterialPTData
 {
     float4 baseColorFactor; // offset 0
@@ -403,10 +423,13 @@ struct MaterialPTData
     MaterialUVTransform transmissionUV;      // offset 272
     MaterialUVTransform thicknessUV;         // offset 304
 
-    uint2 samplerIndices; // offset 336
-    uint2 _padding;
+    uint2 samplerIndices;           // offset 336
+    uint  celshadeMaskTextureIndex; // offset 344
+    float celshadeMaskTextureSlice; // offset 348
 
     float4 normalScrollVelocities[kMaxNormalScrollLayers / kNormalScrollLayersPerVector]; // offset 352
+
+    MaterialUVTransform celshadeMaskUV; // offset 384
 };
 
 // The texture coordinate velocity of the normal map layer at index layer. Mirrors Diligent::GetNormalScrollVelocity in
@@ -424,6 +447,7 @@ static const uint kSamplerNormal            = 2;
 static const uint kSamplerEmissive          = 3;
 static const uint kSamplerTransmission      = 4;
 static const uint kSamplerThickness         = 5;
+static const uint kSamplerCelshadeMask      = 6;
 
 // Keep in sync with SetMaterialSamplerIndex in RTXPTMaterialData.hpp.
 static const uint kMaterialSamplerBits = 8;
@@ -454,6 +478,7 @@ static const uint kMaterialFlagAlphaBlend                  = 0x2000u;
 static const uint kMaterialFlagCullBackFaces               = 0x4000u;
 static const uint kMaterialFlagTwoSidedEmission            = 0x8000u;
 static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
+static const uint kMaterialFlagHasCelshadeMaskTexture      = 0x20000u;
 
 // Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
 // Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.

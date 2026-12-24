@@ -193,6 +193,17 @@ namespace PathTracer
         return EvalLightSamplingMIS(1.0, lightPdf, 1.0, bsdfPdf);
     }
 
+    // EvalBSDFValue for the light of a sample, by whether BSDF rays can hit it too.
+    float4 EvalSampledLightBSDFValue(SurfaceBSDFData bsdfData, float3 wo, DirectLightSample sample)
+    {
+        if (sample.sampleableByBSDF)
+            return EvalBSDFValue(bsdfData, wo, sample.dir);
+
+        float3 diffuse, specular;
+        EvalLightBSDFValueComponents(bsdfData, wo, sample.dir, diffuse, specular);
+        return float4(diffuse + specular, Average(specular));
+    }
+
     DirectLightSample GenerateDirectLightSample(SurfaceBSDFData bsdfData, float3 hitPos, float3 wo,
                                                 uint2 pixelPos, bool coherent, uint candidateSamples, inout SampleGenerator sg)
     {
@@ -255,7 +266,7 @@ namespace PathTracer
             const float bsdfPdf = EvalBSDFPdf(bsdfData, wo, picked.dir);
             const float misWeight  = ComputeLightVsBSDFMISForLightSample(picked, fullSamples, candidateSamples, thisPdf, otherPdf, bsdfPdf);
             const float fadeOut    = ComputeShadowNoLFadeout(picked.dir, faceNormal, shadowNoLFadeout);
-            const float4 bsdfValue = EvalBSDFValue(bsdfData, wo, picked.dir);
+            const float4 bsdfValue = EvalSampledLightBSDFValue(bsdfData, wo, picked);
             // Light records stay in scene units; the radiance of the path is in working units from here on.
             const float3 incidentRadiance = picked.radianceOverPdf * (g_Const.ptConsts.radianceScale * fadeOut * wrsScale * misWeight / float(fullSamples));
             float3 contribution = bsdfValue.rgb * incidentRadiance;
@@ -300,7 +311,7 @@ namespace PathTracer
         if (tryNormalize(-sun.directionRange.xyz, axis))
         {
             float3 diffuse, specular;
-            EvalBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
+            EvalLightBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
             const float  fadeOut    = ComputeShadowNoLFadeout(axis, faceNormal, shadowNoLFadeout);
             const float3 irradiance = max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * max(sun.shaping.w, 0.0);
             directLighting          = pathThroughput * diffuse * irradiance * (g_Const.ptConsts.radianceScale * fadeOut);
@@ -342,7 +353,7 @@ namespace PathTracer
             return float3(0.0, 0.0, 0.0);
 
         float3 diffuse, specular;
-        EvalBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
+        EvalLightBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
         const float  fadeOut          = ComputeShadowNoLFadeout(ls.dir, faceNormal, shadowNoLFadeout);
         const float3 incidentRadiance = ls.radiance * (g_Const.ptConsts.radianceScale * fadeOut / ls.solidAnglePdf);
         const float3 bsdfValue        = sunShadowDenoiser ? specular : diffuse + specular;

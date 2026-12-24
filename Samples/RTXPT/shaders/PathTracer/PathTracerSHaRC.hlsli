@@ -73,7 +73,9 @@ namespace PathTracer
         float voxel = HashGridGetVoxelSize(level, p.hashGridParameters);
         radiance = 0.0.xxx;
         // BUILD already owns the deterministic branch: consuming there would discard radiance in FILL.
-        bool valid = !path.hasFlag(PathFlags::denoisingLayerOnBranch) && rayT > voxel * sqrt(3.0) &&
+        // The cache holds no cel shading, which only the camera and its delta paths see (PathTracerCelshade.hlsli).
+        const bool celshaded = surface.bsdf.standardData.celshadeEdge > 0.0;
+        bool valid = !path.hasFlag(PathFlags::denoisingLayerOnBranch) && !celshaded && rayT > voxel * sqrt(3.0) &&
             path.rayCone.getWidth() > voxel * g_Sharc.TerminateThreshold &&
             (FalcorBSDF::getLobes(surface.bsdf.standardData) & kLobeTypeNonDelta) != 0;
         bool found = valid && SharcGetCachedRadiance(p, hit, radiance, false);

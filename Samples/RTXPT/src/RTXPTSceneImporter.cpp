@@ -128,6 +128,7 @@ RTXPTErrorCode RegisterMaterial(const RTXPTMaterials& Materials, Uint32 Row, RTX
         {kMaterialFlag_HasNormalTexture, &Data.normalTextureIndex},
         {kMaterialFlag_HasTransmissionTexture, &Data.transmissionTextureIndex},
         {kMaterialFlag_HasThicknessTexture, &Data.thicknessTextureIndex},
+        {kMaterialFlag_HasCelshadeMaskTexture, &Data.celshadeMaskTextureIndex},
     };
     for (const auto& Ref : TextureRefs)
     {

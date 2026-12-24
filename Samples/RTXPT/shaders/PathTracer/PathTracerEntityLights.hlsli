@@ -153,7 +153,7 @@ namespace PathTracer
             const float  distance = sqrt(distance2);
             const float3 dir      = toLight / distance;
             float3       diffuse, specular;
-            EvalBSDFValueComponents(surfaceData.bsdf.standardData, shadingData.V, dir, diffuse, specular);
+            EvalLightBSDFValueComponents(surfaceData.bsdf.standardData, shadingData.V, dir, diffuse, specular);
             const float  fadeOut      = ComputeShadowNoLFadeout(dir, shadingData.faceNCorrected, shadingData.shadowNoLFadeout);
             const float3 contribution = (diffuse + specular) * light.color * (K_PI * attenuation * fadeOut);
             if (!any(contribution > 0.0))

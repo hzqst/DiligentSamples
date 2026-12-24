@@ -38,6 +38,7 @@ set(INCLUDE
     src/RTXPTEnvCubeBakeConstants.hpp
     src/RTXPTEnvMapBakerPass.hpp
     src/RTXPTSubInstanceData.hpp
+    src/RTXPTCelshadeData.hpp
     src/RTXPTEffectData.hpp
     src/RTXPTSkinnedGeometry.hpp
     src/RTXPTSceneRuntime.hpp
@@ -133,6 +134,8 @@ set(SHADERS
     shaders/PathTracer/PathTracerEffects.hlsli
     shaders/PathTracer/PathTracerEffectResources.hlsli
     shaders/PathTracer/PathTracerEntityLights.hlsli
+    shaders/PathTracer/PathTracerCelshade.hlsli
+    shaders/PathTracer/StudioCelshade.hlsli
     shaders/PathTracer/PathTracerMiss.rmiss
     shaders/PathTracer/PathTracerVisibilityMiss.rmiss
     shaders/PathTracer/PathTracerClosestHit.rchit

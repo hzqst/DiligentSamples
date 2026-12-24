@@ -31,6 +31,7 @@ enum class RTXPTSamplerSlot : Uint32
     Emissive,
     Transmission,
     Thickness,
+    CelshadeMask,
     Count
 };
 // Keep in sync with MaterialSamplerIndex in PathTracerShared.h.
@@ -100,17 +101,24 @@ struct MaterialPTData
     RTXPTMaterialUVTransform thicknessUV;         // offset 304
 
     Uint32 samplerIndices[kSamplerIndexWords] = {}; // offset 336, assigned by the frame builder
-    Uint32 _padding[2]                        = {};
+    // The mask of a cel shaded surface (RTXPTInstanceDesc::pCelshades): in red, the strength of its highlights; in blue,
+    // how far the normals of a face turn into those of a sphere around the head. A surface without one has no stepped
+    // highlight.
+    Uint32 celshadeMaskTextureIndex = 0;    // offset 344
+    float  celshadeMaskTextureSlice = 0.0f; // offset 348
 
     // The texture coordinate velocity of each normal map layer, in the mesh's texture coordinates per second (before
     // normalUV): layer 2i in .xy and layer 2i + 1 in .zw of vector i.
     float4 normalScrollVelocities[kNormalScrollVelocityVectors] = {}; // offset 352
+
+    RTXPTMaterialUVTransform celshadeMaskUV; // offset 384
 };
 static_assert(offsetof(MaterialPTData, baseColorUV) == 144 && offsetof(MaterialPTData, metallicRoughnessUV) == 176 &&
                   offsetof(MaterialPTData, normalUV) == 208 && offsetof(MaterialPTData, emissiveUV) == 240 &&
                   offsetof(MaterialPTData, transmissionUV) == 272 && offsetof(MaterialPTData, thicknessUV) == 304 &&
                   offsetof(MaterialPTData, samplerIndices) == 336 && offsetof(MaterialPTData, normalScrollVelocities) == 352 &&
-                  sizeof(MaterialPTData) == 384,
+                  offsetof(MaterialPTData, celshadeMaskTextureIndex) == 344 && offsetof(MaterialPTData, celshadeMaskUV) == 384 &&
+                  sizeof(MaterialPTData) == 416,
               "MaterialPTData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(MaterialPTData, baseColorFactor) == 0,
               "MaterialPTData baseColorFactor offset must match PathTracer/PathTracerShared.h");
@@ -209,7 +217,8 @@ constexpr Uint32 kMaterialFlag_AlphaBlend                  = 0x2000u;
 constexpr Uint32 kMaterialFlag_CullBackFaces               = 0x4000u;
 constexpr Uint32 kMaterialFlag_TwoSidedEmission            = 0x8000u;
 // Opt in to factor * texture coverage. Authored texture-only cutouts retain their original cutoff.
-constexpr Uint32 kMaterialFlag_UseBaseColorAlpha = 0x10000u;
+constexpr Uint32 kMaterialFlag_UseBaseColorAlpha      = 0x10000u;
+constexpr Uint32 kMaterialFlag_HasCelshadeMaskTexture = 0x20000u;
 // The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
 constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
 

@@ -3,6 +3,7 @@
 #define ENABLE_HIT_BRIDGE 1
 #include "PathTracer.hlsli"
 #include "BSDFs/MaterialBridge.hlsli"
+#include "PathTracerCelshade.hlsli"
 
 using ActiveRayPayload = PathPayload;
 
@@ -16,6 +17,7 @@ namespace PathTracer
 
     inline SurfaceData LoadCurrentSurfaceData(BuiltInTriangleIntersectionAttributes Attributes,
                                               float coneWidth,
+                                              bool celshadeVisible,
                                               out float3 surfaceEmission)
     {
         const float3 rayDir = WorldRayDirection();
@@ -130,6 +132,18 @@ namespace PathTracer
             worldNormal = -worldNormal;
 
         const float3 view = normalize(-rayDir);
+
+        const bool   celshaded     = celshadeVisible && subInstance.celshadeIndex != 0u;
+        CelshadeData celshade      = (CelshadeData)0;
+        float4       celshadeMask  = 0.0;
+        float3       celshadeNormal = worldNormal;
+        if (celshaded)
+        {
+            celshade       = t_CelshadeData[subInstance.celshadeIndex];
+            celshadeMask   = Bridge::getCelshadeMask(material, texCoord, footprint);
+            celshadeNormal = GetCelshadeNormal(celshade, celshadeMask, worldNormal, worldPos);
+            worldNormal    = NormalizeStudioDirection(celshadeNormal);
+        }
         worldNormal = CorrectShadingNormal(worldNormal, faceNormal, view);
 
         // Reproject the tangent after perturbation. Flipping N changes the sign needed to recover B.
@@ -196,7 +210,7 @@ namespace PathTracer
         DenoisingLayerMaterialState mtl;
         mtl.flags                          = materialFlags;
         mtl.nestedPriority                 = nestedPriority;
-        mtl.activeLobes                    = kLobeTypeAll;
+        mtl.activeLobes                    = celshaded ? kLobeTypeDiffuseReflection : kLobeTypeAll;
         mtl.psdExclude                     = psdExclude;
         mtl.psdBlockMotionVectorsAtSurface = psdBlockMotionVectorsAtSurface;
         mtl.psdDominantDeltaLobeP1         = psdDominantDeltaLobeP1;
@@ -221,6 +235,15 @@ namespace PathTracer
         shadingData.exteriorIoR = lpfloat(1.0);
         shadingData.interiorIoR = lpfloat(ior);
 
+        CelshadeSurface celshadeSurface = CelshadeSurface::none();
+        if (celshaded)
+        {
+            const bool highlighted = (materialFlags & kMaterialFlagHasCelshadeMaskTexture) != 0u;
+            celshadeSurface        = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, view, texCoord.x);
+            baseColor              = celshadeSurface.albedo;
+            metallic               = 0.0;
+        }
+
         ActiveBSDF bsdf;
         bsdf.standardData = MakeStandardBSDFData(worldNormal,
                                                  baseColor,
@@ -236,6 +259,7 @@ namespace PathTracer
                                                  mtl.isPSDExclude(),
                                                  mtl.isPSDBlockMotionVectorsAtSurface(),
                                                  mtl.getPSDDominantDeltaLobeP1());
+        bsdf.standardData.celshadeEdge = celshadeSurface.edge;
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // M2.4 supports rigid, flat reflectors. A smooth/normal-mapped or deformed reflector cannot use
@@ -269,7 +293,8 @@ namespace PathTracer
                                  neeTriangleLightIndex,
                                  0xFFFFFFFFu,
                                  emissiveLightPdf,
-                                 IsViewModelSubInstance(subInstance));
+                                 IsViewModelSubInstance(subInstance),
+                                 celshadeSurface.gain);
     }
 
     inline void HandleHit(inout PathState path,
@@ -281,7 +306,7 @@ namespace PathTracer
         const float  rayTCurrent  = RayTCurrent();
         float3 surfaceEmission;
         // The path is still at the ray origin. UpdatePathTravelled commits this segment once below.
-        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(rayTCurrent), surfaceEmission);
+        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(rayTCurrent), IsCelshadeVisible(path), surfaceEmission);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);
@@ -329,6 +354,8 @@ namespace PathTracer
                                    path.hasFlag(PathFlags::denoisingLayerOnBranch),
                                    ShouldCollectGISecondaryRadiance(path));
         }
+
+        UpdatePathThroughput(path, surfaceData.celshadeGain.xxx);
 
 #if RTXPT_TRACE_EFFECTS
         // The entity lights light the surfaces the camera path reaches through delta lobes alone, beside NEE
