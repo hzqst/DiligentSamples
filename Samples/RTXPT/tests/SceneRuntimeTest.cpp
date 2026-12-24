@@ -588,6 +588,9 @@ static void TestPreparedRigidHistory()
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceContinuity(B, RTXPTInstanceContinuity::Reset), "cancelled reset");
     Runtime.CancelUpdate();
     Require(History.FindPreviousRigid(*Runtime.GetSnapshot()->Instances[0]), "cancelled CPU update cannot invalidate the published correspondence");
+    auto Faded     = *Runtime.GetSnapshot()->Instances[0];
+    Faded.NearFade = {8, 24};
+    Require(!History.FindPreviousRigid(Faded), "another near fade rejects surface history");
     auto OpaqueChanged         = *TrackedAgain->Instances[0];
     OpaqueChanged.Materials[0] = std::make_shared<RTXPTMaterialAsset>(*OpaqueChanged.Materials[0]);
     Require(History.FindPreviousRigid(OpaqueChanged), "opaque material identity alone does not change geometric correspondence");

@@ -310,7 +310,9 @@ struct RTXPTInstanceVertices
 
 // The distances from the camera of a view, in world units, between which an instance fades in: rays pass through its
 // surface nearer than Start, and hit it from End on; between them they hit a share of it that grows linearly, at random
-// per sample as with blended materials. End 0, with Start 0, for an instance that does not fade.
+// per sample as with blended materials. End 0, with Start 0, for an instance that does not fade. The light sampling does
+// not know of the fade: emissive area lights light the scene in full where they fade, so an instance that fades should
+// have none (RTXPTMaterialDesc).
 struct RTXPTInstanceNearFade
 {
     float Start = 0;
