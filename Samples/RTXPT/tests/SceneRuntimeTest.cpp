@@ -637,6 +637,16 @@ static void TestPreparedRigidHistory()
     Posed->front().HeadOrigin     = {1, 2, 3};
     Celshaded.Celshades           = Posed;
     Require(CelshadedHistory.FindPreviousRigid(Celshaded), "a moving light and head of cel shading keep surface history");
+    auto HairPushed                       = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
+    HairPushed->front().ModelID           = 2;
+    HairPushed->front().HairShadowPush    = {0, -1, 0};
+    HairPushed->front().OwnShadowDistance = 1;
+    Celshaded.Celshades                   = HairPushed;
+    Require(CelshadedHistory.FindPreviousRigid(Celshaded), "a moving shadow of the hair keeps surface history");
+    auto HairShadowed = std::make_shared<std::vector<RTXPTCelshadeData>>(*HairPushed);
+    HairShadowed->front().Flags |= kRTXPTCelshadeFlag_HairShadow;
+    Celshaded.Celshades = HairShadowed;
+    Require(!CelshadedHistory.FindPreviousRigid(Celshaded), "turning the shadow of the hair on rejects surface history");
     auto Restyled                     = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOn);
     Restyled->front().Params.Midpoint = 0.5f;
     Celshaded.Celshades               = Restyled;

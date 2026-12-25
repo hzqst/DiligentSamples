@@ -27,17 +27,21 @@ namespace PathTracer
     static const float kEntityLightWindowedMinDistance        = 0.01;
     static const float kEntityLightWindowedMinDistanceSquared = kEntityLightWindowedMinDistance * kEntityLightWindowedMinDistance;
 
-    // Whether a shadow ray from the surface reaches a light distance away in direction dir. It traces inline in every
-    // variant (see Bridge::traceVisibilityRay).
+    // Whether a shadow ray from the surface reaches a light distance away in direction dir, ignoring the occluders nearer
+    // than SurfaceBSDFData::ownShadowDistance. It traces inline in every variant (see Bridge::traceVisibilityRay).
     bool IsEntityLightVisible(const SurfaceData surfaceData, const float3 dir, const float distance, const uint instanceMask)
     {
         const ShadingData shadingData      = surfaceData.shadingData;
         const float3      visibilityNormal = GetLightVisibilityNormal(surfaceData.bsdf.standardData, false);
 
+        const float ownShadowDistance = surfaceData.bsdf.standardData.ownShadowDistance;
+        if (ownShadowDistance > 0.0 && distance <= ownShadowDistance)
+            return true;
+
         RayDesc ray;
         ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, visibilityNormal, dir, shadingData.posErrorScale);
         ray.Direction = dir;
-        ray.TMin      = kVisibilityRayTMin;
+        ray.TMin      = max(kVisibilityRayTMin, ownShadowDistance);
         ray.TMax      = distance;
         return ray.TMax > ray.TMin && Bridge::traceVisibilityRay(ray, instanceMask);
     }

@@ -10,6 +10,10 @@
 // follow the one light direction of its record, whatever lights the scene has, and scale its albedo: the denoisers then
 // see them in the albedo guides, and they keep sharp edges. The lights of the scene give the surface its brightness, those
 // that BSDF rays cannot hit without a gradient (EvalLightBSDFValueComponents).
+//
+// The hair of a model shadows its face by a shape of its own (Bridge::isShadowedByHair), which takes the place of the
+// shadows that the model casts on the face from those lights (SurfaceBSDFData::ownShadowDistance). It needs inline rays;
+// without them, the face keeps the shadows of its model.
 
 #include "PathTracerShared.h"
 
@@ -53,6 +57,31 @@ namespace PathTracer
     bool IsCelshadeFace(const CelshadeData celshade) { return (celshade.flags & kCelshadeFlagFace) != 0u; }
     bool IsCelshadeHair(const CelshadeData celshade) { return (celshade.flags & kCelshadeFlagHair) != 0u; }
 
+    // Whether the hair of its model shadows the surface instead of the model itself.
+    bool HasCelshadeHairShadow(const CelshadeData celshade)
+    {
+#if RTXPT_INLINE_HIT_RAYS
+        return (celshade.flags & kCelshadeFlagHairShadow) != 0u;
+#else
+        return false;
+#endif
+    }
+
+    // Whether the hair of its model shadows the surface at position, which a ray of path, still at its origin, meets
+    // viewDistance away. view is the unit direction back along the ray.
+    bool IsShadowedByCelshadeHair(const CelshadeData celshade, const PathState path, const float3 position, const float3 view, const float viewDistance)
+    {
+#if RTXPT_INLINE_HIT_RAYS
+        if (!HasCelshadeHairShadow(celshade))
+            return false;
+
+        const uint instanceMask = GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+        return Bridge::isShadowedByHair(celshade.modelID, position, celshade.hairShadowPush, view, viewDistance, instanceMask);
+#else
+        return false;
+#endif
+    }
+
     // The normal by which a surface at position is cel shaded, not normalized: that of a face turned by its mask.
     float3 GetCelshadeNormal(const CelshadeData celshade, const float4 mask, const float3 normal, const float3 position)
     {
@@ -60,14 +89,16 @@ namespace PathTracer
     }
 
     // The surface of baseColor with the normal of GetCelshadeNormal, seen from the unit direction view. steppedHighlight
-    // tells whether it has the stepped highlight, and strandU is the texture coordinate across strands of hair.
+    // tells whether it has the stepped highlight, strandU is the texture coordinate across strands of hair, and
+    // shadowedByHair is that of IsShadowedByCelshadeHair.
     CelshadeSurface ShadeCelshadeSurface(const CelshadeData celshade,
                                          const float4       mask,
                                          const bool         steppedHighlight,
                                          const float3       baseColor,
                                          const float3       normal,
                                          const float3       view,
-                                         const float        strandU)
+                                         const float        strandU,
+                                         const bool         shadowedByHair)
     {
         const bool isFace = IsCelshadeFace(celshade);
         const bool isHair = IsCelshadeHair(celshade);
@@ -81,7 +112,10 @@ namespace PathTracer
             adjustedLight;
 
         const float  NdotL = dot(-studioNormal, bandLight);
-        const float3 tint  = GetStudioCelshadeTint(celshade.params, GetStudioCelshadeBand(celshade.params, NdotL));
+        float        band  = GetStudioCelshadeBand(celshade.params, NdotL);
+        if (HasCelshadeHairShadow(celshade))
+            band = GetStudioHairShadowBand(band, shadowedByHair);
+        const float3 tint = GetStudioCelshadeTint(celshade.params, band);
 
         float3 highlights = float3(0.0, 0.0, 0.0);
         if (steppedHighlight)

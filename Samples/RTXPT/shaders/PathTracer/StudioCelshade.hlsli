@@ -43,6 +43,10 @@ static const float STUDIO_FLAT_SHADE_FACTOR = 0.8;
 //The least cosine GetStudioCelshadeLightEdge gives, for parameters without softness.
 static const float STUDIO_CELSHADE_MIN_EDGE = 0.001;
 
+//The least the lit side of the terminator is on a face that hair shadows: the shadow of the hair, which is the shadow side
+//in full, stays distinct from that of the terminator.
+static const float STUDIO_HAIR_SHADOW_LIT_BAND = 0.5;
+
 //The exponent of the weight that turns the light of a face towards the direction the head looks, raised from how far that
 //direction points up or down: near 0 for a level head, 1 for one looking straight up or down.
 static const float STUDIO_FACE_COSINE_POWER = 10.0;
@@ -67,11 +71,17 @@ float3 NormalizeStudioDirection(float3 direction)
     return lengthSquared > 0.0 ? direction * rsqrt(lengthSquared) : float3(0.0, 0.0, 0.0);
 }
 
-//lightDirection flattened towards the horizon by the model's adjustment, that of faces with bFace.
+//How much of its height above the horizon the light of the model keeps by the model's adjustment, that of faces with bFace.
+float GetStudioCelshadeLightHeight(studio_celshade_ubo_t params, bool bFace)
+{
+    return bFace ? params.r_celshade_lightdir_adjust.y : params.r_celshade_lightdir_adjust.x;
+}
+
+//lightDirection flattened towards the horizon by GetStudioCelshadeLightHeight.
 float3 GetStudioCelshadeLightDirection(studio_celshade_ubo_t params, float3 lightDirection, bool bFace)
 {
     float3 adjusted = lightDirection;
-    adjusted.z *= bFace ? params.r_celshade_lightdir_adjust.y : params.r_celshade_lightdir_adjust.x;
+    adjusted.z *= GetStudioCelshadeLightHeight(params, bFace);
 
     return NormalizeStudioDirection(adjusted);
 }
@@ -101,6 +111,12 @@ float GetStudioCelshadeBand(studio_celshade_ubo_t params, float NdotL)
         params.r_celshade_midpoint - params.r_celshade_softness,
         params.r_celshade_midpoint + params.r_celshade_softness,
         NdotL);
+}
+
+//The band of a face that hair shadows, whose GetStudioCelshadeBand is band.
+float GetStudioHairShadowBand(float band, bool bShadowed)
+{
+    return bShadowed ? 0.0 : lerp(STUDIO_HAIR_SHADOW_LIT_BAND, 1.0, band);
 }
 
 //The cosine of incidence from which on a cel shaded surface takes a light of the scene in full: over as wide a range as
