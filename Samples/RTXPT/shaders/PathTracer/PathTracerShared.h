@@ -527,6 +527,11 @@ bool HasTwoSidedEmission(uint materialFlags)
     return (materialFlags & kMaterialFlagTwoSidedEmission) != 0u;
 }
 
+bool HasDisplayReferredEmission(uint materialFlags)
+{
+    return (materialFlags & kMaterialFlagDisplayReferredEmission) != 0u;
+}
+
 // The directed triangle light of one side of an emissive primitive, relative to the first emissive triangle of its
 // sub-instance. A two-sided emitter has its front light first and its back light next; a one-sided emitter has only
 // the front light.

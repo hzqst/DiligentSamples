@@ -10,27 +10,27 @@
 
 namespace PathTracer
 {
-    // The largest value of the half precision targets that hold the radiance: the layers in working units, and the HDR of the
-    // view in scene units.
-    static const float kMaxHalfRadiance = 65504.0;
+    // The brightest channel of the emission that the viewer sees. The targets that hold it are half precision, up to 65504:
+    // this leaves room for the light the surface reflects.
+    static const float kMaxVisibleEmission = 60000.0;
 
     // What path sees of emission, in working units, of a surface with materialFlags: that of a display-referred material
-    // without the exposure that tone mapping applies to the view later. A color beyond the targets keeps its hue.
+    // over the exposure that tone mapping applies to the view later. The limit of its brightest channel keeps the hue.
     float3 GetVisibleEmission(const PathState path, const uint materialFlags, const float3 emission)
     {
 #if RTXPT_SHARC_TRAIN
         return emission;
 #else
-        const bool displayReferred = (materialFlags & kMaterialFlagDisplayReferredEmission) != 0u;
-        if (!displayReferred || !path.isDeltaOnlyPath() || g_Const.ptConsts.displayExposure <= 0.0)
+        if (!HasDisplayReferredEmission(materialFlags) || !path.isDeltaOnlyPath() || g_Const.ptConsts.displayExposure <= 0.0)
             return emission;
 
         const float exposure = g_Const.ptConsts.displayExposure * t_DisplayExposure.Load(int3(0, 0, 0));
-        const float peak     = max(emission.r, max(emission.g, emission.b)) * max(1.0, 1.0 / g_Const.ptConsts.radianceScale);
-        if (!(exposure > 0.0) || !(peak > 0.0))
+        // The layers hold working units and the HDR of the view scene units: the limit applies to the larger of both.
+        const float brightest = max(emission.r, max(emission.g, emission.b)) * max(1.0, 1.0 / g_Const.ptConsts.radianceScale);
+        if (exposure <= 0.0 || brightest <= 0.0)
             return emission;
 
-        return emission * min(1.0 / exposure, kMaxHalfRadiance / peak);
+        return emission * min(1.0 / exposure, kMaxVisibleEmission / brightest);
 #endif
     }
 }
