@@ -698,7 +698,7 @@ static bool IsValidCelshade(const RTXPTCelshadeData& Celshade)
 
     const bool bFiniteParams = std::all_of(Values.begin(), Values.end(), [](float Value) { return IsFinite(Value); });
     return bFiniteParams && IsFinite(Celshade.LightDirection) && IsFinite(Celshade.HeadForward) && IsFinite(Celshade.HeadOrigin) &&
-        IsFinite(Celshade.HairShadowPush) && IsFinite(Celshade.OwnShadowDistance);
+        IsFinite(Celshade.HairShadowPush) && IsFinite(Celshade.OwnShadowDistance) && IsFinite(Celshade.FaceMixDistance);
 }
 
 // Whether the Count records at pCelshades cel shade an instance of Geometry: a valid one per material slot, or none.
