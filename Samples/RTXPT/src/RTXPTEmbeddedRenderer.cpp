@@ -291,6 +291,7 @@ struct RTXPTEmbeddedView::Impl
     float4                   PreviousBackgroundColor{};
     double                   PreviousTime{};
     float                    PreviousDisplayExposure{};
+    bool                     PreviousAutoExposure{};
     RTXPTPackedInitialMedia  PreviousInitialMedia{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
@@ -805,12 +806,16 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
     //normal map resident, on any change of the time the shaders read, in single precision. The host additionally resets
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading follows the
-    //display exposure, so a change of the manual one restarts it as well. An adapting auto exposure, which only the GPU
-    //knows, does not: the frames it changed the look of fade out as the accumulation goes on.
-    const bool NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
+    //display exposure, so a change of the manual one or of the exposure mode restarts it as well. An adapting auto
+    //exposure, which only the GPU knows, does not: the frames it changed the look of fade out as the accumulation goes on.
+    const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
+    const RTXPTSunConstants Sun                = MakeRTXPTSunConstants(*Frame.pLights);
+    //Whether the display exposure shows in the traced radiance: in that of cel shading in the sun, by inline rays.
+    const bool ExposureShows = Frame.HasCelshading && Sun.Enabled != 0u && IsRTXPTEffectsSupported(R.Device);
     //The factor of the exposure that the CPU knows: all of a manual one, none of an auto one (GetUsedExposure).
-    const float DisplayExposure        = bAuto ? 1.0f : Display.Exposure;
-    const bool  DisplayExposureChanged = Frame.HasCelshading && DisplayExposure != R.PreviousDisplayExposure;
+    const float KnownExposure          = bAuto ? 1.0f : Display.Exposure;
+    const float DisplayExposure        = ExposureShows ? KnownExposure : 0.0f;
+    const bool  DisplayExposureChanged = DisplayExposure != R.PreviousDisplayExposure || (ExposureShows && bAuto != R.PreviousAutoExposure);
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged || InitialMediumChanged ||
@@ -845,7 +850,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.entityLightOwnerInclusionMask    = InstanceMasks.EntityLightOwner;
     PT.displayExposure                  = DisplayExposure;
     Constants.envMap                    = S.Environment.GetConstants();
-    Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
+    Constants.sun                       = Sun;
     Constants.backgroundColor           = FrameBackgroundColor;
     Constants.initialMediumCount        = InitialMedia.Count;
     std::memcpy(Constants.initialMediumSlots, InitialMedia.Slots, sizeof(InitialMedia.Slots));
@@ -938,6 +943,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     R.EffectMask                 = EffectMask;
     R.EffectRevision             = EffectRevision;
     R.PreviousDisplayExposure    = DisplayExposure;
+    R.PreviousAutoExposure       = bAuto;
     R.History.LightFeedbackReset = FeedbackReset;
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();

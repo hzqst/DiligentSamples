@@ -76,7 +76,7 @@ bool IsLocalLightVisible(float3 origin, float3 lightPosition)
     ray.TMin      = 0.0;
     ray.TMax      = distance - kLocalShadowLightRadius;
 
-    return Bridge::traceHardShadowRay(ray, g_LocalShadow.instanceMask);
+    return Bridge::traceHardShadowRay(ray, g_LocalShadow.instanceMask, false);
 }
 
 [numthreads(LOCAL_SHADOW_THREADS_PER_DIM, LOCAL_SHADOW_THREADS_PER_DIM, 1)]

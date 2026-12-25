@@ -100,16 +100,23 @@ namespace Bridge
         return getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) >= 1.0;
     }
 
-    // Whether no occluder is on ray, by the hard shadows without noise of acceptOpaqueOccluder. It needs inline rays.
-    bool traceHardShadowRay(RayDesc ray, uint instanceMask)
+    // Whether no occluder is on ray, by the hard shadows without noise of acceptOpaqueOccluder. With ignoreFaded, surfaces
+    // that the near fade hides entirely cast none, as those of the visibility rays. It needs inline rays.
+    bool traceHardShadowRay(RayDesc ray, uint instanceMask, bool ignoreFaded)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
         rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
         {
-            if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                acceptOpaqueOccluder(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                     rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+            if (rayQuery.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+                continue;
+
+            const uint   subInstanceIndex = rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex();
+            const float3 worldPosition    = ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT();
+            if (ignoreFaded && getNearFadeCoverage(t_SubInstanceData[subInstanceIndex], worldPosition) <= 0.0)
+                continue;
+
+            if (acceptOpaqueOccluder(subInstanceIndex, rayQuery.CandidatePrimitiveIndex(), rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
         return rayQuery.CommittedStatus() == COMMITTED_NOTHING;

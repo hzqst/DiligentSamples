@@ -121,7 +121,7 @@ namespace PathTracer
         ray.Direction = toSun;
         ray.TMin      = HasCelshadeHairShadow(celshade) ? max(kVisibilityRayTMin, celshade.ownShadowDistance) : kVisibilityRayTMin;
         ray.TMax      = kVisibilityRayTMax;
-        return Bridge::traceHardShadowRay(ray, instanceMask) ? exposed : 0.0;
+        return Bridge::traceHardShadowRay(ray, instanceMask, true) ? exposed : 0.0;
 #else
         return 0.0;
 #endif
