@@ -243,6 +243,7 @@ namespace Bridge
         uint     subInstanceIndex;
         uint     triangleIndex;
         float2   barycentrics;
+        float    distance;
         float3x3 objectToWorld;
     };
 
@@ -274,6 +275,7 @@ namespace Bridge
         hit.subInstanceIndex = rayQuery.CommittedInstanceID() + rayQuery.CommittedGeometryIndex();
         hit.triangleIndex    = rayQuery.CommittedPrimitiveIndex();
         hit.barycentrics     = rayQuery.CommittedTriangleBarycentrics();
+        hit.distance         = rayQuery.CommittedRayT();
         hit.objectToWorld    = (float3x3)rayQuery.CommittedObjectToWorld3x4();
         return true;
     }

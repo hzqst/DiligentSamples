@@ -91,9 +91,9 @@ namespace PathTracer
     }
 
     // The base color of a surface at position, which a ray of path in the direction rayDir meets, with that of the face of
-    // its model that shows through it: baseColor for all but hair with such a face behind it. coneWidth is the width of the
-    // ray cone at position.
-    float3 MixHairWithFace(const CelshadeData celshade, const PathState path, const float3 baseColor, const float3 position, const float3 rayDir, const float coneWidth)
+    // its model that shows through it: baseColor for all but hair with such a face behind it. path is still at the origin of
+    // the ray, hitDistance before position.
+    float3 MixHairWithFace(const CelshadeData celshade, const PathState path, const float3 baseColor, const float3 position, const float3 rayDir, const float hitDistance)
     {
 #if RTXPT_INLINE_HIT_RAYS
         const uint hairFlags = kCelshadeFlagHair | kCelshadeFlagHairFaceMix;
@@ -110,7 +110,7 @@ namespace PathTracer
         GeometryVertexData    v0, v1, v2;
         Bridge::getTriangleVertices(subInstance, hit.triangleIndex, v0, v1, v2);
 
-        const MaterialTextureFootprint coneFootprint = ComputeMaterialFootprint(coneWidth,
+        const MaterialTextureFootprint coneFootprint = ComputeMaterialFootprint(path.rayCone.widthAt(hitDistance + hit.distance),
                                                                                 rayDir,
                                                                                 mul(hit.objectToWorld, v1.position - v0.position),
                                                                                 mul(hit.objectToWorld, v2.position - v0.position),
