@@ -135,6 +135,7 @@ set(SHADERS
     shaders/PathTracer/PathTracerEffectResources.hlsli
     shaders/PathTracer/PathTracerEntityLights.hlsli
     shaders/PathTracer/PathTracerCelshade.hlsli
+    shaders/PathTracer/PathTracerEmission.hlsli
     shaders/PathTracer/StudioCelshade.hlsli
     shaders/PathTracer/PathTracerMiss.rmiss
     shaders/PathTracer/PathTracerVisibilityMiss.rmiss

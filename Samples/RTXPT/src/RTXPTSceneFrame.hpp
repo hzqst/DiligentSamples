@@ -147,6 +147,8 @@ struct RTXPTSceneFrame
     // Whether a surface of the frame is cel shaded: its look then depends on the display exposure
     // (PathTracerConstants::displayExposure).
     bool HasCelshading = false;
+    // Whether a resident material has kMaterialFlag_DisplayReferredEmission, whose look depends on the display exposure too.
+    bool HasDisplayReferredEmission = false;
 };
 
 // Whether the effects of a scene (RTXPTSceneEffectDesc) show on Device: their rays trace inline, from the ray

@@ -4,6 +4,7 @@
 #include "PathTracer.hlsli"
 #include "BSDFs/MaterialBridge.hlsli"
 #include "PathTracerCelshade.hlsli"
+#include "PathTracerEmission.hlsli"
 
 using ActiveRayPayload = PathPayload;
 
@@ -165,9 +166,10 @@ namespace PathTracer
         shadowNoLFadeout                = Bridge::loadShadowNoLFadeout(materialID);
         // RTXPT-fork single-sided emissives: only front-facing hits emit (PathTracerBridgeDonut.hlsli), keeping the
         // BSDF-hit emission consistent with the one-sided NEE TriangleLight. A two-sided emitter has a directed light
-        // per side, so both faces emit. In working units, as NEE.
+        // per side, so both faces emit. In working units, as NEE, but for what the viewer sees of a display-referred one.
         const bool emits = frontFacing || HasTwoSidedEmission(material.flags);
-        surfaceEmission = emits ? Bridge::getEmission(material, texCoord, footprint) * g_Const.ptConsts.radianceScale : float3(0.0, 0.0, 0.0);
+        if (emits)
+            surfaceEmission = GetVisibleEmission(path, material.flags, Bridge::getEmission(material, texCoord, footprint) * g_Const.ptConsts.radianceScale);
         // Only the sides NEE can sample carry an emissive light pdf, keeping BSDF/NEE MIS consistent.
         if (!UseApproximateLightMIS() && emits && (material.flags & kMaterialFlagEmissiveAreaLight) != 0u)
         {
