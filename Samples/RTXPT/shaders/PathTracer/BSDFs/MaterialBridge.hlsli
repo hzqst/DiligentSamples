@@ -92,18 +92,18 @@ namespace Bridge
 
     static const float3 kNeutralTangentNormal = float3(0.0, 0.0, 1.0);
 
-    // The encoded normal map texel at uv, before unpacking.
-    float3 sampleEncodedNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
+    // The encoded normal map texel at uv moved by transform, before unpacking.
+    float3 sampleEncodedNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint, MaterialUVTransform transform)
     {
         return sampleMaterialTexture(material.normalTextureIndex, MaterialSamplerIndex(material, kSamplerNormal),
-                material.normalTextureSlice, uv, footprint, material.normalUV).xyz;
+                material.normalTextureSlice, uv, footprint, transform).xyz;
     }
 
     // Tangent-space normal unpacked to [-1, 1] with NormalScale applied to xy. Returns (0,0,1) when there is no
     // normal map, which the caller treats as "no perturbation". A normal map with scrolling layers unpacks the average
-    // of one sample per layer, each at uv moved by the layer's velocity times time, in seconds; one without samples it
-    // once, at rest.
-    float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint, float time)
+    // of one sample per layer, each at uv moved by the layer's velocity times sceneTime (see GetScrollOffset); one without
+    // samples it once, at rest.
+    float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint, float2 sceneTime)
     {
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
             return kNeutralTangentNormal;
@@ -113,8 +113,16 @@ namespace Bridge
         float3     encoded     = 0.0;
         for (uint layer = 0u; layer < sampleCount; ++layer)
         {
-            const float2 offset = layerCount == 0u ? float2(0.0, 0.0) : NormalScrollVelocity(material, layer) * time;
-            encoded += sampleEncodedNormal(material, uv + offset, footprint);
+            MaterialUVTransform transform = material.normalUV;
+            if (layerCount != 0u)
+            {
+                // Only whole repeats of the transformed coordinates may be left out, so the layer moves after the transform.
+                const float2 velocity = TransformMaterialGradient(material.normalUV, NormalScrollVelocity(material, layer));
+                const float2 offset   = GetScrollOffset(velocity, sceneTime);
+                transform.U.z += offset.x;
+                transform.V.z += offset.y;
+            }
+            encoded += sampleEncodedNormal(material, uv, footprint, transform);
         }
         float3 n = encoded / float(sampleCount) * 2.0 - 1.0;
         // Opposing normals can cancel in a mip. Both 127 and 128 encode zero within half

@@ -172,7 +172,7 @@ struct SampleConstants
 {
     float4x4             viewProj;
     float4x4             viewProjInv;
-    float4               cameraPositionAndTime;
+    float4               cameraPositionAndTimeRest; // w: the scene time that sceneTimePeriods leaves, in seconds.
     float4               viewportSizeAndFrameIndex;
     PathTracerViewData   view;
     PathTracerViewData   previousView;
@@ -192,7 +192,9 @@ struct SampleConstants
     // the end of the host's struct.
     uint2 initialMediumSlots;
     uint  initialMediumCount;
-    uint  _padding;
+
+    // The whole periods of kSceneTimePeriod seconds in the scene time.
+    float sceneTimePeriods;
 };
 
 struct SampleMiniConstants
@@ -450,6 +452,17 @@ float2 NormalScrollVelocity(MaterialPTData material, uint layer)
 {
     const float4 velocities = material.normalScrollVelocities[layer / kNormalScrollLayersPerVector];
     return layer % kNormalScrollLayersPerVector == 0u ? velocities.xy : velocities.zw;
+}
+
+// The scene time is split into whole periods of this many seconds and the rest: keep in sync with
+// kRTXPTSceneTimePeriod in RTXPTFrameConstants.hpp. A power of two, by which a velocity scales exactly.
+static const float kSceneTimePeriod = 256.0;
+
+// How far a texture scrolls at velocity, in repeats per second, in sceneTime (x: whole periods, y: the rest in seconds),
+// but for whole repeats, which would take the precision of the texture coordinates once a scene has run for hours.
+float2 GetScrollOffset(float2 velocity, float2 sceneTime)
+{
+    return frac(frac(velocity * kSceneTimePeriod) * sceneTime.x) + velocity * sceneTime.y;
 }
 
 // Keep the byte order in sync with RTXPTSamplerSlot in RTXPTMaterialData.hpp.

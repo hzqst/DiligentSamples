@@ -805,12 +805,13 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
     //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
-    //normal map resident, on any change of the time the shaders read, in single precision. The host additionally resets
+    //normal map resident, on any change of the time the shaders read (RTXPTSceneTime). The host additionally resets
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading and
     //display-referred emission follow the display exposure, so a change of the manual one, of the exposure mode or of the
     //compensation and limits of the auto one restarts it as well. An adapting auto exposure, which only the GPU knows, does not: the frames it changed the look of fade out as
     //the accumulation goes on.
-    const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
+    const RTXPTSceneTime    SceneTime          = SplitRTXPTSceneTime(Time);
+    const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && SceneTime != SplitRTXPTSceneTime(R.PreviousTime);
     const RTXPTSunConstants Sun                = MakeRTXPTSunConstants(*Frame.pLights);
     //Whether the traced radiance depends on the display exposure: through cel shading in the sun, which takes inline rays, or
     //through display-referred emission.
@@ -835,7 +836,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.camera                    = FrameCamera;
     Constants.viewProj                  = View.MatWorldToClip;
     Constants.viewProjInv               = View.MatClipToWorldNoOffset;
-    Constants.cameraPositionAndTime     = float4{Camera.PosW, float(Time)};
+    Constants.cameraPositionAndTimeRest = float4{Camera.PosW, SceneTime.Rest};
+    Constants.sceneTimePeriods          = SceneTime.Periods;
     Constants.viewportSizeAndFrameIndex = float4{float(R.Width), float(R.Height), 1.0f / R.Width, float(R.FrameIndex)};
     auto& PT                            = Constants.ptConsts;
     PT.imageWidth                       = R.Width;
