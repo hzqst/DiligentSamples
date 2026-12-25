@@ -87,7 +87,7 @@ constexpr const char* kDynamicResourceNames[] = {
     "u_SubSamplingPixelList", "cbSharc", "u_SharcHash", "u_SharcAccumulation", "u_SharcResolved", "u_SharcPathState",
     "u_Output", "u_ScreenMotionVectors", "u_OutputColor", "u_Depth", "u_MotionVectors", "u_Throughput", "u_SpecularHitT",
     "u_StableRadiance", "u_DenoisingLayersHeader", "u_DenoisingLayersBuffer", "u_SunDirectLighting", "u_SunHitDistance",
-    "u_EffectRadiance"};
+    "u_EffectRadiance", "t_DisplayExposure"};
 
 // None of these buffers is USAGE_DYNAMIC, so they need no dynamic offsets, whose Vulkan descriptors are limited.
 constexpr const char* kNoDynamicBufferNames[] = {
@@ -167,6 +167,7 @@ void RTXPTRayTracingPass::Reset()
     }
     m_MiniConstantsCB.Release();
     m_FrameConstants.Release();
+    m_UnitExposure.Release();
     m_IndexBufferView.Release();
     m_IndexBuffer.Release();
     m_MaterialSamplerSignature.Release();
@@ -266,6 +267,25 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
     if (!m_MiniConstantsCB)
     {
         DEV_ERROR("Failed to create RTXPT SampleMiniConstants buffer");
+        return false;
+    }
+
+    TextureDesc ExposureDesc;
+    ExposureDesc.Name                 = "RTXPT unit exposure";
+    ExposureDesc.Type                 = RESOURCE_DIM_TEX_2D;
+    ExposureDesc.Width                = 1;
+    ExposureDesc.Height               = 1;
+    ExposureDesc.Format               = TEX_FORMAT_R32_FLOAT;
+    ExposureDesc.Usage                = USAGE_IMMUTABLE;
+    ExposureDesc.BindFlags            = BIND_SHADER_RESOURCE;
+    ExposureDesc.ImmediateContextMask = kRTXPTImmediateContextMask;
+    const float       UnitExposure    = 1.0f;
+    TextureSubResData UnitExposureTexel{&UnitExposure, sizeof(UnitExposure)};
+    TextureData       UnitExposureData{&UnitExposureTexel, 1};
+    pDevice->CreateTexture(ExposureDesc, &UnitExposureData, &m_UnitExposure);
+    if (!m_UnitExposure)
+    {
+        DEV_ERROR("Failed to create RTXPT unit exposure texture");
         return false;
     }
 
@@ -862,6 +882,9 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
     const bool SunDirectLightingBound = SetDynamicForStages("u_SunDirectLighting", DispatchInfo.pSunDirectLightingUAV, false);
     const bool SunHitDistanceBound    = SetDynamicForStages("u_SunHitDistance", DispatchInfo.pSunHitDistanceUAV, false);
     const bool EffectRadianceBound    = SetDynamicForStages("u_EffectRadiance", DispatchInfo.pEffectRadianceUAV, EffectRadianceRequired);
+    // Declared by the variants whose surfaces show cel shading alone.
+    ITextureView* const pDisplayExposure     = DispatchInfo.pDisplayExposureSRV ? DispatchInfo.pDisplayExposureSRV : m_UnitExposure->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    const bool          DisplayExposureBound = SetDynamicForStages("t_DisplayExposure", pDisplayExposure, false);
 
     if (!OutputBound ||
         !DepthBound ||
@@ -873,7 +896,8 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
         !DenoisingLayersBufferBound ||
         !SunDirectLightingBound ||
         !SunHitDistanceBound ||
-        !EffectRadianceBound)
+        !EffectRadianceBound ||
+        !DisplayExposureBound)
     {
         return false;
     }

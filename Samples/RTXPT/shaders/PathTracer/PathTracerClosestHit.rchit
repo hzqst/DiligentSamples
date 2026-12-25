@@ -238,10 +238,11 @@ namespace PathTracer
         CelshadeSurface celshadeSurface = CelshadeSurface::none();
         if (celshaded)
         {
-            const bool highlighted = (materialFlags & kMaterialFlagHasCelshadeMaskTexture) != 0u;
-            const bool shadowed    = IsShadowedByCelshadeHair(celshade, path, worldPos, view, RayTCurrent());
-            celshadeSurface        = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, view, texCoord.x, shadowed);
-            baseColor              = celshadeSurface.albedo;
+            const bool highlighted  = (materialFlags & kMaterialFlagHasCelshadeMaskTexture) != 0u;
+            const bool shadowed     = IsShadowedByCelshadeHair(celshade, path, worldPos, view, RayTCurrent());
+            const uint instanceMask = GetInstanceMask(IsViewModelSubInstance(subInstance));
+            celshadeSurface         = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, shadingData, texCoord.x, shadowed, instanceMask);
+            baseColor               = celshadeSurface.albedo;
             // All of the light is reflected diffusely.
             metallic                  = 0.0;
             transmissionFactor        = 0.0;

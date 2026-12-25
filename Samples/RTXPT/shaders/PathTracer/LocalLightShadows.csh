@@ -76,16 +76,7 @@ bool IsLocalLightVisible(float3 origin, float3 lightPosition)
     ray.TMin      = 0.0;
     ray.TMax      = distance - kLocalShadowLightRadius;
 
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
-    rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_LocalShadow.instanceMask, ray);
-    while (rayQuery.Proceed())
-    {
-        if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            Bridge::acceptOpaqueOccluder(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                         rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
-            rayQuery.CommitNonOpaqueTriangleHit();
-    }
-    return rayQuery.CommittedStatus() == COMMITTED_NOTHING;
+    return Bridge::traceHardShadowRay(ray, g_LocalShadow.instanceMask, false);
 }
 
 [numthreads(LOCAL_SHADOW_THREADS_PER_DIM, LOCAL_SHADOW_THREADS_PER_DIM, 1)]

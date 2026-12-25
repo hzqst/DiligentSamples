@@ -168,7 +168,7 @@ struct PathTracerConstants
     Uint32 entityLightInclusionMask      = 0; // The entity lights that light the view's surfaces (RTXPTViewInstanceMasks::Effects).
     Uint32 entityLightCount              = 0;
     Uint32 entityLightOwnerInclusionMask = 0; // RTXPTViewInstanceMasks::EntityLightOwner.
-    Uint32 _padding1                     = 0;
+    float  displayExposure               = 0; // The exposure tone mapping applies, but for RTXPTRayTracingDispatch::pDisplayExposureSRV.
 };
 static_assert(sizeof(PathTracerConstants) == 416, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, sampleBaseIndex) == 8, "PathTracerConstants sampleBaseIndex offset must match PathTracer/PathTracerShared.h");
@@ -186,6 +186,7 @@ static_assert(offsetof(PathTracerConstants, camera) == 176, "PathTracerConstants
 static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConstants prevCamera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, entityLightInclusionMask) == 400, "PathTracerConstants entityLightInclusionMask offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, entityLightOwnerInclusionMask) == 408, "PathTracerConstants entityLightOwnerInclusionMask offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, displayExposure) == 412, "PathTracerConstants displayExposure offset must match PathTracer/PathTracerShared.h");
 
 struct RTXPTEnvMapConstants
 {

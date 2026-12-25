@@ -144,6 +144,9 @@ struct RTXPTSceneFrame
     // Whether a resident material has a scrolling normal map (HasScrollingNormalMap), so that its surfaces change
     // with the frame time.
     bool HasScrollingNormalMaps = false;
+    // Whether a surface of the frame is cel shaded: its look then depends on the display exposure
+    // (PathTracerConstants::displayExposure).
+    bool HasCelshading = false;
 };
 
 // Whether the effects of a scene (RTXPTSceneEffectDesc) show on Device: their rays trace inline, from the ray

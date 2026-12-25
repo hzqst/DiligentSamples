@@ -1753,6 +1753,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.pSubInstanceBuffer          = SubInstances.Buffer;
         Frame.pSubInstanceTransformBuffer = SubInstanceTransforms.Buffer;
         Frame.pCelshadeBuffer             = CelshadeRecords.Buffer;
+        Frame.HasCelshading               = CelshadeRows.size() > kRTXPTNoCelshadeIndex + 1;
         Frame.pMaterialBuffer             = MaterialBuffer;
         Frame.ppMaterialTextures          = TextureTable.data();
         Frame.MaterialTextureCount        = static_cast<Uint32>(TextureTable.size());

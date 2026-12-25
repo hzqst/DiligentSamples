@@ -29,6 +29,23 @@ static const uint kBSDFLobeDeltaTransmission    = kLobeTypeDeltaTransmission;
 static const uint kBSDFLobeDelta                = kLobeTypeDelta;
 static const uint kBSDFLobeTransmission         = kLobeTypeTransmission;
 
+// The direction by which a cel shaded surface faces the sun, which is in the unit direction toSun: flattened to sunHeight of
+// its height above the horizon, as the light of its terminator (GetStudioCelshadeLightDirection), so that a high sun leaves
+// no hard shade under a chin.
+float3 GetCelshadeSunDirection(float3 toSun, float sunHeight)
+{
+    const float3 flattened     = float3(toSun.x, toSun.y * sunHeight, toSun.z);
+    const float  lengthSquared = dot(flattened, flattened);
+    return lengthSquared > 0.0 ? flattened * rsqrt(lengthSquared) : toSun;
+}
+
+// The share of its irradiance that a cel shaded surface with normal and edge (SurfaceBSDFData::celshadeNormal,
+// SurfaceBSDFData::celshadeEdge) takes of a light in direction wi, whatever its angle.
+float GetCelshadeLightShare(float3 normal, float edge, float3 wi)
+{
+    return STUDIO_FLAT_SHADE_FACTOR * smoothstep(0.0, edge, dot(normal, wi));
+}
+
 // Shading inputs resolved into the form the lobes consume.
 // The adapter keeps Diligent surface metadata outside the packed material. Directions,
 // lobe evaluation, GGX alpha and PDFs retain their full-precision types.
@@ -58,22 +75,16 @@ struct SurfaceBSDFData
 
     bool IsCelshaded() { return celshadeEdge > 0.0; }
 
-    // The direction by which the surface faces the sun, which is in the unit direction toSun: a cel shaded one flattens it,
-    // as the light of its terminator (GetStudioCelshadeLightDirection), so that a high sun leaves no hard shade under a chin.
+    // The direction by which the surface faces the sun, which is in the unit direction toSun.
     float3 GetSunFacingDirection(float3 toSun)
     {
-        if (!IsCelshaded())
-            return toSun;
-
-        const float3 flattened     = float3(toSun.x, toSun.y * celshadeSunHeight, toSun.z);
-        const float  lengthSquared = dot(flattened, flattened);
-        return lengthSquared > 0.0 ? flattened * rsqrt(lengthSquared) : toSun;
+        return IsCelshaded() ? GetCelshadeSunDirection(toSun, celshadeSunHeight) : toSun;
     }
 
     // The share of its irradiance that a cel shaded surface takes of a light in direction wi, whatever its angle.
-    float GetCelshadeLightShare(float3 wi)
+    float GetLightShare(float3 wi)
     {
-        return STUDIO_FLAT_SHADE_FACTOR * smoothstep(0.0, celshadeEdge, dot(celshadeNormal, wi));
+        return GetCelshadeLightShare(celshadeNormal, celshadeEdge, wi);
     }
 
     lpfloat3 Diffuse() { return material.Diffuse(); }
@@ -1079,7 +1090,7 @@ void EvalLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi
 {
     if (bsdfData.IsCelshaded())
     {
-        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetCelshadeLightShare(wi));
+        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetLightShare(wi));
         specular = float3(0.0, 0.0, 0.0);
         return;
     }

@@ -154,6 +154,12 @@ namespace PathTracer
         return UnpackAnalyticLight(light);
     }
 
+    // The irradiance that the whole disk of sun gives a surface facing it, in scene units.
+    float3 GetSunIrradiance(AnalyticLightData sun)
+    {
+        return max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * max(sun.shaping.w, 0.0);
+    }
+
     // Whether a ray leaving the scene sees the sun disk: rays from the camera, from a delta scatter or from a vertex
     // that did not sample the sun (no NEE, or past the NEE bounces of Reference), because NEE gives the sunlight of
     // the other scatters. BUILD follows camera and delta rays alone.
@@ -329,8 +335,7 @@ namespace PathTracer
             float3 diffuse, specular;
             EvalSunBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
             const float  fadeOut    = ComputeShadowNoLFadeout(axis, faceNormal, shadowNoLFadeout);
-            const float3 irradiance = max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * max(sun.shaping.w, 0.0);
-            directLighting          = pathThroughput * diffuse * irradiance * (g_Const.ptConsts.radianceScale * fadeOut);
+            directLighting          = pathThroughput * diffuse * GetSunIrradiance(sun) * (g_Const.ptConsts.radianceScale * fadeOut);
         }
 
         u_SunDirectLighting[pixelPos] = float4(min(directLighting, kSunShadowMissDistance), 0.0);
