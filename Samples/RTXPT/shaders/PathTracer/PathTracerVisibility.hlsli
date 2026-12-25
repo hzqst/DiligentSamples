@@ -166,8 +166,9 @@ namespace Bridge
     }
 
     // Whether a candidate is cel shaded hair of the model modelID (CelshadeData::modelID). The answer is the same for every
-    // sample, so that the shadow of the hair has no noise: blended hair counts wherever it shows at all.
-    bool isHairOfModel(uint modelID, uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    // sample, so that the shadow of the hair has no noise: blended hair, and hair that
+    // fades in near the camera, counts wherever it shows at all.
+    bool isHairOfModel(uint modelID, uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         if (subInstance.celshadeIndex == kNoCelshadeIndex)
@@ -175,6 +176,8 @@ namespace Bridge
 
         const bool isHair = (t_CelshadeData[subInstance.celshadeIndex].flags & kCelshadeFlagHair) != 0u;
         if (!isHair || t_CelshadeData[subInstance.celshadeIndex].modelID != modelID)
+            return false;
+        if (getNearFadeCoverage(subInstance, worldPosition) <= 0.0)
             return false;
 
         const MaterialPTData material = getMaterial(subInstance.MaterialID);
@@ -189,7 +192,8 @@ namespace Bridge
 
     // Whether the hair of the model modelID, moved by push, hides position from a viewer viewDistance away in the unit
     // direction view: whether the hair is where a ray that is moved back by push passes. That ray runs from the viewer to
-    // the surface, as those that show the hair do, so that it meets the same sides of the hair.
+    // the surface, as those that show the hair do, so that it meets the same sides of the hair. The viewer is where that ray
+    // starts: past a dielectric boundary it rejected, hair before the boundary casts no shadow.
     bool isShadowedByHair(uint modelID, float3 position, float3 push, float3 view, float viewDistance, uint instanceMask)
     {
         RayDesc ray;
@@ -204,7 +208,8 @@ namespace Bridge
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
                 isHairOfModel(modelID, rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
+                              ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
         return rayQuery.CommittedStatus() != COMMITTED_NOTHING;

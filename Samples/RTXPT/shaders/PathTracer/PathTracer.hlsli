@@ -351,9 +351,10 @@ namespace PathTracer
         if (!ls.valid || ls.solidAnglePdf <= 0.0)
             return float3(0.0, 0.0, 0.0);
 
-        // The ray leaves the side of the surface that the sun lights.
-        const float3 facingDirection  = bsdfData.GetSunFacingDirection(ls.dir);
-        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, GetLightVisibilityNormal(bsdfData, false), facingDirection, posErrorScale);
+        // A cel shaded surface may face the sun by its flattened direction or by turned normals where its triangle does not:
+        // the ray leaves the side of the triangle it goes to, so that it does not meet the triangle itself.
+        const float3 visibilityNormal = bsdfData.IsCelshaded() ? faceNormal : bsdfData.N;
+        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, ls.dir, posErrorScale);
         bool visible;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
         if (sunShadowDenoiser)
