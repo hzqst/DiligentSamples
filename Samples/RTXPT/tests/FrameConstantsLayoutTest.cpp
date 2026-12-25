@@ -62,7 +62,7 @@ struct ExpectedMember
 static constexpr ExpectedMember s_Members[] = {
     {"viewProj", offsetof(SampleConstants, viewProj)},
     {"viewProjInv", offsetof(SampleConstants, viewProjInv)},
-    {"cameraPositionAndTime", offsetof(SampleConstants, cameraPositionAndTime)},
+    {"cameraPositionAndTimeRest", offsetof(SampleConstants, cameraPositionAndTimeRest)},
     {"viewportSizeAndFrameIndex", offsetof(SampleConstants, viewportSizeAndFrameIndex)},
     {"view", offsetof(SampleConstants, view)},
     {"previousView", offsetof(SampleConstants, previousView)},
@@ -73,7 +73,7 @@ static constexpr ExpectedMember s_Members[] = {
     {"backgroundColor", offsetof(SampleConstants, backgroundColor)},
     {"initialMediumSlots", offsetof(SampleConstants, initialMediumSlots), kRTXPTInitialMediumCapacity},
     {"initialMediumCount", offsetof(SampleConstants, initialMediumCount), 1},
-    {"_padding", offsetof(SampleConstants, _padding)},
+    {"sceneTimePeriods", offsetof(SampleConstants, sceneTimePeriods)},
 };
 
 // Whether the shader declares Member as a uint (Components 1) or a uintN vector, not an array.

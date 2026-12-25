@@ -558,7 +558,7 @@ Raygen locals become camelCase:
 | `PathTracerConstants` | `Padding1` / `Padding2` | `_padding0` / `exposureScale` |
 | `SampleConstants` | `ViewProj` | `viewProj` |
 | `SampleConstants` | `ViewProjInv` | `viewProjInv` |
-| `SampleConstants` | `CameraPosition_Time` | `cameraPositionAndTime` |
+| `SampleConstants` | `CameraPosition_Time` | `cameraPositionAndTimeRest`, `sceneTimePeriods` |
 | `SampleConstants` | `ViewportSize_FrameIdx` | `viewportSizeAndFrameIndex` |
 | `SampleConstants` | `PathTracer` | `ptConsts` |
 | `RTXPTMaterialHitPayload` | `WorldPos` | `worldPos` |

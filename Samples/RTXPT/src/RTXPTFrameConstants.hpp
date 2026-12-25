@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 
 #include "BasicMath.hpp"
@@ -229,11 +230,36 @@ constexpr Uint32 kRTXPTMaterialIDBits        = 28;
 constexpr Uint32 kRTXPTMaterialIDMask        = (1u << kRTXPTMaterialIDBits) - 1;
 constexpr Uint32 kRTXPTNestedPriorityMax     = 15; // (1u << 4) - 1; authored priority 14 and above pack to this.
 
+// The period the scene time is split by for the shaders, in seconds: keep in sync with kSceneTimePeriod in
+// PathTracer/PathTracerShared.h.
+constexpr double kRTXPTSceneTimePeriod = 256.0;
+
+// The scene time as the shaders read it, exact to a fraction of a millisecond however long the scene has run.
+struct RTXPTSceneTime
+{
+    float Periods = 0; // Whole periods of kRTXPTSceneTimePeriod.
+    float Rest    = 0; // In seconds.
+
+    bool operator==(const RTXPTSceneTime& Other) const { return Periods == Other.Periods && Rest == Other.Rest; }
+    bool operator!=(const RTXPTSceneTime& Other) const { return !(*this == Other); }
+};
+
+// Splits Time, in seconds, into whole periods of kRTXPTSceneTimePeriod and the rest.
+inline RTXPTSceneTime SplitRTXPTSceneTime(double Time)
+{
+    const double Periods = std::floor(Time / kRTXPTSceneTimePeriod);
+
+    RTXPTSceneTime SceneTime;
+    SceneTime.Periods = static_cast<float>(Periods);
+    SceneTime.Rest    = static_cast<float>(Time - Periods * kRTXPTSceneTimePeriod);
+    return SceneTime;
+}
+
 struct SampleConstants
 {
     float4x4             viewProj                  = float4x4::Identity();
     float4x4             viewProjInv               = float4x4::Identity();
-    float4               cameraPositionAndTime     = float4{0, 0, 0, 0};
+    float4               cameraPositionAndTimeRest = float4{0, 0, 0, 0}; // w: RTXPTSceneTime::Rest.
     float4               viewportSizeAndFrameIndex = float4{0, 0, 0, 0};
     PathTracerViewData   view                      = {};
     PathTracerViewData   previousView              = {};
@@ -251,11 +277,13 @@ struct SampleConstants
     // a 16-byte boundary and not match this packed array.
     Uint32 initialMediumSlots[kRTXPTInitialMediumCapacity] = {};
     Uint32 initialMediumCount                              = 0;
-    Uint32 _padding                                        = 0;
+
+    // RTXPTSceneTime::Periods.
+    float sceneTimePeriods = 0;
 };
 // These check the host side only; tests/FrameConstantsLayoutTest.cpp compares the compiled shader's layout with it.
 static_assert(sizeof(SampleConstants) == 1632, "SampleConstants layout must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, cameraPositionAndTime) == 128, "SampleConstants cameraPositionAndTime offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, cameraPositionAndTimeRest) == 128, "SampleConstants cameraPositionAndTimeRest offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, view) == 160, "SampleConstants view offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, previousView) == 528, "SampleConstants previousView offset must match PathTracer/PathTracerShared.h");
@@ -266,6 +294,7 @@ static_assert(offsetof(SampleConstants, sun) == 1552, "SampleConstants sun offse
 static_assert(offsetof(SampleConstants, backgroundColor) == 1600, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, initialMediumSlots) == 1616, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, initialMediumCount) == 1624, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, sceneTimePeriods) == 1628, "SampleConstants sceneTimePeriods offset must match PathTracer/PathTracerShared.h");
 static_assert(sizeof(SampleConstants::initialMediumSlots) == sizeof(uint2), "SampleConstants initialMediumSlots must match the uint2 of PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants

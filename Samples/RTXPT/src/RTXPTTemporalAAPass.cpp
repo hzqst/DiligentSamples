@@ -84,7 +84,7 @@ HLSL::CameraAttribs MakeCameraAttribs(const SampleConstants&      Constants,
     Attribs.mViewInv       = View.MatWorldToView.Inverse();
     Attribs.mProjInv       = JitteredProj.Inverse();
     Attribs.mViewProjInv   = ViewProj.Inverse();
-    Attribs.f4ExtraData[0] = Constants.cameraPositionAndTime;
+    Attribs.f4ExtraData[0] = Constants.cameraPositionAndTimeRest;
     return Attribs;
 }
 

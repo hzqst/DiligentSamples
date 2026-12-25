@@ -1334,9 +1334,13 @@ void RTXPTSample::UpdateFrameConstants(double CurrTime)
     const PathTracerCameraData PreviousCamera = m_HasPreviousFrameConstants ? m_PreviousFrameCamera : CurrentCamera;
     const PathTracerViewData   PreviousView   = m_HasPreviousFrameConstants ? m_PreviousFrameView : CurrentView;
 
+    const RTXPTSceneTime SceneTime = SplitRTXPTSceneTime(CurrTime);
+
+    m_LastFrameTime                                = CurrTime;
     m_LastFrameConstants.viewProj                  = ViewProj;
     m_LastFrameConstants.viewProjInv               = ViewProj.Inverse();
-    m_LastFrameConstants.cameraPositionAndTime     = float4{CameraPosition.x, CameraPosition.y, CameraPosition.z, static_cast<float>(CurrTime)};
+    m_LastFrameConstants.cameraPositionAndTimeRest = float4{CameraPosition.x, CameraPosition.y, CameraPosition.z, SceneTime.Rest};
+    m_LastFrameConstants.sceneTimePeriods          = SceneTime.Periods;
     m_LastFrameConstants.viewportSizeAndFrameIndex = float4{Width, Height, Width > 0.0f ? 1.0f / Width : 0.0f, static_cast<float>(m_FrameIndex)};
     m_LastFrameConstants.view                      = CurrentView;
     m_LastFrameConstants.previousView              = PreviousView;
@@ -2523,7 +2527,7 @@ bool RTXPTSample::RunEmbeddedView()
     const RTXPTViewSize  Render     = m_EmbeddedView->GetRenderSize();
     const auto           Camera     = MakePathTracerCameraData(m_Camera, Render.Width, Render.Height, Desc.Width, Desc.Height, 1, 0, {});
     const auto           View       = MakePathTracerViewData(m_Camera.GetViewMatrix(), m_Camera.GetProjMatrix(), Render.Width, Render.Height, {});
-    const RTXPTErrorCode RenderCode = m_EmbeddedView->Render(Camera, View, m_LastFrameConstants.cameraPositionAndTime.w, m_LastFrameConstants.ptConsts.resetAccumulation != 0);
+    const RTXPTErrorCode RenderCode = m_EmbeddedView->Render(Camera, View, m_LastFrameTime, m_LastFrameConstants.ptConsts.resetAccumulation != 0);
     if (RenderCode != RTXPTErrorCode::Ok)
     {
         LOG_ERROR_MESSAGE("Embedded view: ", GetRTXPTErrorCodeString(RenderCode));

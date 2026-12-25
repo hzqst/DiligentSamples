@@ -55,7 +55,7 @@ public:
         Metadata["reset_accumulation"] = Constants.ptConsts.resetAccumulation;
         Metadata["render_size"]        = {Targets.GetRenderWidth(), Targets.GetRenderHeight()};
         Metadata["display_size"]       = {Targets.GetDisplayWidth(), Targets.GetDisplayHeight()};
-        Metadata["camera_position"]    = {Constants.cameraPositionAndTime.x, Constants.cameraPositionAndTime.y, Constants.cameraPositionAndTime.z};
+        Metadata["camera_position"]    = {Constants.cameraPositionAndTimeRest.x, Constants.cameraPositionAndTimeRest.y, Constants.cameraPositionAndTimeRest.z};
         Metadata["world_to_clip"]      = nlohmann::json::array();
         for (Uint32 Row = 0; Row < 4; ++Row)
             for (Uint32 Column = 0; Column < 4; ++Column)

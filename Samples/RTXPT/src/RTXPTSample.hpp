@@ -283,6 +283,7 @@ private:
     FirstPersonCamera                  m_Camera;
     RefCntAutoPtr<IBuffer>             m_FrameConstantsCB;
     SampleConstants                    m_LastFrameConstants;
+    double                             m_LastFrameTime = 0; // The scene time of m_LastFrameConstants, in seconds.
     RTXPTReferenceUIState              m_ReferenceUI;
     RTXPTRealtimeSettings              m_RealtimeUI;
     RTXPTRealtimeResetFlags            m_RealtimeResetPending = RTXPT_REALTIME_RESET_REALTIME_CACHES |
