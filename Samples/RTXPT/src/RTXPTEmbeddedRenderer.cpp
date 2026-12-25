@@ -290,6 +290,7 @@ struct RTXPTEmbeddedView::Impl
     PathTracerViewData       PreviousView{};
     float4                   PreviousBackgroundColor{};
     double                   PreviousTime{};
+    float                    PreviousDisplayExposure{};
     RTXPTPackedInitialMedia  PreviousInitialMedia{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
@@ -803,13 +804,18 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
     //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
     //normal map resident, on any change of the time the shaders read, in single precision. The host additionally resets
-    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history.
+    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading follows the
+    //display exposure, so a change of the manual one restarts it as well. An adapting auto exposure, which only the GPU
+    //knows, does not: the frames it changed the look of fade out as the accumulation goes on.
     const bool NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
+    //The factor of the exposure that the CPU knows: all of a manual one, none of an auto one (GetUsedExposure).
+    const float DisplayExposure        = bAuto ? 1.0f : Display.Exposure;
+    const bool  DisplayExposureChanged = Frame.HasCelshading && DisplayExposure != R.PreviousDisplayExposure;
     if (R.Mode == RTXPTViewMode::Reference)
         ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged || InitialMediumChanged ||
             Frame.Snapshot->ContentRevision != R.ContentRevision || EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
-            NormalMapsScrolled;
+            NormalMapsScrolled || DisplayExposureChanged;
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
     Constants.view                      = FrameView;
@@ -837,6 +843,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.entityLightInclusionMask         = EffectMask & Frame.EntityLightMask;
     PT.entityLightCount                 = Frame.EntityLightCount;
     PT.entityLightOwnerInclusionMask    = InstanceMasks.EntityLightOwner;
+    PT.displayExposure                  = DisplayExposure;
     Constants.envMap                    = S.Environment.GetConstants();
     Constants.sun                       = MakeRTXPTSunConstants(*Frame.pLights);
     Constants.backgroundColor           = FrameBackgroundColor;
@@ -906,6 +913,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Trace.pMotionVectorsUAV = R.Motion->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS);
     Trace.Width             = R.Width;
     Trace.Height            = R.Height;
+    if (FrameAutoExposure)
+        Trace.pDisplayExposureSRV = FrameAutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     R.LightsBaker.UpdateFrame(View.MatWorldToClip, Camera.PosW);
     if (!R.LightsBaker.PrepareLightBuffers(R.Context) ||
         !R.LightsBaker.UpdateEnd(R.Context, R.Depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), R.Motion->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)) ||
@@ -928,6 +937,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
     R.EffectMask                 = EffectMask;
     R.EffectRevision             = EffectRevision;
+    R.PreviousDisplayExposure    = DisplayExposure;
     R.History.LightFeedbackReset = FeedbackReset;
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();

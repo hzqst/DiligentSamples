@@ -15,6 +15,8 @@ ConstantBuffer<SampleConstants>        g_Const;
 ConstantBuffer<SampleMiniConstants>    g_MiniConst;
 StructuredBuffer<SubInstanceData>      t_SubInstanceData;
 StructuredBuffer<CelshadeData>         t_CelshadeData;
+// The factor of ptConsts.displayExposure that auto exposure resolves on the GPU for the frame, 1 without it.
+Texture2D<float>                       t_DisplayExposure;
 StructuredBuffer<PolymorphicLightInfo> t_Lights;
 StructuredBuffer<PolymorphicLightInfoEx> t_LightsEx;
 StructuredBuffer<LightingControlData>  t_LightingControl;

@@ -128,7 +128,9 @@ struct PathTracerConstants
     // The TLAS instance mask of the shadow rays of the entity lights whose owner casts no shadows, leaving any surface
     // but a view model (RTXPTViewInstanceMasks::EntityLightOwner), 0 for none.
     uint entityLightOwnerInclusionMask;
-    uint _padding1;
+    // The exposure tone mapping applies to the view, but for the factor t_DisplayExposure; 0 leaves the shadow side of cel
+    // shading as it is (see PathTracerCelshade.hlsli). Per scene unit, not in working units.
+    float displayExposure;
 
     uint GetActiveDenoisingLayerCount()
     {

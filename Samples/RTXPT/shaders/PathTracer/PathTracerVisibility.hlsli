@@ -82,7 +82,7 @@ namespace Bridge
         return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true);
     }
 
-    // The candidate filter of the hard shadows of a rasterized view: the visibility rays', but the same for every sample,
+    // The candidate filter of traceHardShadowRay: the visibility rays', but the same for every sample,
     // so that the shadows have no noise. Blended materials, whose coverage the others take at random, cast none; surfaces
     // that fade in near the camera cast theirs whole.
     bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
@@ -98,6 +98,21 @@ namespace Bridge
             return false;
 
         return getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) >= 1.0;
+    }
+
+    // Whether no occluder is on ray, by the hard shadows without noise of acceptOpaqueOccluder. It needs inline rays.
+    bool traceHardShadowRay(RayDesc ray, uint instanceMask)
+    {
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
+        while (rayQuery.Proceed())
+        {
+            if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                acceptOpaqueOccluder(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                     rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                rayQuery.CommitNonOpaqueTriangleHit();
+        }
+        return rayQuery.CommittedStatus() == COMMITTED_NOTHING;
     }
 
 #if USE_DX_HIT_OBJECT_EXTENSION

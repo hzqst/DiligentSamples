@@ -14,6 +14,11 @@
 // The hair of a model shadows its face by a shape of its own (Bridge::isShadowedByHair), which takes the place of the
 // shadows that the model casts on the face from those lights (SurfaceBSDFData::ownShadowDistance). It needs inline rays;
 // without them, the face keeps the shadows of its model.
+//
+// The shadow side is deeper where the display shows the surface bright (GetStudioDisplayShadowColor). The light of the
+// surface is not known when its albedo is made, so its brightness is that of the sunlight on it alone, by a shadow ray to
+// the center of the sun, which has no noise. Other lights, and what tints the surface behind glass, do not count. This
+// needs inline rays as well.
 
 #include "PathTracerShared.h"
 
@@ -88,23 +93,58 @@ namespace PathTracer
         return IsCelshadeFace(celshade) ? GetStudioFaceNormal(normal, position, celshade.headOrigin, mask.b) : normal;
     }
 
-    // The surface of baseColor with the normal of GetCelshadeNormal, seen from the unit direction view. steppedHighlight
-    // tells whether it has the stepped highlight, strandU is the texture coordinate across strands of hair, and
-    // shadowedByHair is that of IsShadowedByCelshadeHair.
+    // The luminance, after the exposure of the view, of the sunlight that the lit side of the surface of baseColor at
+    // shadingData reflects, 0 in the shadow of the sun. normal is that of GetCelshadeNormal, and instanceMask that of the
+    // rays leaving the surface.
+    float GetExposedSunLuminance(const CelshadeData celshade, const ShadingData shadingData, const float3 baseColor, const float3 normal, const uint instanceMask)
+    {
+#if RTXPT_INLINE_HIT_RAYS
+        if (Bridge::getSun().Enabled == 0u || g_Const.ptConsts.displayExposure <= 0.0)
+            return 0.0;
+
+        const AnalyticLightData sun = LoadSunLight();
+        float3                  toSun;
+        if (!tryNormalize(-sun.directionRange.xyz, toSun))
+            return 0.0;
+
+        const float  sunHeight = GetStudioCelshadeLightHeight(celshade.params, IsCelshadeFace(celshade));
+        const float  share     = GetCelshadeLightShare(normal, GetStudioCelshadeLightEdge(celshade.params), GetCelshadeSunDirection(toSun, sunHeight));
+        const float  fadeOut   = ComputeShadowNoLFadeout(toSun, shadingData.faceNCorrected, shadingData.shadowNoLFadeout);
+        const float3 radiance  = baseColor * GetSunIrradiance(sun) * (K_1_PI * share * fadeOut);
+        const float  exposed   = luminance(radiance) * g_Const.ptConsts.displayExposure * t_DisplayExposure.Load(int3(0, 0, 0));
+        if (!(exposed > 0.0))
+            return 0.0;
+
+        // As the shadow ray of SampleSunNEE.
+        RayDesc ray;
+        ray.Origin    = MakeVisibilityOrigin(shadingData.posW, shadingData.faceNCorrected, shadingData.faceNCorrected, toSun, shadingData.posErrorScale);
+        ray.Direction = toSun;
+        ray.TMin      = HasCelshadeHairShadow(celshade) ? max(kVisibilityRayTMin, celshade.ownShadowDistance) : kVisibilityRayTMin;
+        ray.TMax      = kVisibilityRayTMax;
+        return Bridge::traceHardShadowRay(ray, instanceMask) ? exposed : 0.0;
+#else
+        return 0.0;
+#endif
+    }
+
+    // The surface of baseColor at shadingData with the normal of GetCelshadeNormal. steppedHighlight tells whether it has
+    // the stepped highlight, strandU is the texture coordinate across strands of hair, shadowedByHair is that of
+    // IsShadowedByCelshadeHair, and instanceMask that of the rays leaving the surface.
     CelshadeSurface ShadeCelshadeSurface(const CelshadeData celshade,
                                          const float4       mask,
                                          const bool         steppedHighlight,
                                          const float3       baseColor,
                                          const float3       normal,
-                                         const float3       view,
+                                         const ShadingData  shadingData,
                                          const float        strandU,
-                                         const bool         shadowedByHair)
+                                         const bool         shadowedByHair,
+                                         const uint         instanceMask)
     {
         const bool isFace = IsCelshadeFace(celshade);
         const bool isHair = IsCelshadeHair(celshade);
 
         const float3 studioNormal   = WorldToStudioDirection(normal);
-        const float3 toView         = WorldToStudioDirection(view);
+        const float3 toView         = WorldToStudioDirection(shadingData.V);
         const float3 lightDirection = WorldToStudioDirection(celshade.lightDirection);
         const float3 adjustedLight  = GetStudioCelshadeLightDirection(celshade.params, lightDirection, isFace);
         const float3 bandLight      = isFace ?
@@ -115,7 +155,15 @@ namespace PathTracer
         float        band  = GetStudioCelshadeBand(celshade.params, NdotL);
         if (HasCelshadeHairShadow(celshade))
             band = GetStudioHairShadowBand(band, shadowedByHair);
-        const float3 tint = GetStudioCelshadeTint(celshade.params, band);
+
+        // The lit side has no use for the shadow color.
+        studio_celshade_ubo_t displayParams = celshade.params;
+        if (band < 1.0)
+        {
+            const float exposed                       = GetExposedSunLuminance(celshade, shadingData, baseColor, normal, instanceMask);
+            displayParams.r_celshade_shadow_color.xyz = GetStudioDisplayShadowColor(celshade.params.r_celshade_shadow_color.xyz, exposed);
+        }
+        const float3 tint = GetStudioCelshadeTint(displayParams, band);
 
         float3 highlights = float3(0.0, 0.0, 0.0);
         if (steppedHighlight)

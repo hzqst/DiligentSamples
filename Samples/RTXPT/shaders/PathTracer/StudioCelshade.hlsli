@@ -47,6 +47,19 @@ static const float STUDIO_CELSHADE_MIN_EDGE = 0.001;
 //in full, stays distinct from that of the terminator.
 static const float STUDIO_HAIR_SHADOW_LIT_BAND = 0.5;
 
+//How much deeper the shadow side of cel shading is where the display shows it bright (see GetStudioDisplayShadowColor): the
+//exponent of the shadow color grows by up to this. Calibrated on de_piranesi, where the shadow of hair in the sun then
+//stands out about as much as in Legacy.
+static const float STUDIO_BRIGHT_SHADOW_DEPTH = 1.9;
+
+//The most the exponent of a shadow color grows by, times -log of the color: with more, a dark shadow side would get darker
+//as the light on it gets brighter.
+static const float STUDIO_MAX_SHADOW_LOG_DEPTH = 4.0;
+
+//The least shadow color and the least -log of one that bound that growth.
+static const float STUDIO_MIN_SHADOW_COLOR     = 1e-6;
+static const float STUDIO_MIN_SHADOW_LOG_COLOR = 1e-3;
+
 //The exponent of the weight that turns the light of a face towards the direction the head looks, raised from how far that
 //direction points up or down: near 0 for a level head, 1 for one looking straight up or down.
 static const float STUDIO_FACE_COSINE_POWER = 10.0;
@@ -130,6 +143,19 @@ float GetStudioCelshadeLightEdge(studio_celshade_ubo_t params)
 float3 GetStudioCelshadeTint(studio_celshade_ubo_t params, float band)
 {
     return lerp(params.r_celshade_shadow_color.xyz, float3(1.0, 1.0, 1.0), band);
+}
+
+//The shadow color of a cel shaded surface whose lit side has the luminance exposed after the exposure of its view:
+//shadowColor, deepened as exposed gets bright. Tone mapping compresses bright colors, which would leave hardly any contrast
+//between the sides. A dark surface keeps shadowColor.
+float3 GetStudioDisplayShadowColor(float3 shadowColor, float exposed)
+{
+    float brightness = 1.0 - 1.0 / (1.0 + exposed); //Stays finite when exposed does not.
+
+    float3 logColor = max(-log(max(shadowColor, STUDIO_MIN_SHADOW_COLOR)), STUDIO_MIN_SHADOW_LOG_COLOR);
+    float3 depth    = min(STUDIO_BRIGHT_SHADOW_DEPTH, STUDIO_MAX_SHADOW_LOG_DEPTH / logColor);
+
+    return pow(max(shadowColor, 0.0), 1.0 + depth * brightness);
 }
 
 //The strength of a rim light, 0 to 1. lambert is the cosine between the surface and the light of the rim; rim is 0 where

@@ -283,6 +283,7 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
     Dispatch.pSunDirectLightingUAV     = m_Targets.GetSunDirectLightingUAV();
     Dispatch.pSunHitDistanceUAV        = m_Targets.GetSunHitDistanceUAV();
     Dispatch.pEffectRadianceUAV        = m_EffectRadiance ? m_EffectRadiance->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS) : nullptr;
+    Dispatch.pDisplayExposureSRV       = AutoExposure ? AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
     {
         RTXPTGpuProfiler::Scope Timing{Profiler, Context, RTXPTGpuProfiler::Stage::Build};
         if (!Lights.PrepareLightBuffers(Context) || !Rays.Dispatch(Context, RTXPTPathTraceVariant::BuildDenoisingLayers, Dispatch))

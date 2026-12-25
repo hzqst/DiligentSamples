@@ -88,6 +88,9 @@ struct RTXPTRayTracingDispatch
     // ptConsts.effectInclusionMask or ptConsts.entityLightInclusionMask is not zero; required by that variant of a pass
     // compiled with effects.
     ITextureView* pEffectRadianceUAV = nullptr;
+    // The factor of ptConsts.displayExposure that only the GPU knows (1x1 R32F): RTXPTAutoExposure::GetUsedExposure of the
+    // frame. Null for 1.
+    ITextureView* pDisplayExposureSRV = nullptr;
 };
 
 // How the pass compiles its pipelines. The scene, lighting and environment resources are bound later with Bind.
@@ -244,6 +247,7 @@ private:
     std::array<VariantState, static_cast<size_t>(RTXPTPathTraceVariant::Count)> m_Variants;
     RefCntAutoPtr<IBuffer>                                                      m_MiniConstantsCB;
     RefCntAutoPtr<IBuffer>                                                      m_FrameConstants;
+    RefCntAutoPtr<ITexture>                                                     m_UnitExposure; // A texel of 1, for a dispatch without pDisplayExposureSRV.
     RefCntAutoPtr<IBufferView>                                                  m_IndexBufferView;
     RefCntAutoPtr<IBuffer>                                                      m_IndexBuffer;
     RefCntAutoPtr<IPipelineResourceSignature>                                   m_MaterialSamplerSignature;
