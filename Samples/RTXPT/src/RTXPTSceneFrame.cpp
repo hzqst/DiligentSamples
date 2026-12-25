@@ -615,6 +615,15 @@ struct RTXPTSceneFrameBuilder::Impl
         return std::any_of(Materials.begin(), Materials.end(), IsScrolling);
     }
 
+    // Whether a resident material shows its emission whatever the display exposure is.
+    bool HasResidentDisplayReferredEmission() const
+    {
+        const auto IsDisplayReferred = [this](const auto& Entry) {
+            return (MaterialData[Entry.second.Row].flags & kMaterialFlag_DisplayReferredEmission) != 0u;
+        };
+        return std::any_of(Materials.begin(), Materials.end(), IsDisplayReferred);
+    }
+
     void ReleaseMaterialResidency(const MaterialResidency& Residency, bool& BindingsChanged)
     {
         for (const TextureBinding& Binding : Residency.Bindings)
@@ -1758,6 +1767,7 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.ppMaterialTextures          = TextureTable.data();
         Frame.MaterialTextureCount        = static_cast<Uint32>(TextureTable.size());
         Frame.HasScrollingNormalMaps      = HasResidentScrollingNormalMap();
+        Frame.HasDisplayReferredEmission  = HasResidentDisplayReferredEmission();
         Frame.pMaterialSamplerSignature   = SamplerSignature;
         Frame.pMaterialSamplerSRB         = SamplerSRB;
         Frame.ppMaterialSamplers          = SamplerTable.data();

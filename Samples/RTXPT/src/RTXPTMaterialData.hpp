@@ -219,6 +219,9 @@ constexpr Uint32 kMaterialFlag_TwoSidedEmission            = 0x8000u;
 // Opt in to factor * texture coverage. Authored texture-only cutouts retain their original cutoff.
 constexpr Uint32 kMaterialFlag_UseBaseColorAlpha      = 0x10000u;
 constexpr Uint32 kMaterialFlag_HasCelshadeMaskTexture = 0x20000u;
+// The viewer sees the emission as the display exposure of the view would show it at an exposure of 1, whatever the
+// exposure is. The light the surface gives the scene stays that of its emission.
+constexpr Uint32 kMaterialFlag_DisplayReferredEmission = 0x40000u;
 // The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
 constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
 

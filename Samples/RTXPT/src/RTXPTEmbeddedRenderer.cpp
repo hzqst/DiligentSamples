@@ -805,13 +805,16 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
     //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
     //normal map resident, on any change of the time the shaders read, in single precision. The host additionally resets
-    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading follows the
-    //display exposure, so a change of the manual one or of the exposure mode restarts it as well. An adapting auto
-    //exposure, which only the GPU knows, does not: the frames it changed the look of fade out as the accumulation goes on.
+    //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading and
+    //display-referred emission follow the display exposure, so a change of the manual one or of the exposure mode restarts it
+    //as well. An adapting auto exposure, which only the GPU knows, does not: the frames it changed the look of fade out as
+    //the accumulation goes on.
     const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && float(Time) != float(R.PreviousTime);
     const RTXPTSunConstants Sun                = MakeRTXPTSunConstants(*Frame.pLights);
-    //Whether the display exposure shows in the traced radiance: in that of cel shading in the sun, by inline rays.
-    const bool ExposureShows = Frame.HasCelshading && Sun.Enabled != 0u && IsRTXPTEffectsSupported(R.Device);
+    //Whether the display exposure shows in the traced radiance: in that of cel shading in the sun, by inline rays, or of
+    //display-referred emission.
+    const bool CelshadingShowsExposure = Frame.HasCelshading && Sun.Enabled != 0u && IsRTXPTEffectsSupported(R.Device);
+    const bool ExposureShows           = CelshadingShowsExposure || Frame.HasDisplayReferredEmission;
     //The factor of the exposure that the CPU knows: all of a manual one, none of an auto one (GetUsedExposure).
     const float KnownExposure          = bAuto ? 1.0f : Display.Exposure;
     const float DisplayExposure        = ExposureShows ? KnownExposure : 0.0f;

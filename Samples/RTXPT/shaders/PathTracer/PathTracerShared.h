@@ -129,7 +129,8 @@ struct PathTracerConstants
     // but a view model (RTXPTViewInstanceMasks::EntityLightOwner), 0 for none.
     uint entityLightOwnerInclusionMask;
     // The exposure tone mapping applies to the view, but for the factor t_DisplayExposure; 0 leaves the shadow side of cel
-    // shading as it is (see PathTracerCelshade.hlsli). Per scene unit, not in working units.
+    // shading (see PathTracerCelshade.hlsli) and display-referred emission (see PathTracerEmission.hlsli) as they are. Per
+    // scene unit, not in working units.
     float displayExposure;
 
     uint GetActiveDenoisingLayerCount()
@@ -490,6 +491,7 @@ static const uint kMaterialFlagCullBackFaces               = 0x4000u;
 static const uint kMaterialFlagTwoSidedEmission            = 0x8000u;
 static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
 static const uint kMaterialFlagHasCelshadeMaskTexture      = 0x20000u;
+static const uint kMaterialFlagDisplayReferredEmission     = 0x40000u;
 
 // Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
 // Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.
