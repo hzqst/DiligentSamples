@@ -297,10 +297,12 @@ struct EffectData
     uint   _padding0;
 };
 
-// The flags of CelshadeData::flags: the surface is a face, or hair. Keep in sync with Diligent::kRTXPTCelshadeFlag_Face
-// and Diligent::kRTXPTCelshadeFlag_Hair in RTXPTCelshadeData.hpp.
-static const uint kCelshadeFlagFace = 0x2u;
-static const uint kCelshadeFlagHair = 0x4u;
+// The flags of CelshadeData::flags: the surface is a face, or hair, or a face that the hair of its model shadows. Keep in
+// sync with Diligent::kRTXPTCelshadeFlag_Face, Diligent::kRTXPTCelshadeFlag_Hair and
+// Diligent::kRTXPTCelshadeFlag_HairShadow in RTXPTCelshadeData.hpp.
+static const uint kCelshadeFlagFace       = 0x2u;
+static const uint kCelshadeFlagHair       = 0x4u;
+static const uint kCelshadeFlagHairShadow = 0x8u;
 
 // The entry of t_CelshadeData that the surfaces without cel shading select. Keep in sync with
 // Diligent::kRTXPTNoCelshadeIndex in RTXPTCelshadeData.hpp.
@@ -313,9 +315,11 @@ struct CelshadeData
     float3                lightDirection;
     uint                  flags;
     float3                headForward;
-    float                 _padding0;
+    uint                  modelID;
     float3                headOrigin;
-    float                 _padding1;
+    float                 ownShadowDistance;
+    float3                hairShadowPush;
+    float                 _padding0;
 };
 
 // The flags of EntityLightData::maskAndFlags: the light casts no shadows; the light falls off as

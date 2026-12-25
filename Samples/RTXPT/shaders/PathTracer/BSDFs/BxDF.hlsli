@@ -49,8 +49,26 @@ struct SurfaceBSDFData
     // The normal by which a cel shaded surface faces its lights, not normalized: N before it was corrected for the BSDF,
     // which a face may turn away from the viewer (PathTracer::GetCelshadeNormal).
     float3 celshadeNormal;
+    // How much of its height above the horizon the sun keeps for the side by which a cel shaded surface faces it
+    // (GetSunFacingDirection).
+    float  celshadeSunHeight;
+    // How far from the surface toward a light that no BSDF ray can hit its shadow rays start: past the model of a face that
+    // its hair shadows instead (CelshadeData::ownShadowDistance), 0 for any other surface.
+    float  ownShadowDistance;
 
     bool IsCelshaded() { return celshadeEdge > 0.0; }
+
+    // The direction by which the surface faces the sun, which is in the unit direction toSun: a cel shaded one flattens it,
+    // as the light of its terminator (GetStudioCelshadeLightDirection), so that a high sun leaves no hard shade under a chin.
+    float3 GetSunFacingDirection(float3 toSun)
+    {
+        if (!IsCelshaded())
+            return toSun;
+
+        const float3 flattened     = float3(toSun.x, toSun.y * celshadeSunHeight, toSun.z);
+        const float  lengthSquared = dot(flattened, flattened);
+        return lengthSquared > 0.0 ? flattened * rsqrt(lengthSquared) : toSun;
+    }
 
     // The share of its irradiance that a cel shaded surface takes of a light in direction wi, whatever its angle.
     float GetCelshadeLightShare(float3 wi)
@@ -137,6 +155,8 @@ SurfaceBSDFData MakeStandardBSDFData(float3 N,
     bsdfData.psdDominantDeltaLobeP1         = psdDominantDeltaLobeP1;
     bsdfData.celshadeEdge                   = 0.0;
     bsdfData.celshadeNormal                 = N;
+    bsdfData.celshadeSunHeight              = 1.0;
+    bsdfData.ownShadowDistance              = 0.0;
     return bsdfData;
 }
 
@@ -1064,6 +1084,13 @@ void EvalLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi
         return;
     }
     EvalBSDFValueComponents(bsdfData, wo, wi, diffuse, specular);
+}
+
+// EvalLightBSDFValueComponents for the sun in the unit direction toSun, which a cel shaded surface faces by
+// GetSunFacingDirection.
+void EvalSunBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 toSun, out float3 diffuse, out float3 specular)
+{
+    EvalLightBSDFValueComponents(bsdfData, wo, bsdfData.GetSunFacingDirection(toSun), diffuse, specular);
 }
 
 float4 EvalBSDFValue(SurfaceBSDFData bsdfData, float3 wo, float3 wi)

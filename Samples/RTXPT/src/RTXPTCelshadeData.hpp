@@ -67,34 +67,43 @@ static_assert(offsetof(RTXPTCelshadeParams, HairSpecularExponent) == 208, "HairS
 constexpr Uint32 kRTXPTNoCelshadeIndex = 0;
 
 // The flags of RTXPTCelshadeData::Flags: the surface is cel shaded; it is a face, whose normals turn around the head and
-// whose light follows it; it is hair, with highlights across its strands. Keep in sync with kCelshadeFlag* in
-// PathTracer/PathTracerShared.h.
-constexpr Uint32 kRTXPTCelshadeFlag_Enabled = 0x1u;
-constexpr Uint32 kRTXPTCelshadeFlag_Face    = 0x2u;
-constexpr Uint32 kRTXPTCelshadeFlag_Hair    = 0x4u;
+// whose light follows it; it is hair, with highlights across its strands; it is a face that the hair of its model shadows
+// (RTXPTCelshadeData::HairShadowPush). Keep in sync with kCelshadeFlag* in PathTracer/PathTracerShared.h.
+constexpr Uint32 kRTXPTCelshadeFlag_Enabled    = 0x1u;
+constexpr Uint32 kRTXPTCelshadeFlag_Face       = 0x2u;
+constexpr Uint32 kRTXPTCelshadeFlag_Hair       = 0x4u;
+constexpr Uint32 kRTXPTCelshadeFlag_HairShadow = 0x8u;
 
 // How the surfaces of a material slot of an instance are cel shaded, in world space (see RTXPTInstanceDesc::pCelshades).
 // LightDirection is the direction the light falls that their terminator, rims and highlights follow, zero for none.
 // HeadForward is the unit direction the head of a face looks, zero for none, and HeadOrigin the center its normals turn
-// around. Mirrors CelshadeData in PathTracer/PathTracerShared.h.
+// around.
+// A surface with kRTXPTCelshadeFlag_HairShadow is on the shadow side where the hair with the same ModelID, moved by
+// HairShadowPush, hides it from the ray that sees it. In exchange, the sun, analytic and entity lights ignore what would
+// shadow it from nearer than OwnShadowDistance, which should reach past its model. The flag has no effect on a device
+// without inline ray tracing. Mirrors CelshadeData in PathTracer/PathTracerShared.h.
 struct RTXPTCelshadeData
 {
     RTXPTCelshadeParams Params;
     float3              LightDirection;
     Uint32              Flags = 0;
     float3              HeadForward;
-    float               _padding0 = 0;
+    Uint32              ModelID = 0;
     float3              HeadOrigin;
-    float               _padding1 = 0;
+    float               OwnShadowDistance = 0;
+    float3              HairShadowPush;
+    float               _padding0 = 0;
 
     bool IsEnabled() const { return (Flags & kRTXPTCelshadeFlag_Enabled) != 0u; }
 
-    // Whether Other shades alike but for the light and the pose of the head, which move without making another surface.
+    // Whether Other shades alike but for the light, the pose of the head and the place of the shadow of the hair, which
+    // move without making another surface.
     bool HasSameStyle(const RTXPTCelshadeData& Other) const { return Flags == Other.Flags && Params == Other.Params; }
 
     bool operator==(const RTXPTCelshadeData& Other) const
     {
-        return HasSameStyle(Other) && LightDirection == Other.LightDirection && HeadForward == Other.HeadForward && HeadOrigin == Other.HeadOrigin;
+        return HasSameStyle(Other) && LightDirection == Other.LightDirection && HeadForward == Other.HeadForward && HeadOrigin == Other.HeadOrigin &&
+            ModelID == Other.ModelID && OwnShadowDistance == Other.OwnShadowDistance && HairShadowPush == Other.HairShadowPush;
     }
 };
 
@@ -105,16 +114,17 @@ inline bool IsSameCelshade(const RTXPTCelshadeData* pLhs, const RTXPTCelshadeDat
     return bBothCelshaded ? *pLhs == *pRhs : pLhs == pRhs;
 }
 
-// IsSameCelshade, but for the light and the pose of the head (RTXPTCelshadeData::HasSameStyle).
+// IsSameCelshade, but for what RTXPTCelshadeData::HasSameStyle leaves out.
 inline bool HasSameCelshadeStyle(const RTXPTCelshadeData* pLhs, const RTXPTCelshadeData* pRhs)
 {
     const bool bBothCelshaded = pLhs != nullptr && pRhs != nullptr;
     return bBothCelshaded ? pLhs->HasSameStyle(*pRhs) : pLhs == pRhs;
 }
 
-static_assert(sizeof(RTXPTCelshadeData) == 272, "RTXPTCelshadeData layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(RTXPTCelshadeData) == 288, "RTXPTCelshadeData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTCelshadeData, LightDirection) == 224, "LightDirection offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTCelshadeData, HeadForward) == 240, "HeadForward offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(RTXPTCelshadeData, HeadOrigin) == 256, "HeadOrigin offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(RTXPTCelshadeData, HairShadowPush) == 272, "HairShadowPush offset must match PathTracer/PathTracerShared.h");
 
 } // namespace Diligent

@@ -16,11 +16,11 @@ namespace PathTracer
     }
 
     inline SurfaceData LoadCurrentSurfaceData(BuiltInTriangleIntersectionAttributes Attributes,
-                                              float coneWidth,
-                                              bool celshadeVisible,
+                                              const PathState path,
                                               out float3 surfaceEmission)
     {
-        const float3 rayDir = WorldRayDirection();
+        const float3 rayDir    = WorldRayDirection();
+        const float  coneWidth = path.rayCone.widthAt(RayTCurrent());
 
         float3 worldNormal  = -rayDir;
         float3 faceNormal   = -rayDir;
@@ -133,7 +133,7 @@ namespace PathTracer
 
         const float3 view = normalize(-rayDir);
 
-        const bool   celshaded     = celshadeVisible && subInstance.celshadeIndex != kNoCelshadeIndex;
+        const bool   celshaded     = IsCelshadeVisible(path) && subInstance.celshadeIndex != kNoCelshadeIndex;
         CelshadeData celshade      = (CelshadeData)0;
         float4       celshadeMask  = 0.0;
         float3       celshadeNormal = worldNormal;
@@ -239,7 +239,8 @@ namespace PathTracer
         if (celshaded)
         {
             const bool highlighted = (materialFlags & kMaterialFlagHasCelshadeMaskTexture) != 0u;
-            celshadeSurface        = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, view, texCoord.x);
+            const bool shadowed    = IsShadowedByCelshadeHair(celshade, path, worldPos, view, RayTCurrent());
+            celshadeSurface        = ShadeCelshadeSurface(celshade, celshadeMask, highlighted, baseColor, celshadeNormal, view, texCoord.x, shadowed);
             baseColor              = celshadeSurface.albedo;
             // All of the light is reflected diffusely.
             metallic                  = 0.0;
@@ -264,6 +265,11 @@ namespace PathTracer
                                                  mtl.getPSDDominantDeltaLobeP1());
         bsdf.standardData.celshadeEdge   = celshadeSurface.edge;
         bsdf.standardData.celshadeNormal = celshadeNormal;
+        if (celshaded)
+        {
+            bsdf.standardData.celshadeSunHeight = GetStudioCelshadeLightHeight(celshade.params, IsCelshadeFace(celshade));
+            bsdf.standardData.ownShadowDistance = HasCelshadeHairShadow(celshade) ? celshade.ownShadowDistance : 0.0;
+        }
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // M2.4 supports rigid, flat reflectors. A smooth/normal-mapped or deformed reflector cannot use
@@ -311,7 +317,7 @@ namespace PathTracer
         const float  rayTCurrent  = RayTCurrent();
         float3 surfaceEmission;
         // The path is still at the ray origin. UpdatePathTravelled commits this segment once below.
-        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path.rayCone.widthAt(rayTCurrent), IsCelshadeVisible(path), surfaceEmission);
+        SurfaceData surfaceData = LoadCurrentSurfaceData(Attributes, path, surfaceEmission);
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
         UpdatePathTravelled(path, rayOrigin, rayDir, rayTCurrent, workingContext);

@@ -62,15 +62,19 @@ namespace PathTracer
     }
 #endif
 
-    bool TraceVisibilityRay(float3 origin, float3 dir, float tMax, uint instanceMask)
+    // Whether nothing shadows origin from a light tMax away in direction dir. Occluders nearer than ownShadowDistance
+    // (SurfaceBSDFData::ownShadowDistance) are ignored, so a light nearer than it is visible.
+    bool TraceVisibilityRay(float3 origin, float3 dir, float ownShadowDistance, float tMax, uint instanceMask)
     {
         if (tMax <= kVisibilityRayTMin)
             return false;
+        if (tMax <= ownShadowDistance)
+            return true;
 
         RayDesc ray;
         ray.Origin    = origin;
         ray.Direction = dir;
-        ray.TMin      = kVisibilityRayTMin;
+        ray.TMin      = max(kVisibilityRayTMin, ownShadowDistance);
         ray.TMax      = tMax;
 
 #if RTXPT_USE_INLINE_VISIBILITY
@@ -91,13 +95,14 @@ namespace PathTracer
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS || defined(__INTELLISENSE__)
     // The distance to the closest occluder of a visibility ray, or kSunShadowMissDistance when nothing occludes it.
-    // visible is false for any occluder, including one beyond kSunShadowMissDistance whose distance is clamped.
-    float TraceVisibilityRayHitDistance(float3 origin, float3 dir, float tMax, uint instanceMask, out bool visible)
+    // visible is false for any occluder, including one beyond kSunShadowMissDistance whose distance is clamped. Occluders
+    // nearer than ownShadowDistance (SurfaceBSDFData::ownShadowDistance) are ignored.
+    float TraceVisibilityRayHitDistance(float3 origin, float3 dir, float ownShadowDistance, float tMax, uint instanceMask, out bool visible)
     {
         RayDesc ray;
         ray.Origin    = origin;
         ray.Direction = dir;
-        ray.TMin      = kVisibilityRayTMin;
+        ray.TMin      = max(kVisibilityRayTMin, ownShadowDistance);
         ray.TMax      = tMax;
 
 #if RTXPT_USE_INLINE_VISIBILITY
@@ -261,7 +266,9 @@ namespace PathTracer
                 isEmissiveTriangle ? picked.distance * 0.9985 : picked.distance;
             const float3 visibilityNormal = GetLightVisibilityNormal(bsdfData, picked.sampleableByBSDF);
             const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
-            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, visibilityDistance, instanceMask);
+            // The lights that BSDF rays hit too keep the shadow of the own model, which those rays meet.
+            const float ownShadowDistance = picked.sampleableByBSDF ? 0.0 : bsdfData.ownShadowDistance;
+            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, instanceMask);
             if (!visible)
                 continue;
 
@@ -320,7 +327,7 @@ namespace PathTracer
         if (tryNormalize(-sun.directionRange.xyz, axis))
         {
             float3 diffuse, specular;
-            EvalLightBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
+            EvalSunBSDFValueComponents(bsdfData, wo, axis, diffuse, specular);
             const float  fadeOut    = ComputeShadowNoLFadeout(axis, faceNormal, shadowNoLFadeout);
             const float3 irradiance = max(sun.colorType.rgb, float3(0.0, 0.0, 0.0)) * max(sun.shaping.w, 0.0);
             directLighting          = pathThroughput * diffuse * irradiance * (g_Const.ptConsts.radianceScale * fadeOut);
@@ -344,25 +351,27 @@ namespace PathTracer
         if (!ls.valid || ls.solidAnglePdf <= 0.0)
             return float3(0.0, 0.0, 0.0);
 
-        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, GetLightVisibilityNormal(bsdfData, false), ls.dir, posErrorScale);
+        // The ray leaves the side of the surface that the sun lights.
+        const float3 facingDirection  = bsdfData.GetSunFacingDirection(ls.dir);
+        const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, GetLightVisibilityNormal(bsdfData, false), facingDirection, posErrorScale);
         bool visible;
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
         if (sunShadowDenoiser)
         {
             // One nearest-hit query supplies both SIGMA's occluder distance and the specular sample's visibility.
-            const float hitDistance = TraceVisibilityRayHitDistance(visibilityOrigin, ls.dir, ls.distance, instanceMask, visible);
+            const float hitDistance = TraceVisibilityRayHitDistance(visibilityOrigin, ls.dir, bsdfData.ownShadowDistance, ls.distance, instanceMask, visible);
             StoreSunShadowDenoiserInputs(sun, bsdfData, faceNormal, shadowNoLFadeout, wo, pathThroughput, pixelPos, hitDistance);
         }
         else
 #endif
         {
-            visible = TraceVisibilityRay(visibilityOrigin, ls.dir, ls.distance, instanceMask);
+            visible = TraceVisibilityRay(visibilityOrigin, ls.dir, bsdfData.ownShadowDistance, ls.distance, instanceMask);
         }
         if (!visible)
             return float3(0.0, 0.0, 0.0);
 
         float3 diffuse, specular;
-        EvalLightBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
+        EvalSunBSDFValueComponents(bsdfData, wo, ls.dir, diffuse, specular);
         const float  fadeOut          = ComputeShadowNoLFadeout(ls.dir, faceNormal, shadowNoLFadeout);
         const float3 incidentRadiance = ls.radiance * (g_Const.ptConsts.radianceScale * fadeOut / ls.solidAnglePdf);
         const float3 bsdfValue        = sunShadowDenoiser ? specular : diffuse + specular;

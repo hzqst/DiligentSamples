@@ -4,6 +4,13 @@
 #include "PathTracerBridge.hlsli"
 #include "BSDFs/MaterialBridge.hlsli"
 
+// Whether hit shaders can trace rays inline.
+#if RTXPT_USE_INLINE_VISIBILITY || RTXPT_ENABLE_EFFECTS
+#    define RTXPT_INLINE_HIT_RAYS 1
+#else
+#    define RTXPT_INLINE_HIT_RAYS 0
+#endif
+
 namespace Bridge
 {
     // Whether a ray meets the back face of a triangle, which materials that cull back faces let through.
@@ -120,7 +127,7 @@ namespace Bridge
 // Also with effects, which need inline ray tracing: the shadow rays of the entity lights trace inline from the hit
 // shaders of every variant, BuildDenoisingLayers' too, whose pipeline has no visibility hit group to recurse into
 // (PathTracerEntityLights.hlsli).
-#if RTXPT_USE_INLINE_VISIBILITY || RTXPT_ENABLE_EFFECTS
+#if RTXPT_INLINE_HIT_RAYS
     bool traceVisibilityRay(RayDesc ray, uint instanceMask)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
@@ -156,6 +163,51 @@ namespace Bridge
         }
         visible = rayQuery.CommittedStatus() == COMMITTED_NOTHING;
         return visible ? missDistance : min(rayQuery.CommittedRayT(), missDistance);
+    }
+
+    // Whether a candidate is cel shaded hair of the model modelID (CelshadeData::modelID). The answer is the same for every
+    // sample, so that the shadow of the hair has no noise: blended hair counts wherever it shows at all.
+    bool isHairOfModel(uint modelID, uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
+        if (subInstance.celshadeIndex == kNoCelshadeIndex)
+            return false;
+
+        const bool isHair = (t_CelshadeData[subInstance.celshadeIndex].flags & kCelshadeFlagHair) != 0u;
+        if (!isHair || t_CelshadeData[subInstance.celshadeIndex].modelID != modelID)
+            return false;
+
+        const MaterialPTData material = getMaterial(subInstance.MaterialID);
+        GeometryVertexData   v0, v1, v2;
+        getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
+        if ((material.flags & kMaterialFlagCullBackFaces) != 0u && isBackFacing(subInstance, v0, v1, v2, objectRay))
+            return false;
+
+        const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
+        return !alpha || getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) > 0.0;
+    }
+
+    // Whether the hair of the model modelID, moved by push, hides position from a viewer viewDistance away in the unit
+    // direction view: whether the hair is where a ray that is moved back by push passes. That ray runs from the viewer to
+    // the surface, as those that show the hair do, so that it meets the same sides of the hair.
+    bool isShadowedByHair(uint modelID, float3 position, float3 push, float3 view, float viewDistance, uint instanceMask)
+    {
+        RayDesc ray;
+        ray.Origin    = position - push + view * viewDistance;
+        ray.Direction = -view;
+        ray.TMin      = 0.0;
+        ray.TMax      = viewDistance;
+
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
+        while (rayQuery.Proceed())
+        {
+            if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                isHairOfModel(modelID, rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                rayQuery.CommitNonOpaqueTriangleHit();
+        }
+        return rayQuery.CommittedStatus() != COMMITTED_NOTHING;
     }
 #endif
 }
