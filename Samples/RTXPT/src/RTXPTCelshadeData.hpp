@@ -68,11 +68,13 @@ constexpr Uint32 kRTXPTNoCelshadeIndex = 0;
 
 // The flags of RTXPTCelshadeData::Flags: the surface is cel shaded; it is a face, whose normals turn around the head and
 // whose light follows it; it is hair, with highlights across its strands; it is a face that the hair of its model shadows
-// (RTXPTCelshadeData::HairShadowPush). Keep in sync with kCelshadeFlag* in PathTracer/PathTracerShared.h.
-constexpr Uint32 kRTXPTCelshadeFlag_Enabled    = 0x1u;
-constexpr Uint32 kRTXPTCelshadeFlag_Face       = 0x2u;
-constexpr Uint32 kRTXPTCelshadeFlag_Hair       = 0x4u;
-constexpr Uint32 kRTXPTCelshadeFlag_HairShadow = 0x8u;
+// (RTXPTCelshadeData::HairShadowPush); it is hair that shows the faces of its model behind it, or such a face
+// (RTXPTCelshadeData::FaceMixDistance). Keep in sync with kCelshadeFlag* in PathTracer/PathTracerShared.h.
+constexpr Uint32 kRTXPTCelshadeFlag_Enabled     = 0x1u;
+constexpr Uint32 kRTXPTCelshadeFlag_Face        = 0x2u;
+constexpr Uint32 kRTXPTCelshadeFlag_Hair        = 0x4u;
+constexpr Uint32 kRTXPTCelshadeFlag_HairShadow  = 0x8u;
+constexpr Uint32 kRTXPTCelshadeFlag_HairFaceMix = 0x10u;
 
 // How the surfaces of a material slot of an instance are cel shaded, in world space (see RTXPTInstanceDesc::pCelshades).
 // LightDirection is the direction the light falls that their terminator, rims and highlights follow, zero for none.
@@ -80,8 +82,10 @@ constexpr Uint32 kRTXPTCelshadeFlag_HairShadow = 0x8u;
 // around.
 // A surface with kRTXPTCelshadeFlag_HairShadow is on the shadow side where the hair with the same ModelID, moved by
 // HairShadowPush, hides it from the ray that sees it. In exchange, the sun, analytic and entity lights ignore what would
-// shadow it from nearer than OwnShadowDistance, which should reach past its model. The flag has no effect on a device
-// without inline ray tracing. Mirrors CelshadeData in PathTracer/PathTracerShared.h.
+// shadow it from nearer than OwnShadowDistance, which should reach past its model.
+// Hair with kRTXPTCelshadeFlag_HairFaceMix takes the base color of the nearest face with the same flag and ModelID that is
+// at most FaceMixDistance behind it, as much as the alpha of that color times that of the celshade mask is below 1.
+// Neither flag has an effect on a device without inline ray tracing. Mirrors CelshadeData in PathTracer/PathTracerShared.h.
 struct RTXPTCelshadeData
 {
     RTXPTCelshadeParams Params;
@@ -92,7 +96,7 @@ struct RTXPTCelshadeData
     float3              HeadOrigin;
     float               OwnShadowDistance = 0;
     float3              HairShadowPush;
-    float               _padding0 = 0;
+    float               FaceMixDistance = 0;
 
     bool IsEnabled() const { return (Flags & kRTXPTCelshadeFlag_Enabled) != 0u; }
 
@@ -103,7 +107,8 @@ struct RTXPTCelshadeData
     bool operator==(const RTXPTCelshadeData& Other) const
     {
         return HasSameStyle(Other) && LightDirection == Other.LightDirection && HeadForward == Other.HeadForward && HeadOrigin == Other.HeadOrigin &&
-            ModelID == Other.ModelID && OwnShadowDistance == Other.OwnShadowDistance && HairShadowPush == Other.HairShadowPush;
+            ModelID == Other.ModelID && OwnShadowDistance == Other.OwnShadowDistance && HairShadowPush == Other.HairShadowPush &&
+            FaceMixDistance == Other.FaceMixDistance;
     }
 };
 

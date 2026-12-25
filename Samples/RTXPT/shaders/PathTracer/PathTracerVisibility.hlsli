@@ -187,17 +187,17 @@ namespace Bridge
         return visible ? missDistance : min(rayQuery.CommittedRayT(), missDistance);
     }
 
-    // Whether a candidate is cel shaded hair of the model modelID (CelshadeData::modelID). The answer is the same for every
-    // sample, so that the shadow of the hair has no noise: blended hair, and hair that
-    // fades in near the camera, counts wherever it shows at all.
-    bool isHairOfModel(uint modelID, uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
+    // Whether a candidate is a surface of the model modelID (CelshadeData::modelID) whose cel shading has all of flags. The
+    // answer is the same for every sample, so that what follows from it has no noise: blended surfaces, and those that
+    // fade in near the camera, count wherever they show at all.
+    bool isCelshadedPartOfModel(uint modelID, uint flags, uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         if (subInstance.celshadeIndex == kNoCelshadeIndex)
             return false;
 
-        const bool isHair = (t_CelshadeData[subInstance.celshadeIndex].flags & kCelshadeFlagHair) != 0u;
-        if (!isHair || t_CelshadeData[subInstance.celshadeIndex].modelID != modelID)
+        const bool hasFlags = (t_CelshadeData[subInstance.celshadeIndex].flags & flags) == flags;
+        if (!hasFlags || t_CelshadeData[subInstance.celshadeIndex].modelID != modelID)
             return false;
         if (getNearFadeCoverage(subInstance, worldPosition) <= 0.0)
             return false;
@@ -229,12 +229,53 @@ namespace Bridge
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-                isHairOfModel(modelID, rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                              rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
-                              ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
+                isCelshadedPartOfModel(modelID, kCelshadeFlagHair, rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(),
+                                       rayQuery.CandidatePrimitiveIndex(), rayQuery.CandidateTriangleBarycentrics(),
+                                       rayQuery.CandidateObjectRayDirection(), ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
         return rayQuery.CommittedStatus() != COMMITTED_NOTHING;
+    }
+
+    // A point of a triangle that a ray met.
+    struct TriangleHit
+    {
+        uint     subInstanceIndex;
+        uint     triangleIndex;
+        float2   barycentrics;
+        float3x3 objectToWorld;
+    };
+
+    // Whether a face of the model modelID that shows through its hair (kCelshadeFlagHairFaceMix) is behind position, at
+    // most maxDistance away along the unit direction rayDir, and the nearest one.
+    bool findFaceBehindHair(uint modelID, float3 position, float3 rayDir, float maxDistance, uint instanceMask, out TriangleHit hit)
+    {
+        hit = (TriangleHit)0;
+
+        RayDesc ray;
+        ray.Origin    = position;
+        ray.Direction = rayDir;
+        ray.TMin      = 0.0;
+        ray.TMax      = maxDistance;
+
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rayQuery;
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
+        while (rayQuery.Proceed())
+        {
+            if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                isCelshadedPartOfModel(modelID, kCelshadeFlagFace | kCelshadeFlagHairFaceMix, rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(),
+                                       rayQuery.CandidatePrimitiveIndex(), rayQuery.CandidateTriangleBarycentrics(),
+                                       rayQuery.CandidateObjectRayDirection(), ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
+                rayQuery.CommitNonOpaqueTriangleHit();
+        }
+        if (rayQuery.CommittedStatus() == COMMITTED_NOTHING)
+            return false;
+
+        hit.subInstanceIndex = rayQuery.CommittedInstanceID() + rayQuery.CommittedGeometryIndex();
+        hit.triangleIndex    = rayQuery.CommittedPrimitiveIndex();
+        hit.barycentrics     = rayQuery.CommittedTriangleBarycentrics();
+        hit.objectToWorld    = (float3x3)rayQuery.CommittedObjectToWorld3x4();
+        return true;
     }
 #endif
 }

@@ -160,7 +160,7 @@ namespace Bridge
     float4 getCelshadeMask(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint)
     {
         if ((material.flags & kMaterialFlagHasCelshadeMaskTexture) == 0u)
-            return float4(1.0, 0.0, 0.0, 0.0);
+            return float4(1.0, 0.0, 0.0, 1.0);
         return sampleMaterialTexture(material.celshadeMaskTextureIndex, MaterialSamplerIndex(material, kSamplerCelshadeMask),
             material.celshadeMaskTextureSlice, uv, footprint, material.celshadeMaskUV);
     }

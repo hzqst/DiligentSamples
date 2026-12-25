@@ -132,6 +132,12 @@ float GetStudioHairShadowBand(float band, bool bShadowed)
     return bShadowed ? 0.0 : lerp(STUDIO_HAIR_SHADOW_LIT_BAND, 1.0, band);
 }
 
+//The base color of hair over a face of its model close behind it, which shows through it as faceAlpha goes below 1.
+float3 MixStudioHairFaceColor(float3 hairColor, float3 faceColor, float faceAlpha)
+{
+    return lerp(faceColor, hairColor, saturate(faceAlpha));
+}
+
 //The cosine of incidence from which on a cel shaded surface takes a light of the scene in full: over as wide a range as
 //GetStudioCelshadeBand turns, but on the lit side alone, where the surface does not shadow itself.
 float GetStudioCelshadeLightEdge(studio_celshade_ubo_t params)

@@ -19,6 +19,9 @@
 // surface is not known when its albedo is made, so its brightness is that of the sunlight on it alone, by a shadow ray to
 // the center of the sun, which has no noise. Other lights, and what tints the surface behind glass, do not count. This
 // needs inline rays as well.
+//
+// The brows and eyes of a model show through its hair: the hair takes part of the base color of the face close behind it
+// (MixHairWithFace), before it is shaded. This needs inline rays, too.
 
 #include "PathTracerShared.h"
 
@@ -84,6 +87,43 @@ namespace PathTracer
         return Bridge::isShadowedByHair(celshade.modelID, position, celshade.hairShadowPush, view, viewDistance, instanceMask);
 #else
         return false;
+#endif
+    }
+
+    // The base color of a surface at position, which a ray of path in the direction rayDir meets, with that of the face of
+    // its model that shows through it: baseColor for all but hair with such a face behind it. coneWidth is the width of the
+    // ray cone at position.
+    float3 MixHairWithFace(const CelshadeData celshade, const PathState path, const float3 baseColor, const float3 position, const float3 rayDir, const float coneWidth)
+    {
+#if RTXPT_INLINE_HIT_RAYS
+        const uint hairFlags = kCelshadeFlagHair | kCelshadeFlagHairFaceMix;
+        if ((celshade.flags & hairFlags) != hairFlags)
+            return baseColor;
+
+        const uint          instanceMask = GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+        Bridge::TriangleHit hit;
+        if (!Bridge::findFaceBehindHair(celshade.modelID, position, rayDir, celshade.faceMixDistance, instanceMask, hit))
+            return baseColor;
+
+        const SubInstanceData subInstance = t_SubInstanceData[hit.subInstanceIndex];
+        const MaterialPTData  material    = Bridge::getMaterial(subInstance.MaterialID);
+        GeometryVertexData    v0, v1, v2;
+        Bridge::getTriangleVertices(subInstance, hit.triangleIndex, v0, v1, v2);
+
+        const MaterialTextureFootprint coneFootprint = ComputeMaterialFootprint(coneWidth,
+                                                                                rayDir,
+                                                                                mul(hit.objectToWorld, v1.position - v0.position),
+                                                                                mul(hit.objectToWorld, v2.position - v0.position),
+                                                                                v1.texCoord0 - v0.texCoord0,
+                                                                                v2.texCoord0 - v0.texCoord0);
+        const MaterialTextureFootprint footprint     = ApplyTextureLODBias(coneFootprint, g_Const.ptConsts.texLODBias);
+
+        const float2 texCoord  = Bridge::interpolateTexCoord(v0, v1, v2, hit.barycentrics);
+        const float4 faceColor = Bridge::getBaseColor(material, texCoord, footprint);
+        const float  faceMask  = Bridge::getCelshadeMask(material, texCoord, footprint).a;
+        return MixStudioHairFaceColor(baseColor, faceColor.rgb, faceColor.a * faceMask);
+#else
+        return baseColor;
 #endif
     }
 
