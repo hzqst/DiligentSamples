@@ -101,8 +101,8 @@ namespace Bridge
 
     // Tangent-space normal unpacked to [-1, 1] with NormalScale applied to xy. Returns (0,0,1) when there is no
     // normal map, which the caller treats as "no perturbation". A normal map with scrolling layers unpacks the average
-    // of one sample per layer, each at uv moved by the layer's velocity times sceneTime (see GetScrollOffset); one without
-    // samples it once, at rest.
+    // of one sample per layer, each at uv moved by the layer's velocity times sceneTime (x: whole periods of
+    // kSceneTimePeriod, y: the rest in seconds); one without samples it once, at rest.
     float3 getTangentNormal(MaterialPTData material, float2 uv, MaterialTextureFootprint footprint, float2 sceneTime)
     {
         if ((material.flags & kMaterialFlagHasNormalTexture) == 0u)
@@ -116,7 +116,8 @@ namespace Bridge
             MaterialUVTransform transform = material.normalUV;
             if (layerCount != 0u)
             {
-                // Only whole repeats of the transformed coordinates may be left out, so the layer moves after the transform.
+                // GetScrollOffset drops whole repeats of the texture, which are whole only in the transformed coordinates:
+                // the offset is added to the translation of the transform, not to uv.
                 const float2 velocity = TransformMaterialGradient(material.normalUV, NormalScrollVelocity(material, layer));
                 const float2 offset   = GetScrollOffset(velocity, sceneTime);
                 transform.U.z += offset.x;

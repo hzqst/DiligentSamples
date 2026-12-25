@@ -244,6 +244,7 @@ struct RTXPTSceneTime
     bool operator!=(const RTXPTSceneTime& Other) const { return !(*this == Other); }
 };
 
+// Splits Time, in seconds, into whole periods of kRTXPTSceneTimePeriod and the rest.
 inline RTXPTSceneTime SplitRTXPTSceneTime(double Time)
 {
     const double Periods = std::floor(Time / kRTXPTSceneTimePeriod);

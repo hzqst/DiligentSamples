@@ -79,7 +79,11 @@ RWStructuredBuffer<float4> Output;
     const MaterialTextureFootprint full = ComputeMaterialFootprint(2, dir, e1, e2, e1.xy, e2.xy);
     m.flags |= kMaterialFlagHasNormalTexture;
     m.normalTextureIndex = m.metallicRoughnessTextureIndex;
-    Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full, float2(0.0, 0.0)), Bridge::getBaseColor(m, uv, full).r);
+    // Scene times as getTangentNormal reads them, x: whole periods, y: the rest in seconds.
+    const float2 startTime       = float2(0.0, 0.0);
+    const float2 afterOneSecond  = float2(0.0, 1.0);
+    const float2 afterTwoSeconds = float2(0.0, 2.0);
+    Output[offset + 6] = float4(Bridge::getTangentNormal(m, uv, full, startTime), Bridge::getBaseColor(m, uv, full).r);
 
     // Slots 15 and 16 read back the layer velocities the upload wrote, 17 to 20 scroll along U over the black (U 0.25)
     // and white (U 0.75) texel centers at level zero. The texels are gray, so an unpacked normal is the unit diagonal,
@@ -91,26 +95,26 @@ RWStructuredBuffer<float4> Output;
     scrolled.normalScrollVelocities[0] = float4(halfRepeatVelocity, 0.0, 0.0);
     scrolled.normalScrollVelocities[1] = float4(halfRepeatVelocity, halfRepeatVelocity);
     scrolled.normalScrollLayerCount = 0;
-    const float atRest = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 1.0)).x;
+    const float atRest = Bridge::getTangentNormal(scrolled, uv, footprint, afterOneSecond).x;
     scrolled.normalScrollLayerCount = 1;
-    const float oneLayer = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 1.0)).x;
-    const float twoSeconds = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 2.0)).x;
+    const float oneLayer = Bridge::getTangentNormal(scrolled, uv, footprint, afterOneSecond).x;
+    const float twoSeconds = Bridge::getTangentNormal(scrolled, uv, footprint, afterTwoSeconds).x;
     // From U 0.4375, an eighth white, a quarter repeat forward reaches seven eighths white, backward one eighth.
     MaterialPTData forward = scrolled;
     forward.normalScrollVelocities[0] = float4(0.25, 0.0, 0.0, 0.0);
-    const float scrolledForward = Bridge::getTangentNormal(forward, float2(0.4375, 0.25), footprint, float2(0.0, 1.0)).x;
+    const float scrolledForward = Bridge::getTangentNormal(forward, float2(0.4375, 0.25), footprint, afterOneSecond).x;
     Output[offset + 17] = float4(atRest, oneLayer, twoSeconds, scrolledForward);
     // The second layer stays on the black column: two layers average to half white, three (one white) to a third.
     scrolled.normalScrollLayerCount = 2;
-    const float twoLayers = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 1.0)).z;
+    const float twoLayers = Bridge::getTangentNormal(scrolled, uv, footprint, afterOneSecond).z;
     scrolled.normalScrollVelocities[1] = float4(0.0, 0.0, halfRepeatVelocity);
     scrolled.normalScrollLayerCount = 3;
-    const float threeLayers = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 1.0)).x;
+    const float threeLayers = Bridge::getTangentNormal(scrolled, uv, footprint, afterOneSecond).x;
     // The first two layers stay, the last two move onto the white column.
     scrolled.normalScrollVelocities[0] = 0.0;
     scrolled.normalScrollVelocities[1] = float4(halfRepeatVelocity, -halfRepeatVelocity);
     scrolled.normalScrollLayerCount = kMaxNormalScrollLayers;
-    const float fourLayers = Bridge::getTangentNormal(scrolled, uv, footprint, float2(0.0, 1.0)).z;
+    const float fourLayers = Bridge::getTangentNormal(scrolled, uv, footprint, afterOneSecond).z;
     Output[offset + 18] = float4(twoLayers, threeLayers, fourLayers, 0.0);
     Output[offset + 19] = float4(float(m.normalScrollLayerCount), 0.0, 0.0, 0.0);
     // Which normal maps scroll: the uploaded one, not one without velocities, nor one whose scale removes it.
