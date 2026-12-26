@@ -9,7 +9,8 @@
 // A cel shaded surface reflects diffusely alone, without metalness and specular lobes. Its terminator, rims and highlights
 // follow the one light direction of its record, whatever lights the scene has, and scale its albedo: the denoisers then
 // see them in the albedo guides, and they keep sharp edges. The lights of the scene give the surface its brightness, those
-// that BSDF rays cannot hit without a gradient (EvalLightBSDFValueComponents).
+// that BSDF rays cannot hit without a gradient (EvalLightBSDFValueComponents). A face takes all of these by their
+// flattened directions (SurfaceBSDFData::GetLocalLightShare), so that a high light leaves no hard shade across it.
 //
 // The hair of a model shadows its face by a shape of its own (Bridge::isShadowedByHair), which takes the place of the
 // shadows that the model casts on the face from those lights (SurfaceBSDFData::ownShadowDistance). It needs inline rays;
@@ -192,7 +193,9 @@ namespace PathTracer
             adjustedLight;
 
         const float  NdotL = dot(-studioNormal, bandLight);
-        float        band  = GetStudioCelshadeBand(celshade.params, NdotL);
+        float        band  = isFace ?
+            GetStudioFaceBand(celshade.params, NdotL, lightDirection) :
+            GetStudioCelshadeBand(celshade.params, NdotL);
         if (HasCelshadeHairShadow(celshade))
             band = GetStudioHairShadowBand(band, shadowedByHair);
 

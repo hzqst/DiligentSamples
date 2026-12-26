@@ -29,9 +29,9 @@ static const uint kBSDFLobeDeltaTransmission    = kLobeTypeDeltaTransmission;
 static const uint kBSDFLobeDelta                = kLobeTypeDelta;
 static const uint kBSDFLobeTransmission         = kLobeTypeTransmission;
 
-// The direction by which a cel shaded surface faces the sun, which is in the unit direction toSun: flattened to sunHeight of
-// its height above the horizon, as the light of its terminator (GetStudioCelshadeLightDirection), so that a high sun leaves
-// no hard shade under a chin.
+// The direction by which a cel shaded surface faces the sun, or a face any light, which is in the unit direction toSun:
+// flattened to sunHeight of its height above the horizon, as the light of its terminator (GetStudioCelshadeLightDirection),
+// so that a high light leaves no hard shade under a chin.
 float3 GetCelshadeSunDirection(float3 toSun, float sunHeight)
 {
     const float3 flattened     = float3(toSun.x, toSun.y * sunHeight, toSun.z);
@@ -72,6 +72,9 @@ struct SurfaceBSDFData
     // How far from the surface toward a light that no BSDF ray can hit its shadow rays start: past the model of a face that
     // its hair shadows instead (CelshadeData::ownShadowDistance), 0 for any other surface.
     float  ownShadowDistance;
+    // Whether the surface is the face of a cel shaded model, which faces local lights, analytic and entity lights, by their
+    // flattened directions as well (GetLocalLightShare).
+    bool   celshadeFace;
 
     bool IsCelshaded() { return celshadeEdge > 0.0; }
 
@@ -85,6 +88,18 @@ struct SurfaceBSDFData
     float GetLightShare(float3 wi)
     {
         return GetCelshadeLightShare(celshadeNormal, celshadeEdge, wi);
+    }
+
+    // GetLightShare for a local light, which a face takes by its flattened direction, or in full from overhead
+    // (FadeStudioFaceTerminator).
+    float GetLocalLightShare(float3 wi)
+    {
+        if (!celshadeFace)
+            return GetLightShare(wi);
+
+        const float3 facing = GetCelshadeSunDirection(wi, celshadeSunHeight);
+        const float  share  = smoothstep(0.0, celshadeEdge, dot(celshadeNormal, facing));
+        return STUDIO_FLAT_SHADE_FACTOR * FadeStudioFaceTerminator(share, length(wi.xz));
     }
 
     lpfloat3 Diffuse() { return material.Diffuse(); }
@@ -168,6 +183,7 @@ SurfaceBSDFData MakeStandardBSDFData(float3 N,
     bsdfData.celshadeNormal                 = N;
     bsdfData.celshadeSunHeight              = 1.0;
     bsdfData.ownShadowDistance              = 0.0;
+    bsdfData.celshadeFace                   = false;
     return bsdfData;
 }
 
@@ -1083,25 +1099,31 @@ void EvalBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out
     bsdf.evalComponents(viewLocal, scatterLocal, diffuse, specular);
 }
 
-// EvalBSDFValueComponents for a light that no BSDF ray can hit: the sun, an analytic light or an entity light. A cel shaded
-// surface takes such a light alike from every direction it faces, so that it shows no gradient. The other lights keep the
-// BSDF, which their MIS weights rely on.
+// EvalBSDFValueComponents for a local light that no BSDF ray can hit: an analytic light or an entity light. A cel shaded
+// surface takes such a light alike from every direction it faces, so that it shows no gradient; a face, by its flattened
+// direction (GetLocalLightShare). The other lights keep the BSDF, which their MIS weights rely on.
 void EvalLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 wi, out float3 diffuse, out float3 specular)
 {
     if (bsdfData.IsCelshaded())
     {
-        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetLightShare(wi));
+        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetLocalLightShare(wi));
         specular = float3(0.0, 0.0, 0.0);
         return;
     }
     EvalBSDFValueComponents(bsdfData, wo, wi, diffuse, specular);
 }
 
-// EvalLightBSDFValueComponents for the sun in the unit direction toSun, which a cel shaded surface faces by
+// EvalLightBSDFValueComponents for the sun in the unit direction toSun, which every cel shaded surface, a face too, faces by
 // GetSunFacingDirection.
 void EvalSunBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, float3 toSun, out float3 diffuse, out float3 specular)
 {
-    EvalLightBSDFValueComponents(bsdfData, wo, bsdfData.GetSunFacingDirection(toSun), diffuse, specular);
+    if (bsdfData.IsCelshaded())
+    {
+        diffuse  = bsdfData.Diffuse() * (K_1_PI * bsdfData.GetLightShare(bsdfData.GetSunFacingDirection(toSun)));
+        specular = float3(0.0, 0.0, 0.0);
+        return;
+    }
+    EvalBSDFValueComponents(bsdfData, wo, toSun, diffuse, specular);
 }
 
 float4 EvalBSDFValue(SurfaceBSDFData bsdfData, float3 wo, float3 wi)

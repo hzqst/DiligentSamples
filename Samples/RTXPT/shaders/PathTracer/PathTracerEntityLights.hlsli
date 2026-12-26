@@ -32,7 +32,7 @@ namespace PathTracer
     bool IsEntityLightVisible(const SurfaceData surfaceData, const float3 dir, const float distance, const uint instanceMask)
     {
         const ShadingData shadingData      = surfaceData.shadingData;
-        const float3      visibilityNormal = GetLightVisibilityNormal(surfaceData.bsdf.standardData, false);
+        const float3      visibilityNormal = GetLightVisibilityNormal(surfaceData.bsdf.standardData, shadingData.faceNCorrected, false);
 
         const float ownShadowDistance = surfaceData.bsdf.standardData.ownShadowDistance;
         if (ownShadowDistance > 0.0 && distance <= ownShadowDistance)
@@ -159,7 +159,7 @@ namespace PathTracer
             const float3 dir      = toLight / distance;
             float3       diffuse, specular;
             EvalLightBSDFValueComponents(surfaceData.bsdf.standardData, shadingData.V, dir, diffuse, specular);
-            const float  fadeOut      = ComputeShadowNoLFadeout(dir, shadingData.faceNCorrected, shadingData.shadowNoLFadeout);
+            const float  fadeOut      = ComputeLocalLightNoLFadeout(surfaceData.bsdf.standardData, dir, shadingData.faceNCorrected, shadingData.shadowNoLFadeout, false);
             const float3 contribution = (diffuse + specular) * light.color * (K_PI * attenuation * fadeOut);
             if (!any(contribution > 0.0))
                 continue;
