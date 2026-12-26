@@ -380,10 +380,11 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
         if (!Overlay->Render(Attribs))
             return RTXPTErrorCode::OverlayFailed;
     }
-    //Raw displays the one path each pixel traced this frame; the other modes have denoised or reconstructed theirs.
-    const bool       bNoisyHDR = !IsNrdDenoised() && !bReconstruction;
+    //Raw displays the one path each pixel traced this frame; the other modes have denoised, upscaled or reconstructed
+    //theirs.
+    const bool       bRaw = !IsNrdDenoised() && !bDisplayHDR;
     RTXPTMeterSource MeterSource;
-    if (bNoisyHDR)
+    if (bRaw)
         MeterSource.SamplesPerPixel = 1;
     const auto PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler, MeterSource);
     if (PostCode != RTXPTErrorCode::Ok)

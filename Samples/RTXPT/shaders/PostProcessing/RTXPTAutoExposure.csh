@@ -150,14 +150,20 @@ void MeterLuminance(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, 
     }
 }
 
-// What the valid pixels of block Block add to the sum of the log2 luminances (x) and to the weighted one (y) when each
-// counts with the mean luminance of the block, weighted by GetCenterWeight for y, instead of its own. At a few paths per
-// pixel most pixels are black and the others hold the light of the scene: their log2 has a mean far below that of the
-// image they converge to, while the mean of a block keeps the light. Taking the log2 of each block still keeps a small
-// bright part of the view from deciding the exposure alone.
+// The tiles of the view along X and Y.
+uint2 GetTileGrid()
+{
+    return uint2(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX);
+}
+
+// The sum of the log2 luminances of the valid pixels of block Block (x) and their sum weighted by GetCenterWeight (y),
+// taking each pixel at the mean luminance of the block, for y the weighted mean. At a few paths per pixel most pixels
+// are black and the others hold the light of the scene: the mean of their own log2 is far below that of the image they
+// converge to, while the mean of a block keeps the light. Taking the log2 of each block still keeps a small bright part
+// of the view from deciding the exposure alone.
 float2 GetBlockLogSums(uint2 Block)
 {
-    const uint2 Tiles = uint2(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX);
+    const uint2 Tiles = GetTileGrid();
     const uint2 First = Block * RTXPT_AUTO_EXPOSURE_BLOCK_TILES;
     const uint2 End   = min(First + RTXPT_AUTO_EXPOSURE_BLOCK_TILES, Tiles);
 
@@ -185,8 +191,7 @@ float2 GetBlockLogSums(uint2 Block)
 // GetBlockLogSums summed over the blocks thread Index of the group takes.
 float2 GetThreadBlockLogSums(uint Index)
 {
-    const uint2 Tiles  = uint2(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX);
-    const uint2 Blocks = (Tiles + RTXPT_AUTO_EXPOSURE_BLOCK_TILES - 1) / RTXPT_AUTO_EXPOSURE_BLOCK_TILES;
+    const uint2 Blocks = (GetTileGrid() + RTXPT_AUTO_EXPOSURE_BLOCK_TILES - 1) / RTXPT_AUTO_EXPOSURE_BLOCK_TILES;
 
     float2 Sums = 0;
     for (uint I = Index; I < Blocks.x * Blocks.y; I += RTXPT_AUTO_EXPOSURE_REDUCE_GROUP)
@@ -194,14 +199,32 @@ float2 GetThreadBlockLogSums(uint Index)
     return Sums;
 }
 
+// The mean over the valid samples of the view, from their sum Sum and their sum WeightedSum weighted by GetCenterWeight,
+// for the count and the weights ReduceGroup left in thread 0. Valid samples whose weights are all 0 (only at the corners
+// of a view metered at full centre weight) count alike instead.
+float GetReducedMean(float Sum, float WeightedSum)
+{
+    return s_WeightSums[0] > 0 ? WeightedSum / s_WeightSums[0] : Sum / float(s_Counts[0]);
+}
+
+// The mean log2 luminance of the view, from the sums Adapt reduced into thread 0: those of the pixels, and those of the
+// blocks in the linear ones. Limiting the gap between both means keeps the pixels that no light has reached yet, which a
+// dimly lit scene has after any number of samples, from raising the exposure.
+float GetReducedMeanLog()
+{
+    const float PixelMean = GetReducedMean(s_Sums[0], s_WeightedSums[0]);
+    if (g_Const.NoisyHDR == 0)
+        return PixelMean;
+    const float BlockMean = GetReducedMean(s_LinearSums[0], s_WeightedLinearSums[0]);
+    return lerp(BlockMean, max(PixelMean, BlockMean - RTXPT_AUTO_EXPOSURE_MAX_PIXEL_LOG_GAP), g_Const.PixelLogWeight);
+}
+
 // Reduces the tiles to the mean log2 luminance, weighted by GetCenterWeight, and writes the pending state
-// (RTXPTAutoExposureShared.h). PixelLogWeight blends the mean of the pixels with that of the blocks (GetBlockLogSums).
-// Valid samples whose weights are all 0 (only at the corners of a view metered at full centre weight) count alike
-// instead. The base starts within the limits less the compensation, so it never accumulates beyond them. Without valid
-// samples it holds, and an initialization waits for the first frame with some. The first valid meter after a seed sets
-// the base to its target; later ones move it towards the target by 1 - exp(-DeltaSeconds / tau), tau the brighten time
-// constant when the target is brighter and the darken one otherwise, a 0 reaching it at once and an invalid delta
-// holding.
+// (RTXPTAutoExposureShared.h). The base starts within the limits less the compensation, so it never accumulates beyond
+// them. Without valid samples it holds, and an initialization waits for the first frame with some. The first valid meter
+// after a seed sets the base to its target; later ones move it towards the target by 1 - exp(-DeltaSeconds / tau), tau
+// the brighten time constant when the target is brighter and the darken one otherwise, a 0 reaching it at once and an
+// invalid delta holding.
 [numthreads(RTXPT_AUTO_EXPOSURE_REDUCE_GROUP, 1, 1)]
 void Adapt(uint Index : SV_GroupIndex)
 {
@@ -214,12 +237,13 @@ void Adapt(uint Index : SV_GroupIndex)
         Total.WeightedSum += Tile.WeightedSum;
         Total.WeightSum += Tile.WeightSum;
     }
-    // Both means divide by the same count and weights, so blending each thread's sums blends the means.
-    if (g_Const.PixelLogWeight < 1)
+    // Only the blocks read the linear sums of the tiles, so the reduction of the group carries the log2 sums of the blocks
+    // in their place (GetReducedMeanLog).
+    if (g_Const.NoisyHDR != 0)
     {
-        const float2 BlockSums = GetThreadBlockLogSums(Index);
-        Total.Sum              = lerp(BlockSums.x, Total.Sum, g_Const.PixelLogWeight);
-        Total.WeightedSum      = lerp(BlockSums.y, Total.WeightedSum, g_Const.PixelLogWeight);
+        const float2 BlockSums  = GetThreadBlockLogSums(Index);
+        Total.LinearSum         = BlockSums.x;
+        Total.WeightedLinearSum = BlockSums.y;
     }
     ReduceGroup(Index, Total);
     if (Index != 0)
@@ -241,8 +265,7 @@ void Adapt(uint Index : SV_GroupIndex)
     uint  Event    = RTXPT_AUTO_EXPOSURE_EVENT_NO_SAMPLES;
     if (Samples != 0)
     {
-        const bool bWeighted = s_WeightSums[0] > 0;
-        MeanLog              = bWeighted ? s_WeightedSums[0] / s_WeightSums[0] : s_Sums[0] / float(Samples);
+        MeanLog = GetReducedMeanLog();
         Target  = clamp(g_Const.Log2Key - MeanLog, Low, High);
         if (!Initialized)
         {
@@ -323,7 +346,7 @@ void BuildLocalGrid(uint3 Tile : SV_GroupID, uint3 Pixel : SV_DispatchThreadID, 
 // after its lookup.
 void BlurLocalGrid(int3 Cell, int3 Axis, float Sigma)
 {
-    const int3 Size = int3(g_Const.TilesX, g_Const.TileCount / g_Const.TilesX, RTXPT_LOCAL_EXPOSURE_BINS);
+    const int3 Size = int3(GetTileGrid(), RTXPT_LOCAL_EXPOSURE_BINS);
     if (any(Cell >= Size))
         return;
     float2 Sum = 0;

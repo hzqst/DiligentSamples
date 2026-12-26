@@ -188,15 +188,17 @@ private:
 
     RefCntAutoPtr<IPipelineState> CreatePipeline(IShaderSourceInputStreamFactory* Shaders, const char* Name, const char* EntryPoint);
     bool                          UpdateConstants(IDeviceContext* Context);
-    bool                          PrepareTiles(Uint32 Width, Uint32 Height);
-    bool                          PrepareLocal(Uint32 TilesX, Uint32 TilesY);
-    bool                          CreatePass(IShaderSourceInputStreamFactory*       Shaders,
-                                             const char*                            Name,
-                                             const char*                            EntryPoint,
-                                             RefCntAutoPtr<IPipelineState>&         PSO,
-                                             RefCntAutoPtr<IShaderResourceBinding>& SRB);
-    bool                          Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY, Uint32 GroupsZ = 1);
-    void                          UpdateLocalGrid(IDeviceContext* Context, ITexture* HDR, Uint32 TilesX, Uint32 TilesY);
+    //Whether the frame in flight takes the target of its meter at once (RTXPTMeterSource::ContinuesAccumulation).
+    bool IsConverging() const;
+    bool PrepareTiles(Uint32 Width, Uint32 Height);
+    bool PrepareLocal(Uint32 TilesX, Uint32 TilesY);
+    bool CreatePass(IShaderSourceInputStreamFactory*       Shaders,
+                    const char*                            Name,
+                    const char*                            EntryPoint,
+                    RefCntAutoPtr<IPipelineState>&         PSO,
+                    RefCntAutoPtr<IShaderResourceBinding>& SRB);
+    bool Dispatch(IDeviceContext* Context, IShaderResourceBinding* SRB, IPipelineState* PSO, Uint32 GroupsX, Uint32 GroupsY, Uint32 GroupsZ = 1);
+    void UpdateLocalGrid(IDeviceContext* Context, ITexture* HDR, Uint32 TilesX, Uint32 TilesY);
 
     //Declared first, so they are released last: the pipelines are created from them.
     RefCntAutoPtr<IRenderStateCache>      m_Cache;

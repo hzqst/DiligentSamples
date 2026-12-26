@@ -20,10 +20,11 @@ static_assert(kLocalBins == kTileSize, "BuildLocalGrid assigns one bin per threa
 constexpr Uint32 kStateTexels       = 2;
 constexpr Uint32 kStateTextureCount = 2;
 
-//The samples per pixel up to which the meter reads blocks of pixels alone, and from which it reads single pixels alone;
-//between them it blends both by the log2 of the samples (GetPixelLogWeight). In hl_c01_a1 the target of 1 and 2 samples
-//is then about 0.2 stops from that of the converged image, and that of 4 or more within 0.07 stops, while blocks alone
-//would show the converged image 0.3 stops darker (HLND2T/HLND2T-DiligentGraphics#2806).
+//The samples per pixel up to which the meter of a noisy HDR reads blocks of pixels alone, and from which it reads single
+//pixels alone as far as RTXPT_AUTO_EXPOSURE_MAX_PIXEL_LOG_GAP lets it; between them it blends both by the log2 of the
+//samples (GetPixelLogWeight). The target of a paused Reference in hl_c01_a1 is then within about 0.2 stops of that of its
+//converged image from the first sample on, while blocks alone would show the converged image 0.3 stops darker
+//(HLND2T/HLND2T-DiligentGraphics#2806). Keep both in sync with ExposureTestSupport.cpp of the render backend.
 constexpr float kBlockMeterSamples = 2.0f;
 constexpr float kPixelMeterSamples = 128.0f;
 
@@ -58,9 +59,9 @@ struct RTXPTAutoExposureConstants
     float  CenterWeight    = 0;
     float  LocalStrength   = 0;
     float  PixelLogWeight  = 0;
+    Uint32 NoisyHDR        = 0;
     float  Padding0        = 0;
     float  Padding1        = 0;
-    float  Padding2        = 0;
 };
 static_assert(sizeof(RTXPTAutoExposureConstants) == 80, "RTXPTAutoExposureConstants must match RTXPTAutoExposureShared.h");
 
@@ -221,10 +222,16 @@ void RTXPTAutoExposure::RequestSeed(RTXPTAutoExposureSeedReason Reason)
         m_Stats.PendingSeed = Reason;
 }
 
+bool RTXPTAutoExposure::IsConverging() const
+{
+    return m_Source.ContinuesAccumulation && m_Stats.LastTimeStatus == RTXPTAutoExposureTimeStatus::NotAdvanced;
+}
+
 bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
 {
-    //Zero time constants reach the target at once, whatever the time step.
-    const bool bConverging = m_Stats.LastTimeStatus == RTXPTAutoExposureTimeStatus::Converging;
+    //A converging frame has no time step; a valid step of any length with zero time constants reaches the target at once.
+    const bool bConverging = IsConverging();
+    const bool bAdapts     = m_bValidDelta || bConverging;
 
     RTXPTAutoExposureConstants Constants;
     Constants.SeedEV          = m_Params.SeedEV;
@@ -236,7 +243,7 @@ bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
     Constants.DarkenSeconds   = bConverging ? 0.0f : m_Params.DarkenSeconds;
     Constants.DeltaSeconds    = m_Stats.LastDeltaSeconds;
     Constants.Seed            = m_bFrameSeed ? 1u : 0u;
-    Constants.ValidDelta      = m_bValidDelta || bConverging ? 1u : 0u;
+    Constants.ValidDelta      = bAdapts ? 1u : 0u;
     Constants.Width           = m_Stats.MeterWidth;
     Constants.Height          = m_Stats.MeterHeight;
     Constants.TilesX          = m_TilesX;
@@ -244,6 +251,7 @@ bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
     Constants.CenterWeight    = m_Params.CenterWeight;
     Constants.LocalStrength   = m_Params.LocalStrength;
     Constants.PixelLogWeight  = GetPixelLogWeight(m_Source.SamplesPerPixel);
+    Constants.NoisyHDR        = m_Source.SamplesPerPixel != RTXPTConvergedSamplesPerPixel ? 1u : 0u;
     MapHelper<RTXPTAutoExposureConstants> Mapped{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
     if (!Mapped)
         return false;
@@ -401,7 +409,8 @@ float RTXPTAutoExposure::GetLocalLogOffset() const
 
 RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers, const RTXPTMeterSource& Source)
 {
-    if (!Context || !HDR || !Width || !Height || HDR->GetDesc().Width < Width || HDR->GetDesc().Height < Height || !Source.SamplesPerPixel)
+    const bool bCovered = HDR && Width && Height && HDR->GetDesc().Width >= Width && HDR->GetDesc().Height >= Height;
+    if (!Context || !bCovered || !Source.SamplesPerPixel)
         return RTXPTErrorCode::InvalidArgument;
     //Once per begun frame.
     if (!m_bFrameBegun || m_Stats.PendingReady)
@@ -411,8 +420,6 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
     m_Stats.MeterWidth  = Width;
     m_Stats.MeterHeight = Height;
     m_Source            = Source;
-    if (Source.ContinuesAccumulation && m_Stats.LastTimeStatus == RTXPTAutoExposureTimeStatus::NotAdvanced)
-        m_Stats.LastTimeStatus = RTXPTAutoExposureTimeStatus::Converging;
     if (!UpdateConstants(Context))
         return RTXPTErrorCode::AutoExposureFailed;
 
@@ -436,6 +443,9 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
         UpdateLocalGrid(Context, HDR, m_TilesX, TilesY);
     }
     m_bLocalMetered = bLocal;
+    //Only now: a meter that fails leaves the time status of the frame as it was for the next attempt.
+    if (IsConverging())
+        m_Stats.LastTimeStatus = RTXPTAutoExposureTimeStatus::Converging;
     ++m_Stats.Meters;
     m_MeteredIndex       = Pending;
     m_bMetered           = true;
