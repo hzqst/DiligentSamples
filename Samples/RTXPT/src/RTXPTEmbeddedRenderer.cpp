@@ -961,7 +961,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     }
     //The display post processing meters, blooms and tone maps the processed radiance, the accumulated HDR, and leaves it
     //and the accumulated radiance unchanged.
-    const auto PostCode = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV);
+    RTXPTMeterSource MeterSource;
+    MeterSource.SamplesPerPixel       = Samples;
+    MeterSource.ContinuesAccumulation = Samples > 1u;
+    const auto PostCode               = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV, nullptr, MeterSource);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);

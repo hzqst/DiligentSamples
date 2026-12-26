@@ -380,7 +380,12 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
         if (!Overlay->Render(Attribs))
             return RTXPTErrorCode::OverlayFailed;
     }
-    const auto PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler);
+    //Raw displays the one path each pixel traced this frame; the other modes have denoised or reconstructed theirs.
+    const bool       bNoisyHDR = !IsNrdDenoised() && !bReconstruction;
+    RTXPTMeterSource MeterSource;
+    if (bNoisyHDR)
+        MeterSource.SamplesPerPixel = 1;
+    const auto PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler, MeterSource);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     ++m_Stats.CompletedFrames;

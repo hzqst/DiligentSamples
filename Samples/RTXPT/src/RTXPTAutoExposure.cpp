@@ -4,6 +4,7 @@
 #include "GraphicsTypesX.hpp"
 #include "MapHelper.hpp"
 #include "RenderStateCache.h"
+#include <algorithm>
 #include <cmath>
 #include <iterator>
 
@@ -18,6 +19,13 @@ constexpr Uint32 kLocalBins      = 16;
 static_assert(kLocalBins == kTileSize, "BuildLocalGrid assigns one bin per thread in a row");
 constexpr Uint32 kStateTexels       = 2;
 constexpr Uint32 kStateTextureCount = 2;
+
+//The samples per pixel up to which the meter reads blocks of pixels alone, and from which it reads single pixels alone;
+//between them it blends both by the log2 of the samples (GetPixelLogWeight). In hl_c01_a1 the target of 1 and 2 samples
+//is then about 0.2 stops from that of the converged image, and that of 4 or more within 0.07 stops, while blocks alone
+//would show the converged image 0.3 stops darker (HLND2T/HLND2T-DiligentGraphics#2806).
+constexpr float kBlockMeterSamples = 2.0f;
+constexpr float kPixelMeterSamples = 128.0f;
 
 //The separable passes of the local exposure grid, in the order RTXPTAutoExposure::UpdateLocalGrid runs them.
 struct LocalBlurPass
@@ -49,18 +57,32 @@ struct RTXPTAutoExposureConstants
     Uint32 TileCount       = 0;
     float  CenterWeight    = 0;
     float  LocalStrength   = 0;
+    float  PixelLogWeight  = 0;
+    float  Padding0        = 0;
+    float  Padding1        = 0;
+    float  Padding2        = 0;
 };
-static_assert(sizeof(RTXPTAutoExposureConstants) == 64, "RTXPTAutoExposureConstants must match RTXPTAutoExposureShared.h");
+static_assert(sizeof(RTXPTAutoExposureConstants) == 80, "RTXPTAutoExposureConstants must match RTXPTAutoExposureShared.h");
 
-//RTXPTAutoExposureTile: the sum of a tile's log2 luminances and their count, and the weighted sum and the weights.
-constexpr Uint32 kTileStride = sizeof(float) + sizeof(Uint32) + 2 * sizeof(float);
-static_assert(kTileStride == 16, "RTXPTAutoExposureTile must match RTXPTAutoExposureShared.h");
+//RTXPTAutoExposureTile: the sum of a tile's log2 luminances and their count, the weighted sum and the weights, and the
+//sum of its linear luminances and the weighted one.
+constexpr Uint32 kTileStride = sizeof(float) + sizeof(Uint32) + 4 * sizeof(float);
+static_assert(kTileStride == 24, "RTXPTAutoExposureTile must match RTXPTAutoExposureShared.h");
 
 //Whether Value is a finite number in [0, 1].
 bool IsUnitFraction(float Value)
 {
     //NaN fails both comparisons.
     return Value >= 0.0f && Value <= 1.0f;
+}
+
+//RTXPTAutoExposureConstants::PixelLogWeight for an HDR of SamplesPerPixel (RTXPTMeterSource): 0 up to
+//kBlockMeterSamples, 1 from kPixelMeterSamples on.
+float GetPixelLogWeight(Uint32 SamplesPerPixel)
+{
+    const float First = std::log2(kBlockMeterSamples);
+    const float Last  = std::log2(kPixelMeterSamples);
+    return std::clamp((std::log2(static_cast<float>(SamplesPerPixel)) - First) / (Last - First), 0.0f, 1.0f);
 }
 } // namespace
 
@@ -95,6 +117,7 @@ const char* GetRTXPTAutoExposureTimeStatusName(RTXPTAutoExposureTimeStatus Statu
         case RTXPTAutoExposureTimeStatus::Clamped: return "clamped";
         case RTXPTAutoExposureTimeStatus::NoAnchor: return "no_anchor";
         case RTXPTAutoExposureTimeStatus::NotAdvanced: return "not_advanced";
+        case RTXPTAutoExposureTimeStatus::Converging: return "converging";
         case RTXPTAutoExposureTimeStatus::Backwards: return "backwards";
         case RTXPTAutoExposureTimeStatus::NonFinite: return "non_finite";
     }
@@ -200,23 +223,27 @@ void RTXPTAutoExposure::RequestSeed(RTXPTAutoExposureSeedReason Reason)
 
 bool RTXPTAutoExposure::UpdateConstants(IDeviceContext* Context)
 {
+    //Zero time constants reach the target at once, whatever the time step.
+    const bool bConverging = m_Stats.LastTimeStatus == RTXPTAutoExposureTimeStatus::Converging;
+
     RTXPTAutoExposureConstants Constants;
     Constants.SeedEV          = m_Params.SeedEV;
     Constants.CompensationEV  = m_Params.CompensationEV;
     Constants.MinEV           = m_Params.MinEV;
     Constants.MaxEV           = m_Params.MaxEV;
     Constants.Log2Key         = std::log2(m_Params.Key);
-    Constants.BrightenSeconds = m_Params.BrightenSeconds;
-    Constants.DarkenSeconds   = m_Params.DarkenSeconds;
+    Constants.BrightenSeconds = bConverging ? 0.0f : m_Params.BrightenSeconds;
+    Constants.DarkenSeconds   = bConverging ? 0.0f : m_Params.DarkenSeconds;
     Constants.DeltaSeconds    = m_Stats.LastDeltaSeconds;
     Constants.Seed            = m_bFrameSeed ? 1u : 0u;
-    Constants.ValidDelta      = m_bValidDelta ? 1u : 0u;
+    Constants.ValidDelta      = m_bValidDelta || bConverging ? 1u : 0u;
     Constants.Width           = m_Stats.MeterWidth;
     Constants.Height          = m_Stats.MeterHeight;
     Constants.TilesX          = m_TilesX;
     Constants.TileCount       = m_TileCount;
     Constants.CenterWeight    = m_Params.CenterWeight;
     Constants.LocalStrength   = m_Params.LocalStrength;
+    Constants.PixelLogWeight  = GetPixelLogWeight(m_Source.SamplesPerPixel);
     MapHelper<RTXPTAutoExposureConstants> Mapped{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
     if (!Mapped)
         return false;
@@ -260,6 +287,7 @@ RTXPTErrorCode RTXPTAutoExposure::BeginFrame(IDeviceContext* Context, const RTXP
     if (!m_Ready || !Context || !Params.Enabled || !IsValidRTXPTAutoExposure(Params))
         return RTXPTErrorCode::InvalidArgument;
     m_Params    = Params;
+    m_Source    = {};
     m_FrameTime = Time;
     //The step from the last committed frame, positive and finite, at most RTXPTMaxAutoExposureDeltaSeconds; any other
     //time holds the adaptation. A seed initializes from its first metered frame instead of adapting.
@@ -371,9 +399,9 @@ float RTXPTAutoExposure::GetLocalLogOffset() const
     return -m_Params.CompensationEV - std::log2(m_Params.Key);
 }
 
-RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers)
+RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers, const RTXPTMeterSource& Source)
 {
-    if (!Context || !HDR || !Width || !Height || HDR->GetDesc().Width < Width || HDR->GetDesc().Height < Height)
+    if (!Context || !HDR || !Width || !Height || HDR->GetDesc().Width < Width || HDR->GetDesc().Height < Height || !Source.SamplesPerPixel)
         return RTXPTErrorCode::InvalidArgument;
     //Once per begun frame.
     if (!m_bFrameBegun || m_Stats.PendingReady)
@@ -382,6 +410,9 @@ RTXPTErrorCode RTXPTAutoExposure::Meter(IDeviceContext* Context, ITexture* HDR, 
         return RTXPTErrorCode::AutoExposureFailed;
     m_Stats.MeterWidth  = Width;
     m_Stats.MeterHeight = Height;
+    m_Source            = Source;
+    if (Source.ContinuesAccumulation && m_Stats.LastTimeStatus == RTXPTAutoExposureTimeStatus::NotAdvanced)
+        m_Stats.LastTimeStatus = RTXPTAutoExposureTimeStatus::Converging;
     if (!UpdateConstants(Context))
         return RTXPTErrorCode::AutoExposureFailed;
 

@@ -11,6 +11,10 @@
 #define RTXPT_AUTO_EXPOSURE_TILE_SIZE    16
 #define RTXPT_AUTO_EXPOSURE_REDUCE_GROUP 256
 
+// Adapt can average the linear luminance of blocks of this many tiles along X and Y before it takes their log2
+// (RTXPTAutoExposureConstants::PixelLogWeight).
+#define RTXPT_AUTO_EXPOSURE_BLOCK_TILES 2
+
 // Local exposure (RTXPTAutoExposure.csh BuildLocalGrid and BlurLocal*, ToneMapping.ps.hlsli GetLocalExposure).
 // The bilateral grid (RG32F, one cell per tile and bin) holds the sum of the log2 luminances splatted into a cell and
 // the sum of their weights. Bin b is the log2 luminance RTXPT_LOCAL_EXPOSURE_MIN_EV + b stops from the key under the
@@ -82,16 +86,25 @@ struct RTXPTAutoExposureConstants
     float CenterWeight;
     // Strength of local correction and highlight compression. Zero skips the grid.
     float LocalStrength;
+
+    // Which mean log2 luminance Adapt uses: 1 that of the pixels, 0 that of the mean luminance of each block of
+    // RTXPT_AUTO_EXPOSURE_BLOCK_TILES x RTXPT_AUTO_EXPOSURE_BLOCK_TILES tiles, and values between blend the two.
+    float PixelLogWeight;
+    float Padding0;
+    float Padding1;
+    float Padding2;
 };
 
 // The sum of the log2 luminances of the valid pixels of a tile and their count, and the sum of those luminances weighted
-// by the centre weight of their pixels and of the weights.
+// by the centre weight of their pixels and of the weights; then the sum of their linear luminances, alone and weighted.
 struct RTXPTAutoExposureTile
 {
     float Sum;
     uint  Count;
     float WeightedSum;
     float WeightSum;
+    float LinearSum;
+    float WeightedLinearSum;
 };
 
 #endif // __RTXPT_AUTO_EXPOSURE_SHARED_H__

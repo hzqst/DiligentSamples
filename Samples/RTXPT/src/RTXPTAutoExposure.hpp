@@ -5,6 +5,7 @@
 #include "Buffer.h"
 #include "PipelineState.h"
 #include "ShaderResourceBinding.h"
+#include <limits>
 
 namespace Diligent
 {
@@ -55,6 +56,21 @@ struct RTXPTAutoExposureParameters
 //Whether Params are ones Render accepts (RTXPTAutoExposureParameters), whatever Enabled.
 bool IsValidRTXPTAutoExposure(const RTXPTAutoExposureParameters& Params);
 
+//The samples per pixel of an HDR without the noise of path tracing: a denoised, reconstructed or rasterized one.
+constexpr Uint32 RTXPTConvergedSamplesPerPixel = std::numeric_limits<Uint32>::max();
+
+//Where the HDR of a frame comes from, which decides how RTXPTAutoExposure::Meter reads it.
+struct RTXPTMeterSource
+{
+    //The path samples each pixel averages when nothing has denoised them, at least 1. The fewer there are, the more of
+    //the mean log2 luminance comes from blocks of pixels, whose mean luminance the noise hardly changes, instead of from
+    //single pixels, most of which are black at one sample.
+    Uint32 SamplesPerPixel = RTXPTConvergedSamplesPerPixel;
+    //Whether the HDR adds samples to the accumulation of the frame before it. While no time passes, such a frame takes
+    //the target of its meter at once instead of holding: a paused scene still converges, and its exposure with it.
+    bool ContinuesAccumulation = false;
+};
+
 //Why a frame starts from the seed instead of the committed state. None continues the committed state.
 enum class RTXPTAutoExposureSeedReason : Uint32
 {
@@ -76,6 +92,8 @@ enum class RTXPTAutoExposureTimeStatus : Uint32
     NoAnchor,
     //No time passed (a paused scene): the adaptation holds.
     NotAdvanced,
+    //No time passed, but the HDR continued its accumulation (RTXPTMeterSource): the meter's target is reached at once.
+    Converging,
     //The time went back: the adaptation holds, and the commit of the frame restarts the clock at its time.
     Backwards,
     //The time of the frame is not finite: the adaptation holds and its commit keeps the previous time.
@@ -122,9 +140,9 @@ struct RTXPTAutoExposureStats
  *     or the seed, with the frame's compensation and limits. Ray reconstruction and tone mapping read it; it does not
  *     change until the next BeginFrame.
  *  2. Meter reduces the log2 luminance of the frame's linear HDR before Bloom and writes the pending state from it
- *     (RTXPTAutoExposure.csh). The frame's colors keep the exposure of step 1. With a local strength it also writes the
- *     bilateral grid (GetLocalExposureGrid). Tone mapping samples it with the same pre-Bloom HDR to obtain a correction
- *     relative to the exposure of step 1.
+ *     (RTXPTAutoExposure.csh), reading a noisy HDR in blocks of pixels (RTXPTMeterSource). The frame's colors keep the
+ *     exposure of step 1. With a local strength it also writes the bilateral grid (GetLocalExposureGrid). Tone mapping
+ *     samples it with the same pre-Bloom HDR to obtain a correction relative to the exposure of step 1.
  *  3. The host commits the pending state once it has accepted the whole frame, or aborts it. Committing swaps the two
  *     state textures and takes the frame's time as the start of the next step; nothing waits for the GPU. A frame that is
  *     not committed leaves the committed state, its time and a requested seed as they were.
@@ -142,9 +160,10 @@ public:
     void RequestSeed(RTXPTAutoExposureSeedReason Reason);
     //Step 1 for a frame at Time (scene seconds); Params must be valid and enabled. Aborts an uncommitted pending state.
     RTXPTErrorCode BeginFrame(IDeviceContext* Context, const RTXPTAutoExposureParameters& Params, double Time);
-    //Step 2: meters the Width x Height top left of HDR, which must cover it. Fails with AutoExposureFailed when the
-    //metering tiles cannot be created or the frame was not begun.
-    RTXPTErrorCode Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers);
+    //Step 2: meters the Width x Height top left of HDR, which must cover it and comes from Source. Fails with
+    //InvalidArgument for a source without samples and with AutoExposureFailed when the metering tiles cannot be created
+    //or the frame was not begun.
+    RTXPTErrorCode Meter(IDeviceContext* Context, ITexture* HDR, Uint32 Width, Uint32 Height, IRTXPTPassMarkers* Markers, const RTXPTMeterSource& Source = {});
     //Step 3. Both do nothing without a metered frame.
     void Commit();
     void Abort();
@@ -195,6 +214,8 @@ private:
     RefCntAutoPtr<IShaderResourceBinding> m_BlurSRB[kBlurAxes];
     RTXPTAutoExposureParameters           m_Params;
     RTXPTAutoExposureStats                m_Stats;
+    //The source of the HDR of the frame in flight, the default until its meter.
+    RTXPTMeterSource m_Source;
     //The time of the last committed frame with a finite time, and that of the frame in flight.
     double m_AnchorTime  = 0;
     double m_FrameTime   = 0;
