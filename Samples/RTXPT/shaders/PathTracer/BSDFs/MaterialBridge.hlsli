@@ -232,14 +232,11 @@ namespace Bridge
         return getPSDBlockMotionVectorsAtSurfaceType(material) != 0u;
     }
 
+    // Read whatever RTXPT_ENABLE_MATERIAL_PSD_BRIDGE is: without it the layer that passes through glass ends on its back.
     uint getPSDDominantDeltaLobeP1(MaterialPTData material)
     {
-#if RTXPT_ENABLE_MATERIAL_PSD_BRIDGE
         return (material.pathDecompositionFlags & kMaterialPathDecompositionFlagPSDDominantDeltaLobeP1Mask) >>
             kMaterialPathDecompositionFlagPSDDominantDeltaLobeP1Shift;
-#else
-        return 0u;
-#endif
     }
 
     bool ignoreMeshTangentSpace(MaterialPTData material)
