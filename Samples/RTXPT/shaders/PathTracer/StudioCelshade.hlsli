@@ -64,6 +64,11 @@ static const float STUDIO_MIN_SHADOW_LOG_COLOR = 1e-3;
 //direction points up or down: near 0 for a level head, 1 for one looking straight up or down.
 static const float STUDIO_FACE_COSINE_POWER = 10.0;
 
+//The horizontal length of the unit direction to a light up to which a face has no terminator of it, and that from which on
+//it has all of it, as in MetaHookSv.
+static const float STUDIO_FACE_OVERHEAD_START = 0.05;
+static const float STUDIO_FACE_OVERHEAD_END   = 0.2;
+
 //Narrows the ramp of rim light.
 static const float STUDIO_RIM_POWER = 5.0;
 
@@ -108,6 +113,14 @@ float3 GetStudioFaceLightDirection(studio_celshade_ubo_t params, float3 lightDir
     float  faceDot    = dot(headForward, -lightDirection);
 
     return lerp(adjusted, headForward * sign(faceDot), faceCosine);
+}
+
+//share, that of a light a face takes by the flattened direction to it, or all of the light as the light comes to be right
+//above or below: a vertical direction has no horizontal part to flatten it to, and would leave a hard shade across the
+//face. horizontalLength is that of the unit direction to the light before it is flattened.
+float FadeStudioFaceTerminator(float share, float horizontalLength)
+{
+    return lerp(1.0, share, smoothstep(STUDIO_FACE_OVERHEAD_START, STUDIO_FACE_OVERHEAD_END, horizontalLength));
 }
 
 //The normal of a face at position turned by blend into that of a sphere around headOrigin, which has none at its center.

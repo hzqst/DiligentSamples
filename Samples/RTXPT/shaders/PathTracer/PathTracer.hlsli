@@ -132,14 +132,14 @@ namespace PathTracer
 
     // The shading normal by which a visibility ray toward a light picks its side of the surface (MakeVisibilityOrigin): of
     // a cel shaded surface, the one EvalLightBSDFValueComponents lights it by, for a light that BSDF rays cannot hit. A
-    // surface that faces every local light has none: the ray leaves the side of the triangle, whose normal is faceNormal,
-    // that it goes to, so that it does not meet the triangle itself.
+    // face may take light from behind its normals (GetLocalLightShare): the ray leaves the side of the triangle, whose normal
+    // is faceNormal, that it goes to, so that it does not meet the triangle itself.
     float3 GetLightVisibilityNormal(SurfaceBSDFData bsdfData, float3 faceNormal, bool sampleableByBSDF)
     {
         if (!bsdfData.IsCelshaded() || sampleableByBSDF)
             return bsdfData.N;
 
-        return bsdfData.celshadeFacesLocalLights ? faceNormal : bsdfData.celshadeNormal;
+        return bsdfData.celshadeFace ? faceNormal : bsdfData.celshadeNormal;
     }
 
     float ComputeShadowNoLFadeout(float3 lightDir, float3 vertexNormal, float shadowNoLFadeout)
@@ -149,11 +149,12 @@ namespace PathTracer
             1.0;
     }
 
-    // ComputeShadowNoLFadeout for a local light: none on a surface that faces every such light, unless BSDF rays hit it too.
+    // ComputeShadowNoLFadeout for a local light: none on a face, which may take light from behind its triangle
+    // (GetLocalLightShare), unless BSDF rays hit the light too.
     float ComputeLocalLightNoLFadeout(SurfaceBSDFData bsdfData, float3 lightDir, float3 vertexNormal, float shadowNoLFadeout, bool sampleableByBSDF)
     {
-        const bool facesLight = bsdfData.celshadeFacesLocalLights && !sampleableByBSDF;
-        return facesLight ? 1.0 : ComputeShadowNoLFadeout(lightDir, vertexNormal, shadowNoLFadeout);
+        const bool lightsFace = bsdfData.celshadeFace && !sampleableByBSDF;
+        return lightsFace ? 1.0 : ComputeShadowNoLFadeout(lightDir, vertexNormal, shadowNoLFadeout);
     }
 
     // The sun of RTXPTSunConstants as a directional light. The sun is neither in the environment nor in the light list:
