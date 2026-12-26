@@ -139,7 +139,14 @@ float GetStudioCelshadeBand(studio_celshade_ubo_t params, float NdotL)
         NdotL);
 }
 
-//The band of a face that hair shadows, whose GetStudioCelshadeBand is band.
+//GetStudioCelshadeBand of a face, lit as the light of its model, which falls along the unit direction lightDirection, comes
+//to be vertical (see FadeStudioFaceTerminator).
+float GetStudioFaceBand(studio_celshade_ubo_t params, float NdotL, float3 lightDirection)
+{
+    return FadeStudioFaceTerminator(GetStudioCelshadeBand(params, NdotL), length(lightDirection.xy));
+}
+
+//The band of a face that hair shadows, whose GetStudioFaceBand is band.
 float GetStudioHairShadowBand(float band, bool bShadowed)
 {
     return bShadowed ? 0.0 : lerp(STUDIO_HAIR_SHADOW_LIT_BAND, 1.0, band);

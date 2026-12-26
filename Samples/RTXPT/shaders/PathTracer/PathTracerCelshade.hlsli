@@ -193,7 +193,9 @@ namespace PathTracer
             adjustedLight;
 
         const float  NdotL = dot(-studioNormal, bandLight);
-        float        band  = GetStudioCelshadeBand(celshade.params, NdotL);
+        float        band  = isFace ?
+            GetStudioFaceBand(celshade.params, NdotL, lightDirection) :
+            GetStudioCelshadeBand(celshade.params, NdotL);
         if (HasCelshadeHairShadow(celshade))
             band = GetStudioHairShadowBand(band, shadowedByHair);
 
