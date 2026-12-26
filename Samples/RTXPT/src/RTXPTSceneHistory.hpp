@@ -79,6 +79,9 @@ public:
             // Cel shading makes another image of the surface, whose colors its history does not have.
             if (!HasSameCelshadeStyle(Previous.GetCelshade(I), Current.GetCelshade(I)))
                 return nullptr;
+            // So does another opacity, which a material that turns transmissive or no longer is changes as well.
+            if (Previous.GetOpacity(I) != Current.GetOpacity(I))
+                return nullptr;
 
             const auto& pBefore = Previous.Materials[I];
             const auto& pAfter  = Current.Materials[I];

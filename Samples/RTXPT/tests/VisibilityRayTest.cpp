@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -627,8 +628,43 @@ RWStructuredBuffer<uint4> u_Hits;
             }
         }
     }
+
+    // Every ray passes through the surfaces of an instance of opacity 0.
     Subs = OpaqueSubs;
+    for (auto& Sub : Subs)
+        Sub.Opacity = 0;
     Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const auto Absent = TraceAndRead();
+    for (Uint32 N = 0; N < 48; ++N)
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+            Require(Absent[N * 4 + Channel] == 1, "A surface of opacity 0 was hit");
+
+    // The alpha of alpha tested materials blends in an instance whose opacity is below 1. The cutoff compares the alpha of
+    // the texture alone, so that a base color alpha of 0 hides the surfaces only where they blend.
+    for (auto& Sub : Subs)
+        Sub.Opacity = std::nextafter(1.0f, 0.0f);
+    for (auto& Mat : Materials)
+    {
+        Mat.flags             = kMaterialFlag_HasBaseColorTexture | kMaterialFlag_AlphaTested;
+        Mat.baseColorFactor.w = 0;
+    }
+    Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    UploadMaterials();
+    const auto Blended = TraceAndRead();
+    Subs               = OpaqueSubs;
+    Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const auto Tested     = TraceAndRead();
+    bool       bTestedHit = false;
+    for (Uint32 N = 0; N < 48; ++N)
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+        {
+            Require(Blended[N * 4 + Channel] == 1, "The alpha of a tested material does not blend in a translucent instance");
+            bTestedHit = bTestedHit || Tested[N * 4 + Channel] == 0;
+        }
+    Require(bTestedHit, "The alpha test of an opaque instance hides every surface");
+    Materials = OriginalMaterials;
+    UploadMaterials();
+
     for (auto& Instance : Instances)
         Instance.Flags = RAYTRACING_INSTANCE_TRIANGLE_FACING_CULL_DISABLE;
 

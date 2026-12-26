@@ -334,6 +334,10 @@ struct RTXPTInstanceNearFade
 // (RTXPTCelshadeData); it is copied. The camera rays of a view and the rays that follow them through delta lobes alone see
 // them cel shaded, every other ray with their materials. A cel shaded surface reflects diffusely alone, so its material
 // should not transmit light.
+// Opacity, from 0 to 1, is the share of the instance's surface that rays hit, at random per sample as with blended
+// materials; the hard shadows without noise pass through an instance below 1, as they do through blended materials. Below
+// 1, the alpha of alpha tested materials blends too. It leaves out the transmissive materials, which let light through
+// themselves. As with NearFade, the light sampling does not know of it: emissive area lights light the scene in full.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
@@ -351,6 +355,7 @@ struct RTXPTInstanceDesc
     bool                       ViewModel        = false;
     bool                       MirroredVertices = false;
     RTXPTInstanceNearFade      NearFade;
+    float                      Opacity    = 1;
     const RTXPTCelshadeData*   pCelshades = nullptr;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
@@ -405,6 +410,7 @@ struct RTXPTMaterialAsset
     bool NeedsAnyHit() const { return HasCoverage() || (Data.flags & kMaterialVisibilityFlags) != 0u; }
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
     bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
+    bool HasTransmission() const { return (Data.flags & kMaterialFlag_HasTransmission) != 0u; }
 };
 
 // The number of view bits of an effect mask (RTXPTSceneEffectDesc::Mask).
@@ -554,6 +560,7 @@ struct RTXPTSceneInstanceState
     bool                                                   ViewModel        = false;
     bool                                                   MirroredVertices = false;
     RTXPTInstanceNearFade                                  NearFade;
+    float                                                  Opacity = 1;
     // One record per material slot, null for an instance without cel shading (RTXPTInstanceDesc::pCelshades).
     std::shared_ptr<const std::vector<RTXPTCelshadeData>> Celshades;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
@@ -567,6 +574,13 @@ struct RTXPTSceneInstanceState
     const RTXPTCelshadeData* GetCelshade(size_t Slot) const
     {
         return Celshades && (*Celshades)[Slot].IsEnabled() ? &(*Celshades)[Slot] : nullptr;
+    }
+
+    // The opacity of the surfaces of the material slot at index Slot: 1 for a transmissive material, which lets light
+    // through itself.
+    float GetOpacity(size_t Slot) const
+    {
+        return Materials[Slot]->HasTransmission() ? 1.0f : Opacity;
     }
 };
 
@@ -634,6 +648,9 @@ public:
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
     // Changes where the instance fades in near the cameras. It is a content change.
     RTXPTSceneResult SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade);
+    // Changes the opacity of the instance (see RTXPTInstanceDesc::Opacity). It is a content change, unless all materials of
+    // its mesh are transmissive.
+    RTXPTSceneResult SetInstanceOpacity(RTXPTInstanceHandle Handle, float Opacity);
     // Changes how the instance is cel shaded (see RTXPTInstanceDesc::pCelshades): Count is the number of its material
     // slots, or 0 to end its cel shading. It is a content change.
     RTXPTSceneResult SetInstanceCelshades(RTXPTInstanceHandle Handle, const RTXPTCelshadeData* pCelshades, Uint32 Count);
