@@ -274,6 +274,8 @@ namespace PathTracer
         {
             bsdf.standardData.celshadeSunHeight = GetStudioCelshadeLightHeight(celshade.params, IsCelshadeFace(celshade));
             bsdf.standardData.ownShadowDistance = HasCelshadeHairShadow(celshade) ? celshade.ownShadowDistance : 0.0;
+
+            bsdf.standardData.celshadeFacesLocalLights = IsCelshadeFace(celshade);
         }
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS

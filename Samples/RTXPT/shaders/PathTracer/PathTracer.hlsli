@@ -131,10 +131,15 @@ namespace PathTracer
     }
 
     // The shading normal by which a visibility ray toward a light picks its side of the surface (MakeVisibilityOrigin): of
-    // a cel shaded surface, the one EvalLightBSDFValueComponents lights it by, for a light that BSDF rays cannot hit.
-    float3 GetLightVisibilityNormal(SurfaceBSDFData bsdfData, bool sampleableByBSDF)
+    // a cel shaded surface, the one EvalLightBSDFValueComponents lights it by, for a light that BSDF rays cannot hit. A
+    // surface that faces every local light has none: the ray leaves the side of the triangle, whose normal is faceNormal,
+    // that it goes to, so that it does not meet the triangle itself.
+    float3 GetLightVisibilityNormal(SurfaceBSDFData bsdfData, float3 faceNormal, bool sampleableByBSDF)
     {
-        return bsdfData.IsCelshaded() && !sampleableByBSDF ? bsdfData.celshadeNormal : bsdfData.N;
+        if (!bsdfData.IsCelshaded() || sampleableByBSDF)
+            return bsdfData.N;
+
+        return bsdfData.celshadeFacesLocalLights ? faceNormal : bsdfData.celshadeNormal;
     }
 
     float ComputeShadowNoLFadeout(float3 lightDir, float3 vertexNormal, float shadowNoLFadeout)
@@ -142,6 +147,13 @@ namespace PathTracer
         return shadowNoLFadeout > 0.0 ?
             ComputeLowGrazingAngleFalloff(lightDir, vertexNormal, shadowNoLFadeout, 2.0 * shadowNoLFadeout) :
             1.0;
+    }
+
+    // ComputeShadowNoLFadeout for a local light: none on a surface that faces every such light, unless BSDF rays hit it too.
+    float ComputeLocalLightNoLFadeout(SurfaceBSDFData bsdfData, float3 lightDir, float3 vertexNormal, float shadowNoLFadeout, bool sampleableByBSDF)
+    {
+        const bool facesLight = bsdfData.celshadeFacesLocalLights && !sampleableByBSDF;
+        return facesLight ? 1.0 : ComputeShadowNoLFadeout(lightDir, vertexNormal, shadowNoLFadeout);
     }
 
     // The sun of RTXPTSunConstants as a directional light. The sun is neither in the environment nor in the light list:
@@ -270,7 +282,7 @@ namespace PathTracer
             const bool isEmissiveTriangle = picked.index >= ctrl.EnvmapQuadNodeCount + ctrl.AnalyticLightCount;
             const float visibilityDistance =
                 isEmissiveTriangle ? picked.distance * 0.9985 : picked.distance;
-            const float3 visibilityNormal = GetLightVisibilityNormal(bsdfData, picked.sampleableByBSDF);
+            const float3 visibilityNormal = GetLightVisibilityNormal(bsdfData, faceNormal, picked.sampleableByBSDF);
             const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
             // The lights that BSDF rays hit too keep the shadow of the own model, which those rays meet.
             const float ownShadowDistance = picked.sampleableByBSDF ? 0.0 : bsdfData.ownShadowDistance;
@@ -287,7 +299,7 @@ namespace PathTracer
             // Recompute the selected PDF after visibility, as in RTXPT-fork ProcessLightSample.
             const float bsdfPdf = EvalBSDFPdf(bsdfData, wo, picked.dir);
             const float misWeight  = ComputeLightVsBSDFMISForLightSample(picked, fullSamples, candidateSamples, thisPdf, otherPdf, bsdfPdf);
-            const float fadeOut    = ComputeShadowNoLFadeout(picked.dir, faceNormal, shadowNoLFadeout);
+            const float fadeOut    = ComputeLocalLightNoLFadeout(bsdfData, picked.dir, faceNormal, shadowNoLFadeout, picked.sampleableByBSDF);
             const float4 bsdfValue = EvalSampledLightBSDFValue(bsdfData, wo, picked);
             // Light records stay in scene units; the radiance of the path is in working units from here on.
             const float3 incidentRadiance = picked.radianceOverPdf * (g_Const.ptConsts.radianceScale * fadeOut * wrsScale * misWeight / float(fullSamples));
