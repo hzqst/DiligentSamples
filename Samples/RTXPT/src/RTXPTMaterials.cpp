@@ -270,6 +270,12 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
     if ((Data.flags & kMaterialFlag_HasTransmission) != 0u && (Data.flags & kMaterialFlag_HasVolume) == 0u)
         Data.flags |= kMaterialFlag_ThinSurface;
 
+    // Metals and transmissive materials keep their specular lobes: the factor scales neither the reflectance of metals nor,
+    // in this BSDF, that of a surface light passes through.
+    const bool ReflectsNoSpecular = Material.Specular != nullptr && Material.Specular->Factor <= 0.0f;
+    if (ReflectsNoSpecular && Data.metallicFactor <= 0.0f && Data.transmissionFactor <= 0.0f)
+        Data.flags |= kMaterialFlag_DiffuseReflectionOnly;
+
     // glTF doubleSided=false does not cull back faces: kMaterialFlag_CullBackFaces is tested in any-hit, so it would take
     // every single-sided opaque geometry off the opaque BLAS path. HLND2T#2472 moves back-face culling to the hardware.
 
@@ -615,6 +621,9 @@ bool RTXPTMaterials::Upload(IRenderDevice*             pDevice,
                 Data.nestedPriority               = static_cast<Uint32>(std::clamp(Ext.NestedPriority, 0, 14));
                 Data.shadowNoLFadeout             = std::clamp(Ext.ShadowNoLFadeout, 0.0f, 0.25f);
                 Data.pathDecompositionFlags       = 0;
+
+                // A material file replaces the reflectance of the glTF material, and has no specular factor of its own.
+                Data.flags &= ~kMaterialFlag_DiffuseReflectionOnly;
 
                 if (Ext.PSDExclude)
                     Data.pathDecompositionFlags |= kMaterialPathDecompositionFlag_PSDExclude;
