@@ -23,8 +23,8 @@ namespace Bridge
     }
 
     // The share of the surface of subInstance that is there at worldPosition: none nearer to the camera than where it
-    // starts to fade in, all of it from where the fade ends. The host forces the instances that fade non-opaque, so that
-    // their candidates are filtered whatever their materials (RTXPTInstanceNearFade).
+    // starts to fade in, all of it from where the fade ends. The host forces the instances that fade, and those of an
+    // opacity below 1 (getInstanceCoverage), non-opaque, so that their candidates are filtered whatever their materials.
     float getNearFadeCoverage(SubInstanceData subInstance, float3 worldPosition)
     {
         if (subInstance.nearFadeEnd <= 0.0)
@@ -43,6 +43,16 @@ namespace Bridge
     float getInstanceCoverage(SubInstanceData subInstance, float3 worldPosition)
     {
         return getNearFadeCoverage(subInstance, worldPosition) * subInstance.opacity;
+    }
+
+    // The share of the surface of subInstance that its material has at uv. The alpha of an alpha tested material blends,
+    // without its cutoff, where the opacity of the instance is below 1.
+    float getMaterialCoverage(SubInstanceData subInstance, MaterialPTData material, float2 uv)
+    {
+        const bool blendsTestedAlpha = subInstance.opacity < 1.0 && (material.flags & kMaterialFlagAlphaTested) != 0u;
+        if (blendsTestedAlpha)
+            material.flags |= kMaterialFlagAlphaBlend;
+        return getCoverage(material, uv);
     }
 
     // Independent coverage per layer and sample. Repeated visits to the same candidate
@@ -67,7 +77,7 @@ namespace Bridge
         if (cull && isBackFacing(subInstance, v0, v1, v2, objectRay))
             return false;
 
-        const float materialCoverage = alpha ? getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
+        const float materialCoverage = alpha ? getMaterialCoverage(subInstance, material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
         const float coverage         = materialCoverage * instanceCoverage;
         if (coverage <= 0.0 || coverage >= 1.0)
             return coverage >= 1.0;
@@ -216,7 +226,7 @@ namespace Bridge
             return false;
 
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
-        return !alpha || getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) > 0.0;
+        return !alpha || getMaterialCoverage(subInstance, material, interpolateTexCoord(v0, v1, v2, barycentrics)) > 0.0;
     }
 
     // Whether the hair of the model modelID, moved by push, hides position from a viewer viewDistance away in the unit

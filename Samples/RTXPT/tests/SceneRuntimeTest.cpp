@@ -440,8 +440,27 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameOpacity), "commit same opacity");
     Require(SameOpacity->ContentRevision == Translucent->ContentRevision, "the same opacity, or that of a disabled instance, keeps the content revision");
 
+    // The opacity leaves out transmissive materials, so it is no content change of an instance that has no others.
+    RTXPTMaterialDesc TransmissiveDesc;
+    TransmissiveDesc.Name       = "transmissive";
+    TransmissiveDesc.Data.flags = kMaterialFlag_HasTransmission;
+    RTXPTMaterialHandle   Transmissive;
+    RTXPTSceneSnapshotPtr Glass, OtherGlass, SameMaterial;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin transmissive");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.RegisterMaterial(TransmissiveDesc, Transmissive), "register transmissive material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMaterial(A, 0, Transmissive), "make A transmissive");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Glass), "commit transmissive");
+    Require(Glass->Instances[0]->GetOpacity(0) == 1, "a transmissive surface is opaque to the opacity of its instance");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin opacity of transmissive");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, 1), "opacity of transmissive A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(OtherGlass), "commit opacity of transmissive");
+    Require(OtherGlass->ContentRevision == Glass->ContentRevision, "the opacity of a transmissive instance keeps the content revision");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin restore material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMaterial(A, 0, Material), "restore the material of A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameMaterial), "commit restore material");
+
     // The cel shading of an instance has a record per material slot. It is kept, and another one is a content change.
-    const auto                     SlotCount = static_cast<Uint32>(SameFade->Instances[0]->Materials.size());
+    const auto                     SlotCount = static_cast<Uint32>(SameMaterial->Instances[0]->Materials.size());
     std::vector<RTXPTCelshadeData> Celshades(SlotCount);
     Celshades[0].Flags                  = kRTXPTCelshadeFlag_Enabled;
     Celshades[0].Params.Midpoint        = 0.25f;
@@ -455,8 +474,8 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceCelshades(A, InvalidCelshades.data(), SlotCount), "cel shading that is not finite");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceCelshades(A, Celshades.data(), SlotCount), "cel shade A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Celshaded), "commit cel shading");
-    Require(Celshaded->ContentRevision != SameFade->ContentRevision, "cel shading changes the content revision");
-    Require(SameFade->Instances[0]->GetCelshade(0) == nullptr, "an earlier snapshot keeps no cel shading");
+    Require(Celshaded->ContentRevision != SameMaterial->ContentRevision, "cel shading changes the content revision");
+    Require(SameMaterial->Instances[0]->GetCelshade(0) == nullptr, "an earlier snapshot keeps no cel shading");
     Require(Celshaded->Instances[0]->GetCelshade(0) != nullptr && Celshades[0] == *Celshaded->Instances[0]->GetCelshade(0), "the next snapshot has the cel shading");
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin same cel shading");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceCelshades(A, Celshades.data(), SlotCount), "same cel shading");
@@ -639,6 +658,15 @@ static void TestPreparedRigidHistory()
     auto Translucent    = *Runtime.GetSnapshot()->Instances[0];
     Translucent.Opacity = 0.4f;
     Require(!History.FindPreviousRigid(Translucent), "another opacity rejects surface history");
+    auto TranslucentSnapshot = std::make_shared<RTXPTSceneSnapshot>();
+    TranslucentSnapshot->Instances.push_back(std::make_shared<RTXPTSceneInstanceState>(Translucent));
+    RTXPTSceneHistory TranslucentHistory;
+    TranslucentHistory.Publish(TranslucentSnapshot);
+    Require(TranslucentHistory.FindPreviousRigid(Translucent), "the same opacity keeps surface history");
+    auto TransmissiveMaterial = std::make_shared<RTXPTMaterialAsset>(*Translucent.Materials[0]);
+    TransmissiveMaterial->Data.flags |= kMaterialFlag_HasTransmission;
+    Translucent.Materials[0] = TransmissiveMaterial;
+    Require(!TranslucentHistory.FindPreviousRigid(Translucent), "a translucent surface that turns transmissive rejects surface history");
     auto CelshadeOff          = std::make_shared<std::vector<RTXPTCelshadeData>>(Runtime.GetSnapshot()->Instances[0]->Materials.size());
     auto CelshadeOn           = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOff);
     CelshadeOn->front().Flags = kRTXPTCelshadeFlag_Enabled;

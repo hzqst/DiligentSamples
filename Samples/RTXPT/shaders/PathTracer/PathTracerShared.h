@@ -290,9 +290,9 @@ struct SubInstanceData
     uint               celshadeIndex;
     // The share of the surface that rays hit, 1 for a transmissive material.
     float              opacity;
-    uint               padding0;
-    uint               padding1;
-    uint               padding2;
+    uint               _padding0;
+    uint               _padding1;
+    uint               _padding2;
 };
 
 // Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at

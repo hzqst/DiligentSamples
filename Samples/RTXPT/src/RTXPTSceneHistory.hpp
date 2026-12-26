@@ -68,8 +68,8 @@ public:
             return nullptr;
         if (Current.Geometry->ExternalVertices && Current.Vertices.PreviousRevision != Previous.Vertices.Revision)
             return nullptr;
-        // Another near fade or opacity shows parts of the surface that were absent.
-        if (!(Previous.NearFade == Current.NearFade) || Previous.Opacity != Current.Opacity)
+        // Another near fade shows parts of the surface that were absent.
+        if (!(Previous.NearFade == Current.NearFade))
             return nullptr;
         // A changed masked/filtered binding may have made this surface absent. Opaque shading and light changes do
         // not destroy geometric correspondence; visibility-changing bindings conservatively reject surface history.
@@ -78,6 +78,9 @@ public:
         {
             // Cel shading makes another image of the surface, whose colors its history does not have.
             if (!HasSameCelshadeStyle(Previous.GetCelshade(I), Current.GetCelshade(I)))
+                return nullptr;
+            // So does another opacity, which a material that turns transmissive or no longer is changes as well.
+            if (Previous.GetOpacity(I) != Current.GetOpacity(I))
                 return nullptr;
 
             const auto& pBefore = Previous.Materials[I];

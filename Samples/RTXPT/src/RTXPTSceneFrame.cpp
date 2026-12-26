@@ -1581,7 +1581,7 @@ struct RTXPTSceneFrameBuilder::Impl
                     Row.Flags |= kSubInstanceFlag_MirroredVertices;
                 Row.NearFadeStart = pState->NearFade.Start;
                 Row.NearFadeEnd   = pState->NearFade.End;
-                Row.Opacity       = (Material.Data.flags & kMaterialFlag_HasTransmission) != 0 ? 1.0f : pState->Opacity;
+                Row.Opacity       = pState->GetOpacity(Primitive.MaterialSlot);
                 Row.CelshadeIndex = AddCelshadeRecord(pState->GetCelshade(Primitive.MaterialSlot), CelshadeRows);
                 if (Previous)
                 {

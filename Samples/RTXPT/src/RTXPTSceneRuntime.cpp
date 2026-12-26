@@ -694,6 +694,16 @@ static bool IsValidInstanceOpacity(float Opacity)
     return Opacity >= 0 && Opacity <= 1;
 }
 
+// Whether the opacity of Instance shows on a surface of its mesh (see RTXPTSceneInstanceState::GetOpacity).
+static bool HasSurfaceOfInstanceOpacity(const RTXPTSceneInstanceState& Instance)
+{
+    const auto& Primitives = Instance.Geometry->Meshes[Instance.MeshIndex].Primitives;
+
+    return std::any_of(Primitives.begin(), Primitives.end(), [&Instance](const RTXPTGeometryPrimitiveDesc& Primitive) {
+        return !Instance.Materials[Primitive.MaterialSlot]->HasTransmission();
+    });
+}
+
 // Whether every number of Celshade is finite.
 static bool IsValidCelshade(const RTXPTCelshadeData& Celshade)
 {
@@ -994,7 +1004,7 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceOpacity(RTXPTInstanceHandle Handl
         auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Opacity                  = Opacity;
         I.Pending.Instances[Handle.Slot] = std::move(pState);
-        if (pCurrent->Enabled)
+        if (pCurrent->Enabled && HasSurfaceOfInstanceOpacity(*pCurrent))
             I.bContentChanged = true;
         return RTXPTSceneResult::Ok;
     });
