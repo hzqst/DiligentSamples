@@ -18,6 +18,19 @@ namespace PathTracer
             all(current[2] == previous[2]) && all(current[3] == previous[3]);
     }
 
+    // A ray is unbent when the cosine of its angle to the camera ray is at least this: about a quarter of a degree, which
+    // the rounding of the directions stays well within.
+    static const float kUnbentRayCosine = 0.99999;
+
+    // Whether the path, whose last ray has direction rayDir, shows a surface through panes of glass alone: it left every
+    // volume it entered, in the direction of the camera ray. The surface then moves on screen as it does without the glass;
+    // a thick pane only shifts it a little.
+    inline bool DenoisingLayersSeesThroughPanes(const PathState path, const float3 rayDir, const float3 cameraDir)
+    {
+        return path.getVertexIndex() > 1 && path.isDeltaTransmissionPath() && !path.isInsideDielectricVolume() &&
+            dot(rayDir, cameraDir) >= kUnbentRayCosine;
+    }
+
     // Stores the interior list of a path whose layer Build stores, hit or miss, when it is layer 0: Fill replays only
     // the ray to that layer inside these media (FirstHitFromVBuffer), and traces the rays after it itself.
     inline void StoreDenoisingLayerInteriorList(const PathState path, const WorkingContext workingContext)
@@ -220,7 +233,9 @@ namespace PathTracer
             float3 virtualWorldMotion = mul(imageXform, worldMotion);
             const bool singleReflection = vertexIndex == 2 && !blockedAtSurface &&
                 !path.hasFlag(PathFlags::unsupportedMotionPath);
-            bool historyValid = surfaceData.previousSurfaceValid && (vertexIndex == 1 || singleReflection);
+            const bool throughPanes = !blockedAtSurface && !path.hasFlag(PathFlags::lostSurfacePath) &&
+                DenoisingLayersSeesThroughPanes(path, rayDir, cameraRay.dir);
+            bool historyValid = surfaceData.previousSurfaceValid && (vertexIndex == 1 || singleReflection || throughPanes);
             // A path without supported motion still reprojects onto itself when neither the camera nor any surface
             // along it changed since the previous frame: its motion is zero.
             historyValid = historyValid || (surfaceData.previousSurfaceUnchanged &&

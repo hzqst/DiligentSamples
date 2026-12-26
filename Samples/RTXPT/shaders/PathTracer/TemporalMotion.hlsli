@@ -4,6 +4,9 @@
 #include "DenoisingLayers.hlsli"
 #include "PathTracerCamera.hlsli"
 
+// The delta lobe that passes through a surface. Keep in sync with evalDeltaLobes in BSDFs/BxDF.hlsli.
+static const uint kTransmissionDeltaLobe = 0u;
+
 // This is an RTXPT guide contract, not a vendor alpha-channel convention. Projection removes camera
 // jitter and uses local render pixels. Never substitute the direct primary motion for a reflected path.
 float4 ComputeSpecularPathMotion(uint2 pixelPos, DenoisingLayersContext layers, SampleConstants constants)
@@ -14,14 +17,17 @@ float4 ComputeSpecularPathMotion(uint2 pixelPos, DenoisingLayersContext layers, 
     bool valid = true;
     for (uint index = 0; index < min(constants.ptConsts.GetActiveDenoisingLayerCount(), cDenoisingLayerCount); ++index)
     {
-        if (layers.GetBranchID(pixelPos, index) == cDenoisingLayerInvalidBranchID)
+        const uint branchID = layers.GetBranchID(pixelPos, index);
+        if (branchID == cDenoisingLayerInvalidBranchID)
             continue;
         DenoisingLayer layer = layers.LoadDenoisingLayer(pixelPos, index);
         const uint vertex = layer.VertexIndexAndRoughness >> 16;
         if (vertex <= 1)
             continue;
         ++reflectedPaths;
-        valid = valid && vertex == 2 && layer.HasValidHistory() && isfinite(layer.SceneLength);
+        // What shows through glass has a valid history too, but is no reflection.
+        const bool transmitted = DenoisingLayersGetParentLobeID(branchID) == kTransmissionDeltaLobe;
+        valid = valid && vertex == 2 && !transmitted && layer.HasValidHistory() && isfinite(layer.SceneLength);
         if (valid)
         {
             const float3 current = ray.origin + ray.dir * layer.SceneLength;
