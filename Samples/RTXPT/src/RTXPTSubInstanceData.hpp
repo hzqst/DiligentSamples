@@ -33,12 +33,19 @@ struct SubInstanceData
     float NearFadeEnd   = 0;
     // The record of RTXPTSceneFrame::pCelshadeBuffer that cel shades the surface, kRTXPTNoCelshadeIndex for none.
     Uint32 CelshadeIndex = 0;
+    // RTXPTInstanceDesc::Opacity; 1 for a transmissive material.
+    float Opacity = 1;
+    // Up to the 16 byte alignment of PreviousTransform, to which Vulkan rounds the stride.
+    Uint32 Padding0 = 0;
+    Uint32 Padding1 = 0;
+    Uint32 Padding2 = 0;
 };
-static_assert(sizeof(SubInstanceData) == 112, "SubInstanceData layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SubInstanceData) == 128, "SubInstanceData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, PreviousVertexOffset) == 96, "PreviousVertexOffset must match the shader");
 static_assert(offsetof(SubInstanceData, NearFadeStart) == 100, "NearFadeStart must match the shader");
 static_assert(offsetof(SubInstanceData, NearFadeEnd) == 104, "NearFadeEnd must match the shader");
 static_assert(offsetof(SubInstanceData, CelshadeIndex) == 108, "CelshadeIndex must match the shader");
+static_assert(offsetof(SubInstanceData, Opacity) == 112, "Opacity must match the shader");
 static_assert(offsetof(SubInstanceData, PreviousTransform) == 32, "PreviousTransform offset must match the shader");
 static_assert(offsetof(SubInstanceData, IndexOffset) == 8, "SubInstanceData IndexOffset offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, VertexOffset) == 16, "SubInstanceData VertexOffset offset must match PathTracer/PathTracerShared.h");

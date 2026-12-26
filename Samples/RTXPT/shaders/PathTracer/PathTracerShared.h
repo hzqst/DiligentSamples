@@ -288,6 +288,11 @@ struct SubInstanceData
     float              nearFadeEnd;
     // The entry of t_CelshadeData that cel shades the surface, kNoCelshadeIndex for one that is not.
     uint               celshadeIndex;
+    // The share of the surface that rays hit, 1 for a transmissive material.
+    float              opacity;
+    uint               padding0;
+    uint               padding1;
+    uint               padding2;
 };
 
 // Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at

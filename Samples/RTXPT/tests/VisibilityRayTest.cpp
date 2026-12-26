@@ -627,6 +627,17 @@ RWStructuredBuffer<uint4> u_Hits;
             }
         }
     }
+
+    // Every ray passes through the surfaces of an instance of opacity 0.
+    Subs = OpaqueSubs;
+    for (auto& Sub : Subs)
+        Sub.Opacity = 0;
+    Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const auto Absent = TraceAndRead();
+    for (Uint32 N = 0; N < 48; ++N)
+        for (Uint32 Channel = 0; Channel < (UseHitObject ? 4u : 3u); ++Channel)
+            Require(Absent[N * 4 + Channel] == 1, "A surface of opacity 0 was hit");
+
     Subs = OpaqueSubs;
     Context->UpdateBuffer(SubBuffer, 0, sizeof(Subs), Subs.data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     for (auto& Instance : Instances)

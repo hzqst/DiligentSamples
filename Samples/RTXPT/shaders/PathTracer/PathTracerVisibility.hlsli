@@ -38,6 +38,13 @@ namespace Bridge
         return (cameraDistance - subInstance.nearFadeStart) / (subInstance.nearFadeEnd - subInstance.nearFadeStart);
     }
 
+    // The share of the surface of subInstance that is there at worldPosition, whatever its material: that of its near fade
+    // and opacity.
+    float getInstanceCoverage(SubInstanceData subInstance, float3 worldPosition)
+    {
+        return getNearFadeCoverage(subInstance, worldPosition) * subInstance.opacity;
+    }
+
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
     // Visibility rays also pass through materials excluded from NEE.
@@ -49,10 +56,10 @@ namespace Bridge
             return false;
         const bool cull = (material.flags & kMaterialFlagCullBackFaces) != 0u;
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
-        const float nearFade = getNearFadeCoverage(subInstance, worldPosition);
-        if (nearFade <= 0.0)
+        const float instanceCoverage = getInstanceCoverage(subInstance, worldPosition);
+        if (instanceCoverage <= 0.0)
             return false;
-        if (!alpha && !cull && nearFade >= 1.0)
+        if (!alpha && !cull && instanceCoverage >= 1.0)
             return true;
 
         GeometryVertexData v0, v1, v2;
@@ -61,7 +68,7 @@ namespace Bridge
             return false;
 
         const float materialCoverage = alpha ? getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
-        const float coverage         = materialCoverage * nearFade;
+        const float coverage         = materialCoverage * instanceCoverage;
         if (coverage <= 0.0 || coverage >= 1.0)
             return coverage >= 1.0;
         uint seed = Hash32Combine(getSampleIndex(), subInstanceIndex);
@@ -83,13 +90,13 @@ namespace Bridge
     }
 
     // The candidate filter of traceHardShadowRay: the visibility rays', but the same for every sample,
-    // so that the shadows have no noise. Blended materials, whose coverage the others take at random, cast none; surfaces
-    // that fade in near the camera cast theirs whole.
+    // so that the shadows have no noise. Blended materials and instances that are not opaque, whose coverage the others
+    // take at random, cast none; surfaces that fade in near the camera cast theirs whole.
     bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
-        if ((material.flags & (kMaterialFlagExcludeFromNEE | kMaterialFlagAlphaBlend)) != 0u)
+        if ((material.flags & (kMaterialFlagExcludeFromNEE | kMaterialFlagAlphaBlend)) != 0u || subInstance.opacity < 1.0)
             return false;
 
         GeometryVertexData v0, v1, v2;
@@ -199,7 +206,7 @@ namespace Bridge
         const bool hasFlags = (t_CelshadeData[subInstance.celshadeIndex].flags & flags) == flags;
         if (!hasFlags || t_CelshadeData[subInstance.celshadeIndex].modelID != modelID)
             return false;
-        if (getNearFadeCoverage(subInstance, worldPosition) <= 0.0)
+        if (getInstanceCoverage(subInstance, worldPosition) <= 0.0)
             return false;
 
         const MaterialPTData material = getMaterial(subInstance.MaterialID);

@@ -422,6 +422,24 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameFade), "commit same near fade");
     Require(SameFade->ContentRevision == Faded->ContentRevision, "the same near fade, or that of a disabled instance, keeps the content revision");
 
+    // The opacity of an instance is kept, and a new one is a content change unless the instance is disabled.
+    constexpr float       kOpacity = 0.4f;
+    RTXPTSceneSnapshotPtr Translucent, SameOpacity;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin opacity");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceOpacity(A, -kOpacity), "negative opacity");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceOpacity(A, 1 + kOpacity), "opacity above 1");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceOpacity(A, std::numeric_limits<float>::quiet_NaN()), "opacity that is no number");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, kOpacity), "opacity of A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Translucent), "commit opacity");
+    Require(Translucent->ContentRevision != SameFade->ContentRevision, "a new opacity changes the content revision");
+    Require(SameFade->Instances[0]->Opacity == 1, "an earlier snapshot keeps the earlier opacity");
+    Require(Translucent->Instances[0]->Opacity == kOpacity, "the next snapshot has the new opacity");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin same opacity");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, kOpacity), "same opacity");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(B, kOpacity), "opacity of disabled B");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameOpacity), "commit same opacity");
+    Require(SameOpacity->ContentRevision == Translucent->ContentRevision, "the same opacity, or that of a disabled instance, keeps the content revision");
+
     // The cel shading of an instance has a record per material slot. It is kept, and another one is a content change.
     const auto                     SlotCount = static_cast<Uint32>(SameFade->Instances[0]->Materials.size());
     std::vector<RTXPTCelshadeData> Celshades(SlotCount);
@@ -618,6 +636,9 @@ static void TestPreparedRigidHistory()
     auto Faded     = *Runtime.GetSnapshot()->Instances[0];
     Faded.NearFade = {8, 24};
     Require(!History.FindPreviousRigid(Faded), "another near fade rejects surface history");
+    auto Translucent    = *Runtime.GetSnapshot()->Instances[0];
+    Translucent.Opacity = 0.4f;
+    Require(!History.FindPreviousRigid(Translucent), "another opacity rejects surface history");
     auto CelshadeOff          = std::make_shared<std::vector<RTXPTCelshadeData>>(Runtime.GetSnapshot()->Instances[0]->Materials.size());
     auto CelshadeOn           = std::make_shared<std::vector<RTXPTCelshadeData>>(*CelshadeOff);
     CelshadeOn->front().Flags = kRTXPTCelshadeFlag_Enabled;

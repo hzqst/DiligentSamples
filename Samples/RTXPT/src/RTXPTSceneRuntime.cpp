@@ -689,6 +689,11 @@ static bool IsValidInstanceNearFade(const RTXPTInstanceNearFade& NearFade)
     return std::isfinite(NearFade.End) && NearFade.Start >= 0 && NearFade.End >= NearFade.Start;
 }
 
+static bool IsValidInstanceOpacity(float Opacity)
+{
+    return Opacity >= 0 && Opacity <= 1;
+}
+
 // Whether every number of Celshade is finite.
 static bool IsValidCelshade(const RTXPTCelshadeData& Celshade)
 {
@@ -723,7 +728,8 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
     if (!IsValidInstanceVertices(Geometry, Desc.Vertices))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MeshIndex >= Geometry.Meshes.size() || !IsValidRTXPTInstanceTransform(Desc.Transform) ||
-        Desc.Continuity > RTXPTInstanceContinuity::Reset || !IsValidInstanceNearFade(Desc.NearFade))
+        Desc.Continuity > RTXPTInstanceContinuity::Reset || !IsValidInstanceNearFade(Desc.NearFade) ||
+        !IsValidInstanceOpacity(Desc.Opacity))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MaterialCount != Geometry.MaterialSlotCount || Desc.pMaterials == nullptr)
         return RTXPTSceneResult::InvalidArgument;
@@ -759,6 +765,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         pState->ViewModel        = Desc.ViewModel;
         pState->MirroredVertices = Desc.MirroredVertices;
         pState->NearFade         = Desc.NearFade;
+        pState->Opacity          = Desc.Opacity;
         if (CelshadeCount != 0)
             pState->Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(Desc.pCelshades, Desc.pCelshades + CelshadeCount);
 
@@ -963,6 +970,29 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceNearFade(RTXPTInstanceHandle Hand
     return Impl::Guard([&]() {
         auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->NearFade                 = NearFade;
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        if (pCurrent->Enabled)
+            I.bContentChanged = true;
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceOpacity(RTXPTInstanceHandle Handle, float Opacity)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const std::shared_ptr<const RTXPTSceneInstanceState> pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (!IsValidInstanceOpacity(Opacity))
+        return RTXPTSceneResult::InvalidArgument;
+    if (pCurrent->Opacity == Opacity)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Opacity                  = Opacity;
         I.Pending.Instances[Handle.Slot] = std::move(pState);
         if (pCurrent->Enabled)
             I.bContentChanged = true;
