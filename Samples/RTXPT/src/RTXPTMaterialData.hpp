@@ -222,6 +222,9 @@ constexpr Uint32 kMaterialFlag_HasCelshadeMaskTexture = 0x20000u;
 // The viewer sees the emission as the display exposure of the view would show it at an exposure of 1, whatever the
 // exposure is. The light the surface gives the scene stays that of its emission.
 constexpr Uint32 kMaterialFlag_DisplayReferredEmission = 0x40000u;
+// The surface reflects light diffusely alone, without the specular reflection of a dielectric (KHR_materials_specular
+// with a specularFactor of 0). Only for materials without metalness and transmission.
+constexpr Uint32 kMaterialFlag_DiffuseReflectionOnly = 0x80000u;
 // The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
 constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
 

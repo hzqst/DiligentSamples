@@ -210,10 +210,12 @@ namespace PathTracer
         worldNormal = normalize(worldNormal);
         tangent     = normalize(tangent);
 
+        const bool diffuseOnly = celshaded || (materialFlags & kMaterialFlagDiffuseReflectionOnly) != 0u;
+
         DenoisingLayerMaterialState mtl;
         mtl.flags                          = materialFlags;
         mtl.nestedPriority                 = nestedPriority;
-        mtl.activeLobes                    = celshaded ? kLobeTypeDiffuseReflection : kLobeTypeAll;
+        mtl.activeLobes                    = diffuseOnly ? kLobeTypeDiffuseReflection : kLobeTypeAll;
         mtl.psdExclude                     = psdExclude;
         mtl.psdBlockMotionVectorsAtSurface = psdBlockMotionVectorsAtSurface;
         mtl.psdDominantDeltaLobeP1         = psdDominantDeltaLobeP1;
