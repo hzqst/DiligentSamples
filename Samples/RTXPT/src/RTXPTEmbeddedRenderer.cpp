@@ -299,8 +299,10 @@ struct RTXPTEmbeddedView::Impl
     Uint64 LightingRevision{}, EmissiveRevision{}, ContentRevision{}, EnvironmentRevision{};
     //Reference only: the effect mask its accumulation saw, and the revision of those effects
     //(RTXPTSceneSnapshot::GetEffectRevision).
-    Uint8            EffectMask{};
-    Uint64           EffectRevision{};
+    Uint8  EffectMask{};
+    Uint64 EffectRevision{};
+    //Reference only: RTXPTViewHistoryInfo::ReferenceSampleIndex of the last successful frame.
+    Uint32           ReferenceSampleIndex{};
     bool             LightsBakerReady{};
     bool             Ready{};
     bool             OutputValid{};
@@ -417,7 +419,8 @@ struct RTXPTEmbeddedView::Impl
         const bool  EnvironmentChanged = EnvironmentRevision != EnvironmentStats.Version;
         if (!LightsBakerReady || Frame.LightingRevision != LightingRevision || EnvironmentChanged)
         {
-            Lighting.ResetFeedback = !LightsBakerReady || EnvironmentChanged;
+            //Reference keeps its feedback, whose environment lights the light history maps to those of the new environment.
+            Lighting.ResetFeedback = !LightsBakerReady || (IsRealtime() && EnvironmentChanged);
             FollowEnvironment();
             if (!LightsBaker.UpdateBegin(Device, *Frame.pLights, Lighting))
                 return false;
@@ -786,6 +789,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //Pixels that saw the previous background, or the environment, have no history for this one.
     const bool BackgroundColorChanged = FrameBackgroundColor != R.PreviousBackgroundColor;
     const bool InitialMediumChanged   = InitialMedia != R.PreviousInitialMedia;
+    //Whether the light feedback of the last frame is about another view: after a reset of the host, or when the last frame
+    //saw neither this preparation of the scene nor the one before it.
+    const bool SceneContinues        = R.LastScene.IsPreviousOf(Frame.Prepared) || R.LastScene.IsSameExecutionAs(Frame.Prepared);
+    const bool LightFeedbackOutdated = ResetHistory || !SceneContinues || BackgroundColorChanged || InitialMediumChanged;
     if (R.IsRealtime())
         ResetHistory = !CameraCorrespondenceValid || BackgroundColorChanged || InitialMediumChanged;
     if (!R.BindFrame(Frame))
@@ -863,11 +870,15 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.backgroundColor           = FrameBackgroundColor;
     Constants.initialMediumCount        = InitialMedia.Count;
     std::memcpy(Constants.initialMediumSlots, InitialMedia.Slots, sizeof(InitialMedia.Slots));
-    //The light proposals are screen-space feedback reprojected with the previous frame's depth and motion, so every
-    //history reset of either mode restarts them; Reference feedback thus follows its accumulation. Realtime also resets
-    //them conservatively when actual scene instances lack correspondence (including missing/recovered parts).
-    const bool InstanceHistoryLost = R.IsRealtime() && Frame.InvalidHistoryInstances != 0;
-    const bool FeedbackReset       = ResetHistory || InstanceHistoryLost;
+    //The light feedback only proposes the lights to sample, so an outdated one adds noise for a few frames.
+    //Realtime restarts it with its history, and conservatively when actual scene instances lack correspondence (including
+    //missing/recovered parts). Reference restarts its accumulation every frame of an animated scene or a moving camera, but
+    //keeps the feedback then: a frame of one path per pixel finds few of the lights without it
+    //(HLND2T/HLND2T-DiligentGraphics#2806). It restarts the feedback only with one that is about another view.
+    const bool InstanceHistoryLost    = Frame.InvalidHistoryInstances != 0;
+    const bool RealtimeFeedbackReset  = ResetHistory || InstanceHistoryLost;
+    const bool ReferenceFeedbackReset = ResetHistory && LightFeedbackOutdated;
+    const bool FeedbackReset          = R.IsRealtime() ? RealtimeFeedbackReset : ReferenceFeedbackReset;
     if (FeedbackReset)
         R.LightsBaker.RequestFeedbackReset();
     if (R.IsRealtime())
@@ -915,6 +926,9 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         AutoExposureGuard.Succeed();
         return RTXPTErrorCode::Ok;
     }
+    //The random sequence goes on with the light feedback, also when the accumulation restarts: samples that reuse the random
+    //numbers their proposals were made with are correlated with them.
+    PT.sampleBaseIndex = PT.sampleIndex = FeedbackReset ? 1u : R.ReferenceSampleIndex + 1u;
     {
         MapHelper<SampleConstants> Mapped{R.Context, R.Constants, MAP_WRITE, MAP_FLAG_DISCARD};
         if (!Mapped)
@@ -968,12 +982,14 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
-    R.EffectMask                 = EffectMask;
-    R.EffectRevision             = EffectRevision;
-    R.PreviousDisplayExposure    = DisplayExposure;
-    R.PreviousAutoExposure       = bAuto;
-    R.PreviousAutoExposureRange  = AutoExposureRange;
-    R.History.LightFeedbackReset = FeedbackReset;
+    R.EffectMask                   = EffectMask;
+    R.EffectRevision               = EffectRevision;
+    R.PreviousDisplayExposure      = DisplayExposure;
+    R.PreviousAutoExposure         = bAuto;
+    R.PreviousAutoExposureRange    = AutoExposureRange;
+    R.History.LightFeedbackReset   = FeedbackReset;
+    R.ReferenceSampleIndex         = PT.sampleIndex;
+    R.History.ReferenceSampleIndex = R.ReferenceSampleIndex;
     R.PublishAutoExposure(FrameAutoExposure);
     AutoExposureGuard.Succeed();
     return RTXPTErrorCode::Ok;
