@@ -337,8 +337,8 @@ public:
     //list holds the first kRTXPTInitialMediumCapacity media resolved. A change of the resolved media restarts the
     //history like a camera change.
     //
-    //Overlay, when not null, draws over the HDR of a realtime mode before display post processing (IRTXPTViewOverlay).
-    //Reference does not run it.
+    //Overlay, when not null, draws over the HDR before display post processing (IRTXPTViewOverlay). The accumulated
+    //radiance of Reference stays without it.
     RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {}, const RTXPTInitialMedium* pInitialMedia = nullptr, Uint32 InitialMediumCount = 0, IRTXPTViewOverlay* Overlay = nullptr);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.

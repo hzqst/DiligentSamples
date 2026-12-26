@@ -388,7 +388,9 @@ namespace PathTracer
 #endif
 
         const bool pathStopping = path.isTerminatingAtNextBounce();
-        Bridge::ExportSurface(path, surfaceData, path.GetSceneLength(), float3(0.0, 0.0, 0.0));
+        // The light feedback and the host's overlay take the distance of the first surface, not of the last bounce.
+        if (path.getVertexIndex() == 1)
+            Bridge::ExportSurface(path, surfaceData, path.GetSceneLength(), float3(0.0, 0.0, 0.0));
 
         if (pathStopping)
         {
