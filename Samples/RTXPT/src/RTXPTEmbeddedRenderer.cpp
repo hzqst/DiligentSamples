@@ -786,6 +786,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //Pixels that saw the previous background, or the environment, have no history for this one.
     const bool BackgroundColorChanged = FrameBackgroundColor != R.PreviousBackgroundColor;
     const bool InitialMediumChanged   = InitialMedia != R.PreviousInitialMedia;
+    //Whether the light feedback of the last frame is about another view: after a reset of the host, or when the last frame
+    //saw neither this preparation of the scene nor the one before it.
+    const bool SceneContinues        = R.LastScene.IsPreviousOf(Frame.Prepared) || R.LastScene.IsSameExecutionAs(Frame.Prepared);
+    const bool LightFeedbackOutdated = ResetHistory || !SceneContinues || BackgroundColorChanged || InitialMediumChanged;
     if (R.IsRealtime())
         ResetHistory = !CameraCorrespondenceValid || BackgroundColorChanged || InitialMediumChanged;
     if (!R.BindFrame(Frame))
@@ -863,11 +867,15 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.backgroundColor           = FrameBackgroundColor;
     Constants.initialMediumCount        = InitialMedia.Count;
     std::memcpy(Constants.initialMediumSlots, InitialMedia.Slots, sizeof(InitialMedia.Slots));
-    //The light proposals are screen-space feedback reprojected with the previous frame's depth and motion, so every
-    //history reset of either mode restarts them; Reference feedback thus follows its accumulation. Realtime also resets
-    //them conservatively when actual scene instances lack correspondence (including missing/recovered parts).
-    const bool InstanceHistoryLost = R.IsRealtime() && Frame.InvalidHistoryInstances != 0;
-    const bool FeedbackReset       = ResetHistory || InstanceHistoryLost;
+    //The light feedback only proposes the lights to sample, so an outdated one adds noise for a few frames but no bias.
+    //Realtime restarts it with its history, and conservatively when actual scene instances lack correspondence (including
+    //missing/recovered parts). Reference restarts its accumulation every frame of an animated scene or a moving camera, but
+    //keeps the feedback then: a frame of one path per pixel finds few of the lights without it
+    //(HLND2T/HLND2T-DiligentGraphics#2806). It restarts the feedback only with one that is about another view.
+    const bool InstanceHistoryLost    = Frame.InvalidHistoryInstances != 0;
+    const bool RealtimeFeedbackReset  = ResetHistory || InstanceHistoryLost;
+    const bool ReferenceFeedbackReset = ResetHistory && LightFeedbackOutdated;
+    const bool FeedbackReset          = R.IsRealtime() ? RealtimeFeedbackReset : ReferenceFeedbackReset;
     if (FeedbackReset)
         R.LightsBaker.RequestFeedbackReset();
     if (R.IsRealtime())
