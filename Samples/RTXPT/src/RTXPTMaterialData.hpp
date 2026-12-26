@@ -236,6 +236,18 @@ constexpr Uint32 kMaterialPathDecompositionFlag_IgnoreMeshTangentSpace          
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Mask          = 0xF0u;
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Shift         = 4u;
 
+// The index of the delta lobe that passes through a surface. Keep in sync with evalDeltaLobes in PathTracer/BSDFs/BxDF.hlsli.
+constexpr Uint32 kDeltaLobe_Transmission = 0u;
+
+// Makes what lies behind the surface its dominant delta lobe: the denoising layer that passes through goes on past a
+// further surface, such as the back of a pane, when no layer is free. It would end there otherwise, and the denoiser would
+// blur the textures behind the glass as noise. The motion vectors and depth of the pixel are then those of what lies behind.
+inline void SetTransmissionDominant(MaterialPTData& Data)
+{
+    Data.pathDecompositionFlags &= ~kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Mask;
+    Data.pathDecompositionFlags |= (kDeltaLobe_Transmission + 1u) << kMaterialPathDecompositionFlag_PSDDominantDeltaLobeP1Shift;
+}
+
 // Whether the normal map of the material moves with time: it perturbs the normal and a layer of it has a velocity.
 // Mirrors HasScrollingNormalMap in PathTracerShared.h.
 inline bool HasScrollingNormalMap(const MaterialPTData& Data)

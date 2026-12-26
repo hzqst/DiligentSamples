@@ -234,7 +234,10 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
     {
         Data.transmissionFactor = std::clamp(Material.Transmission->Factor, 0.0f, 1.0f);
         if (Data.transmissionFactor > 0.0f)
+        {
             Data.flags |= kMaterialFlag_HasTransmission;
+            SetTransmissionDominant(Data);
+        }
 
         Data.ior = std::max(Material.Transmission->IOR, 1.0f);
 
