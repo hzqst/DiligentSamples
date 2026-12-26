@@ -257,6 +257,7 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::AutoExposureFailed: return "the auto exposure meter failed";
         case RTXPTErrorCode::EffectsSetupFailed: return "the effect radiance target or composite could not be created";
         case RTXPTErrorCode::EffectsFailed: return "the effects could not be added to the HDR";
+        case RTXPTErrorCode::OverlayFailed: return "the host could not draw its overlay";
     }
     return "unknown error";
 }

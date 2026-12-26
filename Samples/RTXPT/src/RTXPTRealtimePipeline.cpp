@@ -199,7 +199,7 @@ RTXPTErrorCode RTXPTRealtimePipeline::Initialize(const RTXPTRealtimePipelineCrea
  * processing (RTXPTViewPostProcess) meters that HDR for auto exposure, blooms a copy of it and tone maps it into the
  * host's explicit RTV at the display size. Only completion of the entire chain publishes valid output.
  */
-RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTracingPass& Rays, RTXPTLightsBaker& Lights, const SampleConstants& Input, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, const RTXPTRealtimeHistoryAttribs& History, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler)
+RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTracingPass& Rays, RTXPTLightsBaker& Lights, const SampleConstants& Input, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, const RTXPTRealtimeHistoryAttribs& History, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler, IRTXPTViewOverlay* Overlay)
 {
     m_Stats.OutputValid = false;
     if (!m_Ready)
@@ -363,8 +363,24 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
             return RTXPTErrorCode::EffectsFailed;
         RTXPTRayTracingPass::InsertUAVBarrier(Context, HDRUAV);
     }
-    ITextureView* HDR      = bDisplayHDR ? m_Targets.GetProcessedOutputColorSRV() : m_Targets.GetOutputColorSRV();
-    const auto    PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler);
+    ITextureView* HDR = bDisplayHDR ? m_Targets.GetProcessedOutputColorSRV() : m_Targets.GetOutputColorSRV();
+    if (Overlay)
+    {
+        RTXPTViewOverlayAttribs Attribs;
+        Attribs.Context        = Context;
+        Attribs.HDRSRV         = HDR;
+        Attribs.HDRUAV         = bDisplayHDR ? m_Targets.GetProcessedOutputColorUAV() : m_Targets.GetOutputColorUAV();
+        Attribs.LayerHeaderSRV = m_Targets.GetDenoisingLayersHeaderSRV();
+        Attribs.RenderWidth    = Width;
+        Attribs.RenderHeight   = Height;
+        Attribs.DisplayWidth   = DisplayWidth;
+        Attribs.DisplayHeight  = DisplayHeight;
+        Attribs.Jitter         = Constants.view.PixelOffset;
+        Attribs.ExposureSRV    = AutoExposure ? AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
+        if (!Overlay->Render(Attribs))
+            return RTXPTErrorCode::OverlayFailed;
+    }
+    const auto PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
     ++m_Stats.CompletedFrames;

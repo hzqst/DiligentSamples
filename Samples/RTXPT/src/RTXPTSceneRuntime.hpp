@@ -169,6 +169,9 @@ enum class RTXPTErrorCode : Uint32
     // Effects of an embedded realtime view
     EffectsSetupFailed,
     EffectsFailed,
+
+    // The host's overlay of an embedded realtime view
+    OverlayFailed,
 };
 
 const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code);

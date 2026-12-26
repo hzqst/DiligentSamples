@@ -735,7 +735,7 @@ static void PackRTXPTInitialMedia(const RTXPTSceneRuntime& Runtime, const RTXPTS
     }
 }
 
-RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* BackgroundColor, const RTXPTViewInstanceMasks& InstanceMasks, const RTXPTInitialMedium* pInitialMedia, Uint32 InitialMediumCount)
+RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, const float3* BackgroundColor, const RTXPTViewInstanceMasks& InstanceMasks, const RTXPTInitialMedium* pInitialMedia, Uint32 InitialMediumCount, IRTXPTViewOverlay* Overlay)
 {
     auto& R = *m_Impl;
     if (R.PendingFrame)
@@ -887,7 +887,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         auto        Timing                    = R.Profiler.BeginFrame(R.Device, R.Context, R.EnableProfiling, {}, R.FrameIndex + 1);
         const auto& Stats                     = R.Realtime.GetStats();
         const auto  ReconstructedBefore       = Stats.RayReconstructionExecutes;
-        const auto  Code                      = R.Realtime.Render(R.Context, R.Rays, R.LightsBaker, Constants, ToneParameters, Display.Bloom, FrameAutoExposure, RealtimeHistory, R.DisplayRTV, &R.Profiler);
+        const auto  Code                      = R.Realtime.Render(R.Context, R.Rays, R.LightsBaker, Constants, ToneParameters, Display.Bloom, FrameAutoExposure, RealtimeHistory, R.DisplayRTV, &R.Profiler, Overlay);
         if (Code == RTXPTErrorCode::RayReconstructionInputsFailed || Code == RTXPTErrorCode::RayReconstructionExecuteFailed)
         {
             ++R.RayReconstruction.Failures;
@@ -943,6 +943,22 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Accumulation.BlendFactor                             = 1.0f / Samples;
     if (!R.Accumulation.Render(R.Context, Accumulation))
         return RTXPTErrorCode::AccumulationFailed;
+    //The processed radiance is written anew from the accumulated one every frame, which therefore keeps no overlay.
+    if (Overlay)
+    {
+        RTXPTViewOverlayAttribs Attribs;
+        Attribs.Context       = R.Context;
+        Attribs.HDRSRV        = R.Processed->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+        Attribs.HDRUAV        = Accumulation.pProcessedOutputUAV;
+        Attribs.FirstHitSRV   = R.Depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+        Attribs.RenderWidth   = R.Width;
+        Attribs.RenderHeight  = R.Height;
+        Attribs.DisplayWidth  = R.Width;
+        Attribs.DisplayHeight = R.Height;
+        Attribs.ExposureSRV   = Trace.pDisplayExposureSRV;
+        if (!Overlay->Render(Attribs))
+            return RTXPTErrorCode::OverlayFailed;
+    }
     //The display post processing meters, blooms and tone maps the processed radiance, the accumulated HDR, and leaves it
     //and the accumulated radiance unchanged.
     const auto PostCode = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV);
