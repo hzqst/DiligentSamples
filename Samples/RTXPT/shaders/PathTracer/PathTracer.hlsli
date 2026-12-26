@@ -977,7 +977,9 @@ namespace PathTracer
         DenoisingLayersHandleMiss(path, environmentEmission, rayOrigin, rayDir, rayTCurrent, workingContext);
 #else
 #if !RTXPT_SHARC_TRAIN
-        Bridge::ExportNonSurface(path, rayOrigin + rayDir * rayTCurrent, float3(0.0, 0.0, 0.0));
+        // A ray that leaves the scene after a bounce keeps the distance of the first surface (PathTracerClosestHit.rchit).
+        if (path.getVertexIndex() == 1)
+            Bridge::ExportNonSurface(path, rayOrigin + rayDir * rayTCurrent, float3(0.0, 0.0, 0.0));
 #endif
 #endif
 

@@ -35,8 +35,9 @@ struct RTXPTViewOverlayAttribs
 };
 
 //Draws of the host over the image of a view, after denoising, super resolution or reconstruction and the effects, or after
-//the accumulation of Reference, before the image is metered, bloomed and tone mapped: no history keeps them. The view binds all of its own state after
-//it. Returns false when it fails, which fails the frame.
+//the accumulation of Reference, before the image is metered, bloomed and tone mapped: no history keeps them. The view
+//binds all of its own state after it, and transitions the HDR from whatever state it is left in, so that an overlay may
+//draw nothing. Returns false when it fails, which fails the frame.
 class IRTXPTViewOverlay
 {
 public:

@@ -379,7 +379,6 @@ RTXPTErrorCode RTXPTRealtimePipeline::Render(IDeviceContext* Context, RTXPTRayTr
         Attribs.ExposureSRV    = AutoExposure ? AutoExposure->GetUsedExposure()->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
         if (!Overlay->Render(Attribs))
             return RTXPTErrorCode::OverlayFailed;
-        RTXPTRayTracingPass::InsertUAVBarrier(Context, Attribs.HDRUAV);
     }
     const auto PostCode = m_PostProcess.Apply(Context, HDR->GetTexture(), ToneParameters, Bloom, AutoExposure, DisplayRTV, Profiler);
     if (PostCode != RTXPTErrorCode::Ok)

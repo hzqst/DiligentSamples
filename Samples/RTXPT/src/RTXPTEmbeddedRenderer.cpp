@@ -958,7 +958,6 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         Attribs.ExposureSRV   = Trace.pDisplayExposureSRV;
         if (!Overlay->Render(Attribs))
             return RTXPTErrorCode::OverlayFailed;
-        RTXPTRayTracingPass::InsertUAVBarrier(R.Context, Attribs.HDRUAV);
     }
     //The display post processing meters, blooms and tone maps the processed radiance, the accumulated HDR, and leaves it
     //and the accumulated radiance unchanged.
