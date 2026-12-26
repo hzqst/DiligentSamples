@@ -10,6 +10,7 @@
 #include "RTXPTRayTracingPass.hpp"
 #include "RTXPTSceneRuntime.hpp"
 #include "RTXPTSuperResolutionInputPass.hpp"
+#include "RTXPTViewOverlay.hpp"
 #include "RTXPTViewPostProcess.hpp"
 #include "RTXPTGpuProfiler.hpp"
 
@@ -147,7 +148,8 @@ public:
     //carry no exposure of their own. The clamps of the traced radiance never follow the display exposure: they use the
     //fixed reference of display exposure 1 (RTXPTTraceClampExposure) in the working units of Constants
     //(ptConsts.radianceScale), which the HDR this pipeline hands on is divided by.
-    RTXPTErrorCode             Render(IDeviceContext* Context, RTXPTRayTracingPass& Rays, RTXPTLightsBaker& Lights, const SampleConstants& Constants, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, const RTXPTRealtimeHistoryAttribs& History, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler = nullptr);
+    //Overlay, when not null, draws over that HDR before it is metered.
+    RTXPTErrorCode             Render(IDeviceContext* Context, RTXPTRayTracingPass& Rays, RTXPTLightsBaker& Lights, const SampleConstants& Constants, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, const RTXPTRealtimeHistoryAttribs& History, ITextureView* DisplayRTV, RTXPTGpuProfiler* Profiler = nullptr, IRTXPTViewOverlay* Overlay = nullptr);
     void                       InvalidateOutput() { m_Stats.OutputValid = false; }
     RTXPTRealtimeDenoiser      GetDenoiser() const { return m_Denoiser; }
     RTXPTRealtimeReconstructor GetReconstructor() const { return m_Reconstructor; }

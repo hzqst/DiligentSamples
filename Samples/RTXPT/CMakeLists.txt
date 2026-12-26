@@ -71,6 +71,7 @@ set(INCLUDE
     src/RTXPTTemporalAAPass.hpp
     src/RTXPTToneMappingPass.hpp
     src/RTXPTViewPostProcess.hpp
+    src/RTXPTViewOverlay.hpp
     src/RTXPTViewUpscaler.hpp
     src/RTXPTCoverageAlphaPass.hpp
     src/RTXPTLocalShadowPass.hpp

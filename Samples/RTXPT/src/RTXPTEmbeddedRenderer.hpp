@@ -26,6 +26,7 @@ struct RTXPTDisplayBloomStats;
 class RTXPTGpuProfiler;
 struct ISuperResolutionFactory;
 struct IRayReconstructionFactory;
+class IRTXPTViewOverlay;
 
 enum class RTXPTViewMode
 {
@@ -335,7 +336,10 @@ public:
     //used it. It also leaves out a material the shaders treat as a thin surface, which bounds no medium. The interior
     //list holds the first kRTXPTInitialMediumCapacity media resolved. A change of the resolved media restarts the
     //history like a camera change.
-    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {}, const RTXPTInitialMedium* pInitialMedia = nullptr, Uint32 InitialMediumCount = 0);
+    //
+    //Overlay, when not null, draws over the HDR of a realtime mode before display post processing (IRTXPTViewOverlay).
+    //Reference does not run it.
+    RTXPTErrorCode Render(const PathTracerCameraData& Camera, const PathTracerViewData& View, double Time, bool ResetHistory, const RTXPTViewDisplaySettings& Display = {}, RTXPTAutoExposure* AutoExposure = nullptr, const float3* BackgroundColor = nullptr, const RTXPTViewInstanceMasks& InstanceMasks = {}, const RTXPTInitialMedium* pInitialMedia = nullptr, Uint32 InitialMediumCount = 0, IRTXPTViewOverlay* Overlay = nullptr);
     // Revokes submitted output and temporal history after the host observes an execution failure.
     // Does not wait for the GPU or release resources that submitted commands may still reference.
     void InvalidateOutput();
