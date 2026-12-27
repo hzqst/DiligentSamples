@@ -228,7 +228,15 @@ RTXPTErrorCode RTXPTEmbeddedScene::TraceLocalShadows(IDeviceContext* Context, co
     if (!m_Impl->Ready)
         return RTXPTErrorCode::NotInitialized;
     RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
-    return m_Impl->LocalShadows.Trace(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
+    return m_Impl->LocalShadows.TracePoints(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
+}
+
+RTXPTErrorCode RTXPTEmbeddedScene::TraceAreaShadows(IDeviceContext* Context, const RTXPTAreaShadowAttribs& Attribs)
+{
+    if (!m_Impl->Ready)
+        return RTXPTErrorCode::NotInitialized;
+    RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
+    return m_Impl->LocalShadows.TraceAreas(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
 }
 
 RTXPTSceneRuntime& RTXPTEmbeddedScene::GetRuntime() { return m_Impl->Runtime; }

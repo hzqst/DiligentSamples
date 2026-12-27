@@ -13,10 +13,10 @@ namespace Diligent
 {
 namespace
 {
-//Keep in sync with LOCAL_SHADOW_THREADS_PER_DIM in LocalLightShadows.csh.
+//Keep in sync with LOCAL_SHADOW_THREADS_PER_DIM in LocalShadowCommon.hlsli.
 constexpr Uint32 kThreadGroupSize = 8;
 
-//Keep in sync with LocalShadowConstants in shaders/PathTracer/LocalLightShadows.csh.
+//Keep in sync with LocalShadowConstants in shaders/PathTracer/LocalShadowCommon.hlsli.
 struct RTXPTLocalShadowConstants
 {
     RTXPTPixelRays PixelRays;
@@ -25,11 +25,11 @@ struct RTXPTLocalShadowConstants
     Uint32         InstanceMask;
     Uint32         Padding;
 };
-static_assert(sizeof(RTXPTLocalShadowConstants) == 80, "RTXPTLocalShadowConstants must match LocalLightShadows.csh");
+static_assert(sizeof(RTXPTLocalShadowConstants) == 80, "RTXPTLocalShadowConstants must match LocalShadowCommon.hlsli");
 
-//The resources of a view, set for every dispatch. The others belong to the scene frame.
-constexpr const char* kViewResourceNames[] = {
-    "t_LocalShadowDepth", "t_LocalShadowNormal", "t_LocalShadowSlots", "t_LocalShadowLights", "u_LocalShadowVisibility"};
+//The surfaces of a view, set for every dispatch, as are the resources of ShaderInfo::ViewResourceNames. The others belong to the
+//scene frame.
+constexpr const char* kSurfaceResourceNames[] = {"t_LocalShadowDepth", "t_LocalShadowNormal"};
 
 bool SetVariable(IShaderResourceBinding* SRB, const char* Name, IDeviceObject* Object)
 {
@@ -55,17 +55,15 @@ IDeviceObject* GetBufferSRV(IBuffer* Buffer)
 }
 } // namespace
 
-void RTXPTLocalShadowPass::Reset()
+bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const ShaderInfo& Shader, Pipeline& Pass)
 {
-    *this = RTXPTLocalShadowPass{};
-}
+    if (Pass.Attempted && Pass.TextureCount == Frame.MaterialTextureCount && Pass.SamplerCount == Frame.MaterialSamplerCount)
+        return Pass.PSO != nullptr;
 
-bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame)
-{
-    if (m_PSO && m_TextureCount == Frame.MaterialTextureCount && m_SamplerCount == Frame.MaterialSamplerCount)
-        return true;
-
-    Reset();
+    Pass              = {};
+    Pass.Attempted    = true;
+    Pass.TextureCount = Frame.MaterialTextureCount;
+    Pass.SamplerCount = Frame.MaterialSamplerCount;
 
     BufferDesc ConstantsDesc;
     ConstantsDesc.Name                 = "RTXPT local shadow constants";
@@ -74,7 +72,8 @@ bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCa
     ConstantsDesc.Usage                = USAGE_DYNAMIC;
     ConstantsDesc.CPUAccessFlags       = CPU_ACCESS_WRITE;
     ConstantsDesc.ImmediateContextMask = kRTXPTImmediateContextMask;
-    Device->CreateBuffer(ConstantsDesc, nullptr, &m_Constants);
+    if (!m_Constants)
+        Device->CreateBuffer(ConstantsDesc, nullptr, &m_Constants);
 
     RefCntAutoPtr<IShaderSourceInputStreamFactory> Source;
     CreateRTXPTShaderSourceFactory(Device->GetEngineFactory(), "shaders;shaders/PathTracer", &Source);
@@ -86,7 +85,7 @@ bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCa
     Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(Frame.MaterialSamplerCount));
 
     ShaderCreateInfo ShaderCI;
-    ShaderCI.Desc.Name                       = "RTXPT local light shadows";
+    ShaderCI.Desc.Name                       = Shader.Name;
     ShaderCI.Desc.ShaderType                 = SHADER_TYPE_COMPUTE;
     ShaderCI.Desc.UseCombinedTextureSamplers = false;
     ShaderCI.SourceLanguage                  = SHADER_SOURCE_LANGUAGE_HLSL;
@@ -94,7 +93,7 @@ bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCa
     ShaderCI.CompileFlags                    = SHADER_COMPILE_FLAG_PACK_MATRIX_ROW_MAJOR;
     ShaderCI.ShaderOptimizationLevel         = SHADER_OPTIMIZATION_LEVEL_3;
     ShaderCI.HLSLVersion                     = {6, 5};
-    ShaderCI.FilePath                        = "PathTracer/LocalLightShadows.csh";
+    ShaderCI.FilePath                        = Shader.FilePath;
     ShaderCI.EntryPoint                      = "main";
     ShaderCI.pShaderSourceStreamFactory      = Source;
     ShaderCI.Macros                          = Macros;
@@ -106,30 +105,30 @@ bool RTXPTLocalShadowPass::PreparePipeline(IRenderDevice* Device, IRenderStateCa
 
     PipelineResourceLayoutDescX ResourceLayout;
     ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-    for (const char* Name : kViewResourceNames)
+    for (const char* Name : kSurfaceResourceNames)
+        ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, Name, SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
+    for (const char* Name : Shader.ViewResourceNames)
         ResourceLayout.AddVariable(SHADER_TYPE_COMPUTE, Name, SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC);
 
     ComputePipelineStateCreateInfo PSOCreateInfo;
-    PSOCreateInfo.PSODesc.Name                 = "RTXPT local light shadows PSO";
+    PSOCreateInfo.PSODesc.Name                 = Shader.Name;
     PSOCreateInfo.PSODesc.PipelineType         = PIPELINE_TYPE_COMPUTE;
     PSOCreateInfo.PSODesc.ImmediateContextMask = kRTXPTImmediateContextMask;
     PSOCreateInfo.PSODesc.ResourceLayout       = ResourceLayout;
     PSOCreateInfo.pCS                          = CS;
-    Cache->CreateComputePipelineState(PSOCreateInfo, &m_PSO);
+    Cache->CreateComputePipelineState(PSOCreateInfo, &Pass.PSO);
 
-    m_TextureCount = Frame.MaterialTextureCount;
-    m_SamplerCount = Frame.MaterialSamplerCount;
-    return m_PSO != nullptr;
+    return Pass.PSO != nullptr;
 }
 
-bool RTXPTLocalShadowPass::BindScene(const RTXPTSceneFrame& Frame)
+bool RTXPTLocalShadowPass::BindScene(const RTXPTSceneFrame& Frame, Pipeline& Pass)
 {
-    if (m_SRB && m_BoundBindingRevision == Frame.BindingRevision)
+    if (Pass.SRB && Pass.BoundBindingRevision == Frame.BindingRevision)
         return true;
 
-    m_SRB.Release();
-    m_PSO->CreateShaderResourceBinding(&m_SRB, true);
-    if (!m_SRB || Frame.pIndexBuffer == nullptr)
+    Pass.SRB.Release();
+    Pass.PSO->CreateShaderResourceBinding(&Pass.SRB, true);
+    if (!Pass.SRB || Frame.pIndexBuffer == nullptr)
         return false;
 
     //Index buffers have no default typed view; HLSL declares Buffer<uint>.
@@ -142,61 +141,69 @@ bool RTXPTLocalShadowPass::BindScene(const RTXPTSceneFrame& Frame)
     Frame.pIndexBuffer->CreateView(IndexViewDesc, &IndexView);
 
     const bool Bound =
-        SetVariable(m_SRB, "g_LocalShadow", m_Constants) &&
-        SetVariable(m_SRB, "t_SceneBVH", Frame.pTLAS) &&
-        SetVariable(m_SRB, "t_SubInstanceData", GetBufferSRV(Frame.pSubInstanceBuffer)) &&
-        SetVariable(m_SRB, "t_PTMaterialData", GetBufferSRV(Frame.pMaterialBuffer)) &&
-        SetVariable(m_SRB, "t_VertexBuffer", GetBufferSRV(Frame.pVertexBuffer)) &&
-        SetVariable(m_SRB, "t_SkinnedVertexBuffer", GetBufferSRV(Frame.pSkinnedVertexBuffer)) &&
-        SetVariable(m_SRB, "t_IndexBuffer", IndexView) &&
-        SetVariableArray(m_SRB, "t_BindlessTextures", Frame.ppMaterialTextures, Frame.MaterialTextureCount) &&
-        SetVariableArray(m_SRB, "s_MaterialSamplers", Frame.ppMaterialSamplers, Frame.MaterialSamplerCount);
+        SetVariable(Pass.SRB, "g_LocalShadow", m_Constants) &&
+        SetVariable(Pass.SRB, "t_SceneBVH", Frame.pTLAS) &&
+        SetVariable(Pass.SRB, "t_SubInstanceData", GetBufferSRV(Frame.pSubInstanceBuffer)) &&
+        SetVariable(Pass.SRB, "t_PTMaterialData", GetBufferSRV(Frame.pMaterialBuffer)) &&
+        SetVariable(Pass.SRB, "t_VertexBuffer", GetBufferSRV(Frame.pVertexBuffer)) &&
+        SetVariable(Pass.SRB, "t_SkinnedVertexBuffer", GetBufferSRV(Frame.pSkinnedVertexBuffer)) &&
+        SetVariable(Pass.SRB, "t_IndexBuffer", IndexView) &&
+        SetVariableArray(Pass.SRB, "t_BindlessTextures", Frame.ppMaterialTextures, Frame.MaterialTextureCount) &&
+        SetVariableArray(Pass.SRB, "s_MaterialSamplers", Frame.ppMaterialSamplers, Frame.MaterialSamplerCount);
     if (!Bound)
     {
-        m_SRB.Release();
+        Pass.SRB.Release();
         return false;
     }
 
-    m_BoundBindingRevision = Frame.BindingRevision;
+    Pass.BoundBindingRevision = Frame.BindingRevision;
     return true;
 }
 
-bool RTXPTLocalShadowPass::BindView(const RTXPTLocalShadowAttribs& Attribs)
+RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, Pipeline& Pass)
 {
-    return SetVariable(m_SRB, "t_LocalShadowDepth", Attribs.pDepthSRV) &&
-        SetVariable(m_SRB, "t_LocalShadowNormal", Attribs.pNormalSRV) &&
-        SetVariable(m_SRB, "t_LocalShadowSlots", Attribs.pSlotsSRV) &&
-        SetVariable(m_SRB, "t_LocalShadowLights", GetBufferSRV(Attribs.pLightBuffer)) &&
-        SetVariable(m_SRB, "u_LocalShadowVisibility", Attribs.pVisibilityUAV);
-}
-
-RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs)
-{
-    if (Device == nullptr || Context == nullptr || Cache == nullptr || Attribs.Width == 0 || Attribs.Height == 0)
+    if (Device == nullptr || Context == nullptr || Cache == nullptr || Surfaces.Width == 0 || Surfaces.Height == 0)
         return RTXPTErrorCode::InvalidArgument;
     if (!IsRTXPTEffectsSupported(Device))
         return RTXPTErrorCode::DeviceFeaturesMissing;
     if (Frame.pTLAS == nullptr)
         return RTXPTErrorCode::FrameNotPrepared;
-    if (!PreparePipeline(Device, Cache, Frame))
-    {
-        Reset();
+    if (!PreparePipeline(Device, Cache, Frame, Shader, Pass))
         return RTXPTErrorCode::LocalShadowSetupFailed;
-    }
-    if (!BindScene(Frame) || !BindView(Attribs))
+
+    bool Bound = BindScene(Frame, Pass) &&
+        SetVariable(Pass.SRB, "t_LocalShadowDepth", Surfaces.pDepthSRV) &&
+        SetVariable(Pass.SRB, "t_LocalShadowNormal", Surfaces.pNormalSRV);
+    for (size_t i = 0; Bound && i < Resources.size(); ++i)
+        Bound = SetVariable(Pass.SRB, Shader.ViewResourceNames[i], Resources[i]);
+    if (!Bound)
         return RTXPTErrorCode::LocalShadowBindingsFailed;
 
     {
         MapHelper<RTXPTLocalShadowConstants> Constants{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
         if (!Constants)
             return RTXPTErrorCode::ConstantsUpdateFailed;
-        *Constants = {Attribs.PixelRays, Attribs.Width, Attribs.Height, Attribs.InstanceMask, 0};
+        *Constants = {Surfaces.PixelRays, Surfaces.Width, Surfaces.Height, Surfaces.InstanceMask, 0};
     }
 
-    Context->SetPipelineState(m_PSO);
-    Context->CommitShaderResources(m_SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    Context->DispatchCompute(DispatchComputeAttribs{(Attribs.Width + kThreadGroupSize - 1) / kThreadGroupSize,
-                                                    (Attribs.Height + kThreadGroupSize - 1) / kThreadGroupSize, 1});
+    Context->SetPipelineState(Pass.PSO);
+    Context->CommitShaderResources(Pass.SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Context->DispatchCompute(DispatchComputeAttribs{(Surfaces.Width + kThreadGroupSize - 1) / kThreadGroupSize,
+                                                    (Surfaces.Height + kThreadGroupSize - 1) / kThreadGroupSize, 1});
     return RTXPTErrorCode::Ok;
+}
+
+RTXPTErrorCode RTXPTLocalShadowPass::TracePoints(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs)
+{
+    static const ShaderInfo Shader{"RTXPT local light shadows", "PathTracer/LocalLightShadows.csh", {"t_LocalShadowSlots", "t_LocalShadowLights", "u_LocalShadowVisibility"}};
+
+    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSlotsSRV, GetBufferSRV(Attribs.pLightBuffer), Attribs.pVisibilityUAV}, m_Points);
+}
+
+RTXPTErrorCode RTXPTLocalShadowPass::TraceAreas(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAreaShadowAttribs& Attribs)
+{
+    static const ShaderInfo Shader{"RTXPT area light shadows", "PathTracer/LocalAreaShadows.csh", {"t_AreaShadowSamples", "u_AreaShadowLight"}};
+
+    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSamplesSRV, Attribs.pLightUAV}, m_Areas);
 }
 } // namespace Diligent

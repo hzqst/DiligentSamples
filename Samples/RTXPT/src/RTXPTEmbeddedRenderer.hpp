@@ -271,6 +271,9 @@ public:
     //Traces the shadows of a host's local lights on a view it rasterized (RTXPTLocalShadowPass) in the last prepared
     //frame. It needs inline ray tracing (IsRTXPTEffectsSupported) and no RTXPTEmbeddedView.
     RTXPTErrorCode TraceLocalShadows(IDeviceContext* Context, const RTXPTLocalShadowAttribs& Attribs);
+
+    //TraceLocalShadows for the host's area lights.
+    RTXPTErrorCode TraceAreaShadows(IDeviceContext* Context, const RTXPTAreaShadowAttribs& Attribs);
     //The runtime scene, with the imported scene as its first commit (none for an empty scene). Valid once the scene is
     //ready.
     RTXPTSceneRuntime&        GetRuntime();
