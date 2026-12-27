@@ -22,7 +22,6 @@
 #include "ArchiverFactoryLoader.h"
 #include "MapHelper.hpp"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -319,8 +318,20 @@ struct RTXPTEmbeddedView::Impl
     //(RTXPTSceneSnapshot::GetEffectRevision).
     Uint8  EffectMask{};
     Uint64 EffectRevision{};
-    //Which rays of the Reference view could hit each instance, in snapshot order.
-    using InstanceVisibility = std::array<bool, 4>;
+    //Which rays of the Reference view can hit an instance.
+    struct InstanceVisibility
+    {
+        bool Camera              = false;
+        bool World               = false;
+        bool OwnerLight          = false; //Shadow rays from the world that leave out the owner of an entity light.
+        bool OwnerLightViewModel = false; //The same shadow rays from a view model.
+
+        bool operator==(const InstanceVisibility& Other) const
+        {
+            return Camera == Other.Camera && World == Other.World && OwnerLight == Other.OwnerLight && OwnerLightViewModel == Other.OwnerLightViewModel;
+        }
+    };
+    //That of the last Reference frame, in snapshot order.
     std::vector<InstanceVisibility> PreviousVisibility;
     //Reference only: RTXPTViewHistoryInfo::ReferenceSampleIndex of the last successful frame.
     Uint32           ReferenceSampleIndex{};
@@ -336,23 +347,44 @@ struct RTXPTEmbeddedView::Impl
     bool IsDenoised() const { return Mode == RTXPTViewMode::RealtimeNative || Mode == RTXPTViewMode::RealtimeDLSSSR; }
     bool IsReconstructed() const { return Mode == RTXPTViewMode::RealtimeDLSSRR; }
 
-    //Mask bits can be reassigned when another view or a hidden effect comes and goes. Compare the actual
-    //inclusion of geometry for camera, world and both owner-excluding shadow rays (GetEntityLightOwnerInstanceMask).
-    //A failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless.
+    //The mask of the shadow rays from the world, or from a view model, that leave out the owner of an entity light.
+    //Keep in sync with GetEntityLightOwnerInstanceMask (PathTracerEntityLights.hlsli).
+    static Uint8 GetOwnerLightMask(bool ViewModel, const RTXPTViewInstanceMasks& Masks)
+    {
+        if (Masks.EntityLightOwner == 0)
+            return ViewModel ? Masks.Camera : Masks.World;
+
+        const Uint8 ViewModelMask = static_cast<Uint8>(Masks.Camera & ~Masks.World);
+        return ViewModel ? static_cast<Uint8>(Masks.EntityLightOwner | ViewModelMask) : Masks.EntityLightOwner;
+    }
+
+    //Records which instances the rays of the Reference view can hit, and returns whether that changed since the last
+    //frame. The masks themselves are not compared: their bits can be reassigned when another view or a hidden effect
+    //comes and goes. A failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless.
+    //May throw std::bad_alloc.
     bool UpdateReferenceVisibility(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks)
     {
-        const Uint8 Owner     = Masks.EntityLightOwner ? Masks.EntityLightOwner : Masks.World;
-        const Uint8 ViewOwner = Masks.EntityLightOwner ? static_cast<Uint8>(Owner | (Masks.Camera & ~Masks.World)) : Masks.Camera;
-        bool        Changed   = PreviousVisibility.size() != Snapshot.Instances.size();
+        const Uint8 OwnerLightMask          = GetOwnerLightMask(false, Masks);
+        const Uint8 OwnerLightViewModelMask = GetOwnerLightMask(true, Masks);
+
+        bool Changed = PreviousVisibility.size() != Snapshot.Instances.size();
         PreviousVisibility.resize(Snapshot.Instances.size());
+
         for (size_t Slot = 0; Slot < Snapshot.Instances.size(); ++Slot)
         {
-            const auto&              Instance = Snapshot.Instances[Slot];
-            const Uint8              Mask     = Instance && Instance->Enabled ? Instance->Mask : 0;
-            const InstanceVisibility Current  = {(Mask & Masks.Camera) != 0, (Mask & Masks.World) != 0, (Mask & Owner) != 0, (Mask & ViewOwner) != 0};
-            Changed                           = Changed || PreviousVisibility[Slot] != Current;
-            PreviousVisibility[Slot]          = Current;
+            const auto& Instance = Snapshot.Instances[Slot];
+            const Uint8 Mask     = Instance && Instance->Enabled ? Instance->Mask : 0;
+
+            InstanceVisibility Current;
+            Current.Camera              = (Mask & Masks.Camera) != 0;
+            Current.World               = (Mask & Masks.World) != 0;
+            Current.OwnerLight          = (Mask & OwnerLightMask) != 0;
+            Current.OwnerLightViewModel = (Mask & OwnerLightViewModelMask) != 0;
+
+            Changed                  = Changed || !(PreviousVisibility[Slot] == Current);
+            PreviousVisibility[Slot] = Current;
         }
+
         return Changed;
     }
 

@@ -332,7 +332,7 @@ public:
     //the rays leaving any other surface those that share a bit with InstanceMasks.World.
     //InstanceMasks.EntityLightOwner, when not zero, takes the place of World for the shadow rays of the entity lights
     //whose owner casts no shadows (RTXPTViewInstanceMasks). When the masks change which instances the rays can hit,
-    //Reference restarts accumulation alone. The host need not reset the view for visibility changes.
+    //Reference restarts only its accumulation. The host need not reset the view for visibility changes.
     //
     //InstanceMasks.Effects selects the effects the view sees (RTXPTSceneEffectDesc), on a device that supports them
     //(IsRTXPTEffectsSupported). Reference adds them to its samples and restarts its accumulation when they change
