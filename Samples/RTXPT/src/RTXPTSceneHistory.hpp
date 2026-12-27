@@ -19,6 +19,10 @@ struct RTXPTPreparedSceneToken
     {
         return IsValid() && Next.IsValid() && Epoch == Next.Epoch && Execution == Next.PreviousExecution;
     }
+    bool IsSameExecutionAs(const RTXPTPreparedSceneToken& Other) const
+    {
+        return IsValid() && Other.IsValid() && Epoch == Other.Epoch && Execution == Other.Execution;
+    }
 };
 
 // CPU correspondence for immutable geometry/layout. Publish only after all Prepare work succeeds.

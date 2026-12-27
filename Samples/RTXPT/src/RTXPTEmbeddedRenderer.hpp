@@ -172,15 +172,18 @@ struct RTXPTViewHistoryInfo
 {
     RTXPTPreparedSceneToken Scene;
     RTXPTPreparedSceneToken PreviousViewScene;
-    bool                    CameraCorrespondenceValid     = false;
-    bool                    LightFeedbackReset            = false;
-    Uint32                  LightFeedbackHistoryFrames    = 0;
-    Uint32                  ValidPreviousRigidInstances   = 0;
-    Uint32                  ValidPreviousSkinnedInstances = 0;
-    Uint32                  InvalidHistoryInstances       = 0;
-    Uint64                  PreviousTransformStorageBytes = 0;
-    Uint64                  PreviousSkinnedRangeBytes     = 0;
-    Uint64                  SkinnedVertexStorageBytes     = 0;
+    bool                    CameraCorrespondenceValid  = false;
+    bool                    LightFeedbackReset         = false;
+    Uint32                  LightFeedbackHistoryFrames = 0;
+    //Reference only: the index of the frame in the random sequence of its samples, which starts at 1 with the light feedback
+    //and goes on when only the accumulation restarts.
+    Uint32 ReferenceSampleIndex          = 0;
+    Uint32 ValidPreviousRigidInstances   = 0;
+    Uint32 ValidPreviousSkinnedInstances = 0;
+    Uint32 InvalidHistoryInstances       = 0;
+    Uint64 PreviousTransformStorageBytes = 0;
+    Uint64 PreviousSkinnedRangeBytes     = 0;
+    Uint64 SkinnedVertexStorageBytes     = 0;
 };
 
 //The DLSS RR feature of a RealtimeDLSSRR view; empty for the other modes. The fields follow

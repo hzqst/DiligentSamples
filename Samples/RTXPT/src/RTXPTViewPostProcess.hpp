@@ -73,12 +73,14 @@ public:
     //RTV. Width and Height are the display size.
     bool Initialize(IRenderDevice* Device, IRenderStateCache* Cache, IPipelineStateCache* PSOCache, Uint32 Width, Uint32 Height, TEXTURE_FORMAT DisplayFormat);
     //Steps 1 to 3 for a frame whose auto exposure, AutoExposure when not null, has begun (RTXPTAutoExposure::BeginFrame).
-    //ToneParameters must request no auto exposure of the tone mapper. Fails with InvalidArgument for an HDR or RTV of
-    //another size or format, with the meter's or Bloom's error, or with ToneMappingFailed.
-    RTXPTErrorCode Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers = nullptr);
-    //The whole frame of a host that produces the HDR itself: checks Display (InvalidArgument, also for auto exposure
-    //without a ready AutoExposure), begins the frame of AutoExposure at Time when Display enables it, and applies
-    //Display. A frame that fails after it began aborts it; the host commits a successful one (RTXPTAutoExposure::Commit).
+    //ToneParameters must request no auto exposure of the tone mapper. MeterSource is where the HDR comes from, for the
+    //meter alone. Fails with InvalidArgument for an HDR or RTV of another size or format, with the meter's or Bloom's
+    //error, or with ToneMappingFailed.
+    RTXPTErrorCode Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers = nullptr, const RTXPTMeterSource& MeterSource = {});
+    //The whole frame of a host that produces the HDR itself, without path tracing noise: checks Display (InvalidArgument,
+    //also for auto exposure without a ready AutoExposure), begins the frame of AutoExposure at Time when Display enables
+    //it, and applies Display. A frame that fails after it began aborts it; the host commits a successful one
+    //(RTXPTAutoExposure::Commit).
     RTXPTErrorCode Render(IDeviceContext* Context, ITexture* HDR, const RTXPTViewDisplaySettings& Display, RTXPTAutoExposure* AutoExposure, double Time, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers = nullptr);
     bool           IsReady() const { return m_Ready; }
     Uint32         GetWidth() const { return m_Width; }

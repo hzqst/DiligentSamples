@@ -76,7 +76,7 @@ bool RTXPTViewPostProcess::Initialize(IRenderDevice* Device, IRenderStateCache* 
     return m_Ready;
 }
 
-RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers)
+RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HDR, const RTXPTToneMappingParameters& ToneParameters, const RTXPTBloomParameters& Bloom, RTXPTAutoExposure* AutoExposure, ITextureView* DisplayRTV, IRTXPTPassMarkers* Markers, const RTXPTMeterSource& MeterSource)
 {
     if (!m_Ready)
         return RTXPTErrorCode::NotInitialized;
@@ -90,7 +90,7 @@ RTXPTErrorCode RTXPTViewPostProcess::Apply(IDeviceContext* Context, ITexture* HD
     //Auto exposure meters the HDR before Bloom, which leaves that HDR as the frame's captures publish it.
     if (AutoExposure)
     {
-        const auto MeterCode = AutoExposure->Meter(Context, HDR, m_Width, m_Height, Markers);
+        const auto MeterCode = AutoExposure->Meter(Context, HDR, m_Width, m_Height, Markers, MeterSource);
         if (MeterCode != RTXPTErrorCode::Ok)
             return MeterCode;
     }

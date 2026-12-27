@@ -11,6 +11,14 @@
 #define RTXPT_AUTO_EXPOSURE_TILE_SIZE    16
 #define RTXPT_AUTO_EXPOSURE_REDUCE_GROUP 256
 
+// Adapt averages the linear luminance of a noisy HDR in blocks of this many tiles along X and Y before it takes their
+// log2 (RTXPTAutoExposureConstants::NoisyHDR), and lets the mean log2 luminance of its pixels lie at most
+// RTXPT_AUTO_EXPOSURE_MAX_PIXEL_LOG_GAP below that of the blocks. Converged images stay within that gap (about 0.3 in
+// hl_c01_a1), while the black pixels of a few paths widen it to many stops.
+// Keep both in sync with ExposureTestSupport.cpp of the render backend.
+#define RTXPT_AUTO_EXPOSURE_BLOCK_TILES       2
+#define RTXPT_AUTO_EXPOSURE_MAX_PIXEL_LOG_GAP 0.5
+
 // Local exposure (RTXPTAutoExposure.csh BuildLocalGrid and BlurLocal*, ToneMapping.ps.hlsli GetLocalExposure).
 // The bilateral grid (RG32F, one cell per tile and bin) holds the sum of the log2 luminances splatted into a cell and
 // the sum of their weights. Bin b is the log2 luminance RTXPT_LOCAL_EXPOSURE_MIN_EV + b stops from the key under the
@@ -82,16 +90,27 @@ struct RTXPTAutoExposureConstants
     float CenterWeight;
     // Strength of local correction and highlight compression. Zero skips the grid.
     float LocalStrength;
+
+    // Which mean log2 luminance Adapt uses for a noisy HDR: 1 that of the pixels, limited by
+    // RTXPT_AUTO_EXPOSURE_MAX_PIXEL_LOG_GAP, 0 that of the mean luminance of each block of
+    // RTXPT_AUTO_EXPOSURE_BLOCK_TILES x RTXPT_AUTO_EXPOSURE_BLOCK_TILES tiles, and values between blend the two.
+    float PixelLogWeight;
+    // Whether the HDR has the noise of path tracing. Without it Adapt uses the pixels alone.
+    uint  NoisyHDR;
+    float Padding0;
+    float Padding1;
 };
 
 // The sum of the log2 luminances of the valid pixels of a tile and their count, and the sum of those luminances weighted
-// by the centre weight of their pixels and of the weights.
+// by the centre weight of their pixels and of the weights; then the sum of their linear luminances, alone and weighted.
 struct RTXPTAutoExposureTile
 {
     float Sum;
     uint  Count;
     float WeightedSum;
     float WeightSum;
+    float LinearSum;
+    float WeightedLinearSum;
 };
 
 #endif // __RTXPT_AUTO_EXPOSURE_SHARED_H__
