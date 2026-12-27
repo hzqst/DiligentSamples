@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <new>
 #include <vector>
 
 namespace Diligent
@@ -317,6 +318,21 @@ struct RTXPTEmbeddedView::Impl
     //(RTXPTSceneSnapshot::GetEffectRevision).
     Uint8  EffectMask{};
     Uint64 EffectRevision{};
+    //Which rays of the Reference view can hit an instance.
+    struct InstanceVisibility
+    {
+        bool Camera              = false;
+        bool World               = false;
+        bool OwnerLight          = false; //Shadow rays from the world that leave out the owner of an entity light.
+        bool OwnerLightViewModel = false; //The same shadow rays from a view model.
+
+        bool operator==(const InstanceVisibility& Other) const
+        {
+            return Camera == Other.Camera && World == Other.World && OwnerLight == Other.OwnerLight && OwnerLightViewModel == Other.OwnerLightViewModel;
+        }
+    };
+    //That of the last Reference frame, in snapshot order.
+    std::vector<InstanceVisibility> PreviousVisibility;
     //Reference only: RTXPTViewHistoryInfo::ReferenceSampleIndex of the last successful frame.
     Uint32           ReferenceSampleIndex{};
     bool             LightsBakerReady{};
@@ -330,6 +346,47 @@ struct RTXPTEmbeddedView::Impl
     bool IsRealtime() const { return Mode != RTXPTViewMode::Reference; }
     bool IsDenoised() const { return Mode == RTXPTViewMode::RealtimeNative || Mode == RTXPTViewMode::RealtimeDLSSSR; }
     bool IsReconstructed() const { return Mode == RTXPTViewMode::RealtimeDLSSRR; }
+
+    //The mask of the shadow rays from the world, or from a view model, that leave out the owner of an entity light.
+    //Keep in sync with GetEntityLightOwnerInstanceMask (PathTracerEntityLights.hlsli).
+    static Uint8 GetOwnerLightMask(bool ViewModel, const RTXPTViewInstanceMasks& Masks)
+    {
+        if (Masks.EntityLightOwner == 0)
+            return ViewModel ? Masks.Camera : Masks.World;
+
+        const Uint8 ViewModelMask = static_cast<Uint8>(Masks.Camera & ~Masks.World);
+        return ViewModel ? static_cast<Uint8>(Masks.EntityLightOwner | ViewModelMask) : Masks.EntityLightOwner;
+    }
+
+    //Records which instances the rays of the Reference view can hit, and returns whether that changed since the last
+    //frame. The masks themselves are not compared: their bits can be reassigned when another view or a hidden effect
+    //comes and goes. A failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless.
+    //May throw std::bad_alloc.
+    bool UpdateReferenceVisibility(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks)
+    {
+        const Uint8 OwnerLightMask          = GetOwnerLightMask(false, Masks);
+        const Uint8 OwnerLightViewModelMask = GetOwnerLightMask(true, Masks);
+
+        bool Changed = PreviousVisibility.size() != Snapshot.Instances.size();
+        PreviousVisibility.resize(Snapshot.Instances.size());
+
+        for (size_t Slot = 0; Slot < Snapshot.Instances.size(); ++Slot)
+        {
+            const auto& Instance = Snapshot.Instances[Slot];
+            const Uint8 Mask     = Instance && Instance->Enabled ? Instance->Mask : 0;
+
+            InstanceVisibility Current;
+            Current.Camera              = (Mask & Masks.Camera) != 0;
+            Current.World               = (Mask & Masks.World) != 0;
+            Current.OwnerLight          = (Mask & OwnerLightMask) != 0;
+            Current.OwnerLightViewModel = (Mask & OwnerLightViewModelMask) != 0;
+
+            Changed                  = Changed || !(PreviousVisibility[Slot] == Current);
+            PreviousVisibility[Slot] = Current;
+        }
+
+        return Changed;
+    }
 
     //The DLSS RR feature of a DLSSRR view; null otherwise.
     IRayReconstruction* GetReconstruction() const
@@ -848,10 +905,21 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const bool   AutoExposureChanged    = bAuto != R.PreviousAutoExposure || AutoExposureRange != R.PreviousAutoExposureRange;
     const bool   DisplayExposureChanged = DisplayExposure != R.PreviousDisplayExposure || (ExposureShows && AutoExposureChanged);
     if (R.Mode == RTXPTViewMode::Reference)
-        ResetHistory = ResetHistory || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
+    {
+        bool VisibilityChanged;
+        try
+        {
+            VisibilityChanged = R.UpdateReferenceVisibility(*Frame.Snapshot, InstanceMasks);
+        }
+        catch (const std::bad_alloc&)
+        {
+            return RTXPTErrorCode::OutOfMemory;
+        }
+        ResetHistory = ResetHistory || VisibilityChanged || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged || InitialMediumChanged ||
             Frame.Snapshot->ContentRevision != R.ContentRevision || EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
             NormalMapsScrolled || DisplayExposureChanged;
+    }
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
     SampleConstants Constants;
     Constants.view                      = FrameView;
@@ -886,15 +954,9 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.backgroundColor           = FrameBackgroundColor;
     Constants.initialMediumCount        = InitialMedia.Count;
     std::memcpy(Constants.initialMediumSlots, InitialMedia.Slots, sizeof(InitialMedia.Slots));
-    //The light feedback only proposes the lights to sample, so an outdated one adds noise for a few frames.
-    //Realtime restarts it with its history, and conservatively when actual scene instances lack correspondence (including
-    //missing/recovered parts). Reference restarts its accumulation every frame of an animated scene or a moving camera, but
-    //keeps the feedback then: a frame of one path per pixel finds few of the lights without it
-    //(HLND2T/HLND2T-DiligentGraphics#2806). It restarts the feedback only with one that is about another view.
-    const bool InstanceHistoryLost    = Frame.InvalidHistoryInstances != 0;
-    const bool RealtimeFeedbackReset  = ResetHistory || InstanceHistoryLost;
-    const bool ReferenceFeedbackReset = ResetHistory && LightFeedbackOutdated;
-    const bool FeedbackReset          = R.IsRealtime() ? RealtimeFeedbackReset : ReferenceFeedbackReset;
+    //Light feedback proposes lights for the whole view. A newly visible surface can lack correspondence while
+    //the rest of the view still needs its proposals to find lights at one path per pixel (#2806, #2830).
+    const bool FeedbackReset = ResetHistory && (R.IsRealtime() || LightFeedbackOutdated);
     if (FeedbackReset)
         R.LightsBaker.RequestFeedbackReset();
     if (R.IsRealtime())

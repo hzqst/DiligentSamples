@@ -107,7 +107,7 @@ namespace PathTracer
     // The TLAS instance mask of the shadow rays that leave the surface for an entity light whose owner casts no shadows
     // (kEntityLightFlagOwnerCastsNoShadows): the view's owner mask (RTXPTViewInstanceMasks::EntityLightOwner), with the
     // bits of the view models from a view model, or instanceMask, the mask of the other shadow rays, when the view has
-    // none.
+    // none. Keep in sync with GetOwnerLightMask (RTXPTEmbeddedRenderer.cpp).
     uint GetEntityLightOwnerInstanceMask(const bool viewModel, const uint instanceMask)
     {
         const uint ownerMask = g_Const.ptConsts.entityLightOwnerInclusionMask;
