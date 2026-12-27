@@ -23,9 +23,11 @@ struct RTXPTLocalShadowConstants
     Uint32         Width;
     Uint32         Height;
     Uint32         InstanceMask;
-    Uint32         Padding;
+    Uint32         OcclusionFrame;
+    float          OcclusionRadius;
+    Uint32         Padding[3];
 };
-static_assert(sizeof(RTXPTLocalShadowConstants) == 80, "RTXPTLocalShadowConstants must match LocalShadowCommon.hlsli");
+static_assert(sizeof(RTXPTLocalShadowConstants) == 96, "RTXPTLocalShadowConstants must match LocalShadowCommon.hlsli");
 
 //The surfaces of a view, set for every dispatch, as are the resources of ShaderInfo::ViewResourceNames. The others belong to the
 //scene frame.
@@ -160,7 +162,7 @@ bool RTXPTLocalShadowPass::BindScene(const RTXPTSceneFrame& Frame, Pipeline& Pas
     return true;
 }
 
-RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, Pipeline& Pass)
+RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, const OcclusionRays& Rays, Pipeline& Pass)
 {
     if (Device == nullptr || Context == nullptr || Cache == nullptr || Surfaces.Width == 0 || Surfaces.Height == 0)
         return RTXPTErrorCode::InvalidArgument;
@@ -183,7 +185,7 @@ RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext
         MapHelper<RTXPTLocalShadowConstants> Constants{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
         if (!Constants)
             return RTXPTErrorCode::ConstantsUpdateFailed;
-        *Constants = {Surfaces.PixelRays, Surfaces.Width, Surfaces.Height, Surfaces.InstanceMask, 0};
+        *Constants = {Surfaces.PixelRays, Surfaces.Width, Surfaces.Height, Surfaces.InstanceMask, Rays.Frame, Rays.Radius, {}};
     }
 
     Context->SetPipelineState(Pass.PSO);
@@ -197,13 +199,23 @@ RTXPTErrorCode RTXPTLocalShadowPass::TracePoints(IRenderDevice* Device, IDeviceC
 {
     static const ShaderInfo Shader{"RTXPT local light shadows", "PathTracer/LocalLightShadows.csh", {"t_LocalShadowSlots", "t_LocalShadowLights", "u_LocalShadowVisibility"}};
 
-    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSlotsSRV, GetBufferSRV(Attribs.pLightBuffer), Attribs.pVisibilityUAV}, m_Points);
+    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSlotsSRV, GetBufferSRV(Attribs.pLightBuffer), Attribs.pVisibilityUAV}, {}, m_Points);
 }
 
 RTXPTErrorCode RTXPTLocalShadowPass::TraceAreas(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAreaShadowAttribs& Attribs)
 {
     static const ShaderInfo Shader{"RTXPT area light shadows", "PathTracer/LocalAreaShadows.csh", {"t_AreaShadowSamples", "u_AreaShadowLight"}};
 
-    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSamplesSRV, Attribs.pLightUAV}, m_Areas);
+    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pSamplesSRV, Attribs.pLightUAV}, {}, m_Areas);
+}
+
+RTXPTErrorCode RTXPTLocalShadowPass::TraceOcclusion(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAmbientOcclusionAttribs& Attribs)
+{
+    static const ShaderInfo Shader{"RTXPT ambient occlusion", "PathTracer/LocalAmbientOcclusion.csh", {"u_AmbientOcclusionDistance"}};
+
+    if (!(Attribs.Radius > 0))
+        return RTXPTErrorCode::InvalidArgument;
+
+    return Trace(Device, Context, Cache, Frame, Attribs.Surfaces, Shader, {Attribs.pDistanceUAV}, {Attribs.Radius, Attribs.Frame}, m_Occlusion);
 }
 } // namespace Diligent

@@ -58,7 +58,7 @@ struct RTXPTProfileResult
     //The stages of the sample, which its CSV and capture schemas list in this order.
     static constexpr size_t SampleStageCount = static_cast<size_t>(Stage::Count);
     //Room for the stages of a host beyond them.
-    static constexpr size_t StageCapacity = 64;
+    static constexpr size_t StageCapacity = 96;
 
     static constexpr std::array<const char*, SampleStageCount> SampleStageNames = {
         "Total", "PrefixEarly", "BUILD", "LightsBaker", "SHaRCUpdate", "SHaRCResolve", "SubSampling", "FILL", "Guides", "RRPrepare", "RR", "PostProcess", "Merge", "ToneMapping", "ScenePrepare", "SkinAndBLAS", "TLAS", "HostComposite", "NRD", "NRDPrepare0", "NRDPrepare1", "NRDPrepare2", "NRDDispatch0", "NRDDispatch1", "NRDDispatch2", "NRDMerge0", "NRDMerge1", "NRDMerge2", "SRInputs", "SR", "Bloom", "AutoExposure"};

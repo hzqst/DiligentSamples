@@ -24,7 +24,7 @@ function(add_rtxpt_library target)
         RTXPTAccumulationPass RTXPTAutoExposure RTXPTBloomPass RTXPTDisplayBloom RTXPTToneMappingPass RTXPTViewPostProcess RTXPTRenderTargets
         RTXPTDenoisingGuidesBaker RTXPTPostProcessPass RTXPTRealtimePipeline RTXPTSuperResolutionInputPass RTXPTViewUpscaler RTXPTCoverageAlphaPass
         RTXPTLocalShadowPass
-        RTXPTNrdConfig RTXPTNrdIntegration RTXPTNrdDenoiser)
+        RTXPTNrdConfig RTXPTNrdInstance RTXPTNrdIntegration RTXPTNrdDenoiser RTXPTAmbientOcclusionDenoiser)
     set(source_files)
     foreach(source IN LISTS sources)
         list(APPEND source_files "${root}/src/${source}.cpp")

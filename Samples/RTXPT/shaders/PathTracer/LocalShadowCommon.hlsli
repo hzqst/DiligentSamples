@@ -29,7 +29,12 @@ struct LocalShadowConstants
     float4 rayPerPixelY;
     uint2  size;
     uint   instanceMask;
-    uint   padding;
+    // Of the ambient occlusion alone: which of the successive random numbers of a pixel turn its ray, and its length.
+    uint   occlusionFrame;
+    float  occlusionRadius;
+    uint   padding0;
+    uint   padding1;
+    uint   padding2;
 };
 ConstantBuffer<LocalShadowConstants> g_LocalShadow;
 
@@ -45,10 +50,16 @@ float3 GetLocalShadowPosition(uint2 pixel, float depth)
     return g_LocalShadow.rayOrigin.xyz + toPixel * depth;
 }
 
+// How far above its surface, at the view depth depth, a ray starts.
+float GetLocalShadowNormalOffset(float depth)
+{
+    return kLocalShadowNormalOffset + kLocalShadowDepthOffsetFactor * depth;
+}
+
 // Where the rays from that surface, at position, start.
 float3 GetLocalShadowRayOrigin(uint2 pixel, float3 position, float depth)
 {
-    return position + t_LocalShadowNormal[pixel].xyz * (kLocalShadowNormalOffset + kLocalShadowDepthOffsetFactor * depth);
+    return position + t_LocalShadowNormal[pixel].xyz * GetLocalShadowNormalOffset(depth);
 }
 
 // Whether nothing is between origin and target but within endOffset (m) of target.

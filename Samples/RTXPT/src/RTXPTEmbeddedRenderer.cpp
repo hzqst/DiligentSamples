@@ -239,6 +239,14 @@ RTXPTErrorCode RTXPTEmbeddedScene::TraceAreaShadows(IDeviceContext* Context, con
     return m_Impl->LocalShadows.TraceAreas(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
 }
 
+RTXPTErrorCode RTXPTEmbeddedScene::TraceAmbientOcclusion(IDeviceContext* Context, const RTXPTAmbientOcclusionAttribs& Attribs)
+{
+    if (!m_Impl->Ready)
+        return RTXPTErrorCode::NotInitialized;
+    RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
+    return m_Impl->LocalShadows.TraceOcclusion(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
+}
+
 RTXPTSceneRuntime& RTXPTEmbeddedScene::GetRuntime() { return m_Impl->Runtime; }
 
 const RTXPTImportedScene& RTXPTEmbeddedScene::GetImportedScene() const { return m_Impl->Imported; }

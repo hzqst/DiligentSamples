@@ -57,11 +57,25 @@ bool        RTXPTIsNrdAvailable();
 
 #if RTXPT_HAS_NRD
 
+// NRD_NORMAL_ENCODING (R10G10B10A2 with a material ID) and NRD_ROUGHNESS_ENCODING (linear) of all shaders that read or write
+// the normals NRD takes.
+constexpr int kRTXPTNrdNormalEncoding    = 2;
+constexpr int kRTXPTNrdRoughnessEncoding = 1;
+
+// Surfaces from this view depth on (m) are not denoised, nor are pixels without surface.
+constexpr float kRTXPTNrdDenoisingRange = 20000.0f;
+
 nrd::Denoiser       RTXPTToNrdDenoiser(RTXPTNrdMethod Method);
 nrd::RelaxSettings  RTXPTMakeRelaxSettings(const RTXPTNrdRelaxUiSettings& Ui);
 nrd::ReblurSettings RTXPTMakeReblurSettings(const RTXPTNrdReblurUiSettings& Ui);
 // SunDirection points from the surfaces to the sun.
 nrd::SigmaSettings RTXPTMakeSigmaSettings(const RTXPTNrdSigmaUiSettings& Ui, const float3& SunDirection);
+
+// NRD multiplies its matrices with column vectors and stores them column by column. The matrices here, which row vectors
+// are multiplied with, have the same memory layout, so they are copied without transposing them.
+void RTXPTCopyMatrixToNrd(float* pDst, const float4x4& Matrix);
+// Sets the size of the textures and of the view in them, of this frame and of the last one.
+void RTXPTSetNrdSize(nrd::CommonSettings& Settings, Uint32 Width, Uint32 Height);
 
 // Appends the default search directories of the NRD shaders and headers. They are used only without a host
 // shader source (see RTXPTShaderSource.hpp): first shaders/NRD, where rtxpt_stage_shaders() deploys them,

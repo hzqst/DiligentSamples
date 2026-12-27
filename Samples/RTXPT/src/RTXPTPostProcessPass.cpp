@@ -368,8 +368,8 @@ bool RTXPTPostProcessPass::CreatePostProcessPSO(IRenderDevice*          pDevice,
     Macros.Add("RTXPT_POST_PROCESS_MODE", GetModeMacro(Pass));
     Macros.Add("RTXPT_HAS_NRD_HEADERS", RTXPT_HAS_NRD && Pass != RTXPTPostProcessPassId::NoDenoiserFinalMerge ? 1 : 0);
 #if RTXPT_HAS_NRD
-    Macros.Add("NRD_NORMAL_ENCODING", 2);
-    Macros.Add("NRD_ROUGHNESS_ENCODING", 1);
+    Macros.Add("NRD_NORMAL_ENCODING", kRTXPTNrdNormalEncoding);
+    Macros.Add("NRD_ROUGHNESS_ENCODING", kRTXPTNrdRoughnessEncoding);
 #endif
 
     ShaderCreateInfo ShaderCI = BaseShaderCI;
