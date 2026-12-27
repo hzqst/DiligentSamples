@@ -95,7 +95,9 @@ set(SHADERS
     shaders/PathTracer/SharcResolve.hlsl
     shaders/PathTracer/SubSampling.h
     shaders/PathTracer/SubSamplingCompaction.hlsl
+    shaders/PathTracer/LocalAreaShadows.csh
     shaders/PathTracer/LocalLightShadows.csh
+    shaders/PathTracer/LocalShadowCommon.hlsli
     shaders/PathTracer/Utils/MicroRng.hlsli
     shaders/PathTracer/Config.h
     shaders/PathTracer/PathTracerHelpers.hlsli

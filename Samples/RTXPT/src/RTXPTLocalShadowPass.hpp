@@ -12,6 +12,8 @@
 #include "ShaderResourceBinding.h"
 #include "TextureView.h"
 
+#include <vector>
+
 namespace Diligent
 {
 struct IRenderStateCache;
@@ -34,6 +36,26 @@ struct RTXPTLocalShadowSlot
     static constexpr Uint32         VisibilityMax     = 63;
 };
 
+//The points on area lights a host drew at random for a pixel, two 32-bit words each, two samples in a texel of an RGBA32_UINT
+//array of SliceCount slices:
+// - x: the direction from the surface to the point, octahedral, two 16-bit unorms from the low bits on;
+// - y: the distance as a 16-bit float in the low bits, which must not reach past the point, and in the high bits the light
+//   the point gives the surface over the probability to draw it, scaled as the host likes: the square roots of 4 bit unorms
+//   of the red, green and blue, and 4 bits of an exponent to the base 2, biased by 11, that scales them. A sample whose weight
+//   is zero is none.
+//Keep in sync with shaders/PathTracer/LocalAreaShadows.csh and the shaders of the host.
+struct RTXPTAreaShadowSamples
+{
+    static constexpr TEXTURE_FORMAT Format          = TEX_FORMAT_RGBA32_UINT;
+    static constexpr Uint32         SamplesPerPixel = 4;
+    static constexpr Uint32         SamplesPerTexel = 2;
+    static constexpr Uint32         SliceCount      = SamplesPerPixel / SamplesPerTexel;
+
+    //Of the array the pass writes: the sums of the weights of the samples of a pixel whose light arrives, and of all.
+    static constexpr TEXTURE_FORMAT LightFormat     = TEX_FORMAT_RGBA16_FLOAT;
+    static constexpr Uint32         LightSliceCount = 2;
+};
+
 //The stride of the host's light records, whose first float4 holds the position (xyz) in the scene's space. Keep in sync with
 //LocalShadowLight in shaders/PathTracer/LocalLightShadows.csh.
 constexpr Uint32 kRTXPTLocalShadowLightStride = 64;
@@ -48,18 +70,13 @@ struct RTXPTPixelRays
     float4 PerPixelY;
 };
 
-//The surfaces of a view a host rasterized, all of Width x Height pixels at least:
-// - pDepthSRV: the view depth of the surface (RTXPTPixelRays);
-// - pNormalSRV: its unit normal (xyz), facing the camera;
-// - pSlotsSRV: the lights selected for it, none for a pixel without surface;
-//and pVisibilityUAV, which receives the traced slots.
-struct RTXPTLocalShadowAttribs
+//The surfaces of a view a host rasterized, whose images have Width x Height pixels at least:
+// - pDepthSRV: the view depth of the surface (RTXPTPixelRays), 0 for a pixel without surface;
+// - pNormalSRV: its unit normal (xyz), facing the camera.
+struct RTXPTShadowedSurfaces
 {
-    ITextureView*  pDepthSRV      = nullptr;
-    ITextureView*  pNormalSRV     = nullptr;
-    ITextureView*  pSlotsSRV      = nullptr;
-    ITextureView*  pVisibilityUAV = nullptr;
-    IBuffer*       pLightBuffer   = nullptr;
+    ITextureView*  pDepthSRV  = nullptr;
+    ITextureView*  pNormalSRV = nullptr;
     RTXPTPixelRays PixelRays;
     Uint32         Width  = 0;
     Uint32         Height = 0;
@@ -67,27 +84,67 @@ struct RTXPTLocalShadowAttribs
     Uint8 InstanceMask = 0xFF;
 };
 
-//Traces the hard shadows of a host's point lights on the surfaces of a view it rasterized, with inline rays from a compute
-//shader (IsRTXPTEffectsSupported tells whether a device has them): one ray per slot to the center of its light. The
-//shadows have no noise and need no denoiser. Blended materials and those excluded from NEE cast none; masked ones cast
-//where their texture is opaque. The pipeline is compiled for the sizes of the scene's material tables, and again,
-//synchronously, when they grow.
+//pSlotsSRV holds the lights selected for each surface, none for a pixel without one, and pVisibilityUAV receives the traced
+//slots.
+struct RTXPTLocalShadowAttribs
+{
+    RTXPTShadowedSurfaces Surfaces;
+    ITextureView*         pSlotsSRV      = nullptr;
+    ITextureView*         pVisibilityUAV = nullptr;
+    IBuffer*              pLightBuffer   = nullptr;
+};
+
+//pSamplesSRV holds the RTXPTAreaShadowSamples of each surface, and pLightUAV receives their light.
+struct RTXPTAreaShadowAttribs
+{
+    RTXPTShadowedSurfaces Surfaces;
+    ITextureView*         pSamplesSRV = nullptr;
+    ITextureView*         pLightUAV   = nullptr;
+};
+
+//Traces the shadows of a host's lights on the surfaces of a view it rasterized, with inline rays from a compute shader
+//(IsRTXPTEffectsSupported tells whether a device has them). Blended materials and those excluded from NEE cast none; masked
+//ones cast where their texture is opaque. Each pipeline is compiled when it is first traced, for the sizes of the scene's
+//material tables, and again, synchronously, when they grow.
+// - TracePoints: the hard shadows of point lights, one ray per slot to the center of its light. They have no noise.
+// - TraceAreas: the soft shadows of area lights, one ray per sample. They are as noisy as few samples are.
 class RTXPTLocalShadowPass
 {
 public:
-    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs);
-    void           Reset();
+    RTXPTErrorCode TracePoints(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs);
+    RTXPTErrorCode TraceAreas(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAreaShadowAttribs& Attribs);
 
 private:
-    bool PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame);
-    bool BindScene(const RTXPTSceneFrame& Frame);
-    bool BindView(const RTXPTLocalShadowAttribs& Attribs);
+    //A shader, with the names of the resources of a view it has besides the surfaces.
+    struct ShaderInfo
+    {
+        const char* Name;
+        const char* FilePath;
 
-    RefCntAutoPtr<IBuffer>                m_Constants;
-    RefCntAutoPtr<IPipelineState>         m_PSO;
-    RefCntAutoPtr<IShaderResourceBinding> m_SRB;
-    Uint32                                m_TextureCount         = 0;
-    Uint32                                m_SamplerCount         = 0;
-    Uint64                                m_BoundBindingRevision = 0;
+        std::vector<const char*> ViewResourceNames;
+    };
+
+    struct Pipeline
+    {
+        //Whether it was created for the counts below, even if that failed: it would fail again in every frame.
+        bool Attempted = false;
+
+        RefCntAutoPtr<IPipelineState>         PSO;
+        RefCntAutoPtr<IShaderResourceBinding> SRB;
+        Uint32                                TextureCount         = 0;
+        Uint32                                SamplerCount         = 0;
+        Uint64                                BoundBindingRevision = 0;
+    };
+
+    //The resources of a view in the order of ShaderInfo::ViewResourceNames.
+    using ViewResources = std::vector<IDeviceObject*>;
+
+    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, Pipeline& Pass);
+    bool           PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const ShaderInfo& Shader, Pipeline& Pass);
+    bool           BindScene(const RTXPTSceneFrame& Frame, Pipeline& Pass);
+
+    RefCntAutoPtr<IBuffer> m_Constants;
+    Pipeline               m_Points;
+    Pipeline               m_Areas;
 };
 } // namespace Diligent
