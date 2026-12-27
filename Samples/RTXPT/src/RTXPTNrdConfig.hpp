@@ -63,6 +63,10 @@ nrd::ReblurSettings RTXPTMakeReblurSettings(const RTXPTNrdReblurUiSettings& Ui);
 // SunDirection points from the surfaces to the sun.
 nrd::SigmaSettings RTXPTMakeSigmaSettings(const RTXPTNrdSigmaUiSettings& Ui, const float3& SunDirection);
 
+// NRD takes the transposed matrices of column vectors: those of row vectors as they are.
+void     RTXPTCopyMatrixToNrd(float* pDst, const float4x4& Matrix);
+uint16_t RTXPTToNrdDimension(Uint32 Value);
+
 // Appends the default search directories of the NRD shaders and headers. They are used only without a host
 // shader source (see RTXPTShaderSource.hpp): first shaders/NRD, where rtxpt_stage_shaders() deploys them,
 // then the source-tree directories a host may define for running from its source directory.

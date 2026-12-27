@@ -29,6 +29,10 @@
 
 #include "DebugUtilities.hpp"
 
+#include <algorithm>
+#include <cstring>
+#include <limits>
+
 namespace Diligent
 {
 
@@ -161,6 +165,17 @@ nrd::SigmaSettings RTXPTMakeSigmaSettings(const RTXPTNrdSigmaUiSettings& Ui, con
     Settings.planeDistanceSensitivity = Ui.PlaneDistanceSensitivity;
     Settings.maxStabilizedFrameNum    = Ui.MaxStabilizedFrameNum;
     return Settings;
+}
+
+void RTXPTCopyMatrixToNrd(float* pDst, const float4x4& Matrix)
+{
+    static_assert(sizeof(float4x4) == sizeof(float) * 16, "Unexpected matrix layout");
+    std::memcpy(pDst, &Matrix, sizeof(Matrix));
+}
+
+uint16_t RTXPTToNrdDimension(Uint32 Value)
+{
+    return static_cast<uint16_t>(std::min<Uint32>(Value, std::numeric_limits<uint16_t>::max()));
 }
 
 #endif

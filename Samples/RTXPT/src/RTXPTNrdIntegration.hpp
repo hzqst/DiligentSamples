@@ -26,23 +26,16 @@
 
 #pragma once
 
-#include "Buffer.h"
 #include "DeviceContext.h"
 #include "EngineFactory.h"
-#include "PipelineState.h"
-#include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
-#include "Sampler.h"
-#include "ShaderResourceBinding.h"
-#include "Texture.h"
 
 #include "RTXPTFrameConstants.hpp"
 #include "RTXPTNrdConfig.hpp"
+#include "RTXPTNrdInstance.hpp"
 #include "RTXPTRenderTargets.hpp"
 
 #include <string>
-#include <utility>
-#include <vector>
 
 namespace Diligent
 {
@@ -119,39 +112,14 @@ private:
     bool Fail(const char* Reason);
 
 #if RTXPT_HAS_NRD
-    struct PipelineState
-    {
-        RefCntAutoPtr<IPipelineState>               PSO;
-        RefCntAutoPtr<IShaderResourceBinding>       SRB;
-        std::vector<std::string>                    ConstantBufferNames;
-        std::vector<std::pair<Uint32, std::string>> SamplerNames;
-        std::vector<std::pair<Uint32, std::string>> TextureSRVNames;
-        std::vector<std::pair<Uint32, std::string>> TextureUAVNames;
-    };
-
-    bool CreateInstance(RTXPTNrdMethod Method, bool SunShadow);
-    bool CreateConstantBuffer(IRenderDevice* pDevice);
-    bool CreateSamplers(IRenderDevice* pDevice);
-    bool CreatePipelines(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache);
-    bool CreatePoolTextures(IRenderDevice* pDevice, Uint32 Width, Uint32 Height);
-    bool BindDispatchResources(IDeviceContext*             pContext,
-                               const nrd::DispatchDesc&    DispatchDesc,
-                               const nrd::PipelineDesc&    PipelineDesc,
-                               PipelineState&              Pipeline,
-                               const RTXPTNrdFrameAttribs& Attribs);
+    void GetResources(const RTXPTNrdFrameAttribs& Attribs, RTXPTNrdResources& Resources) const;
     void PopulateCommonSettings(nrd::CommonSettings& Settings, const RTXPTNrdFrameAttribs& Attribs) const;
 
     // The radiance denoiser and the optional SIGMA of the instance.
     static constexpr nrd::Identifier kRadianceIdentifier  = 0;
     static constexpr nrd::Identifier kSunShadowIdentifier = 1;
 
-    nrd::Instance*                       m_Instance = nullptr;
-    RefCntAutoPtr<IRenderDevice>         m_Device;
-    RefCntAutoPtr<IBuffer>               m_ConstantBuffer;
-    std::vector<PipelineState>           m_Pipelines;
-    std::vector<RefCntAutoPtr<ISampler>> m_Samplers;
-    std::vector<RefCntAutoPtr<ITexture>> m_PermanentTextures;
-    std::vector<RefCntAutoPtr<ITexture>> m_TransientTextures;
+    RTXPTNrdInstance m_Instance;
 #endif
 
     RTXPTNrdIntegrationStats m_Stats;
