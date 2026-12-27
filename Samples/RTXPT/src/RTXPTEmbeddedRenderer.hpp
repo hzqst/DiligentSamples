@@ -274,6 +274,9 @@ public:
 
     //TraceLocalShadows for the host's area lights.
     RTXPTErrorCode TraceAreaShadows(IDeviceContext* Context, const RTXPTAreaShadowAttribs& Attribs);
+
+    //TraceLocalShadows for the ambient occlusion of the surfaces, which needs no lights.
+    RTXPTErrorCode TraceAmbientOcclusion(IDeviceContext* Context, const RTXPTAmbientOcclusionAttribs& Attribs);
     //The runtime scene, with the imported scene as its first commit (none for an empty scene). Valid once the scene is
     //ready.
     RTXPTSceneRuntime&        GetRuntime();

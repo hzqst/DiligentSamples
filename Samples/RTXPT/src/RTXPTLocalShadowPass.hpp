@@ -102,17 +102,34 @@ struct RTXPTAreaShadowAttribs
     ITextureView*         pLightUAV   = nullptr;
 };
 
+//The rays that find how close the surfaces are to others, one for each: pDistanceUAV receives, as an R32_FLOAT, the distance to the
+//closest one it meets as a share of Radius (m), 1 without one. That is what NRD takes for occlusion with hit distances normalized
+//by Radius alone. Frame, another one in every frame, turns the rays. The surfaces whose normal has UntracedSurfaceFlag in w, those
+//the scene has elsewhere, get 1.
+struct RTXPTAmbientOcclusionAttribs
+{
+    static constexpr TEXTURE_FORMAT DistanceFormat      = TEX_FORMAT_R32_FLOAT;
+    static constexpr Uint32         UntracedSurfaceFlag = 2;
+
+    RTXPTShadowedSurfaces Surfaces;
+    ITextureView*         pDistanceUAV = nullptr;
+    float                 Radius       = 0;
+    Uint32                Frame        = 0;
+};
+
 //Traces the shadows of a host's lights on the surfaces of a view it rasterized, with inline rays from a compute shader
 //(IsRTXPTEffectsSupported tells whether a device has them). Blended materials and those excluded from NEE cast none; masked
 //ones cast where their texture is opaque. Each pipeline is compiled when it is first traced, for the sizes of the scene's
 //material tables, and again, synchronously, when they grow.
 // - TracePoints: the hard shadows of point lights, one ray per slot to the center of its light. They have no noise.
 // - TraceAreas: the soft shadows of area lights, one ray per sample. They are as noisy as few samples are.
+// - TraceOcclusion: the ambient occlusion, one ray per surface. A pixel needs those of many frames or neighbors.
 class RTXPTLocalShadowPass
 {
 public:
     RTXPTErrorCode TracePoints(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs);
     RTXPTErrorCode TraceAreas(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAreaShadowAttribs& Attribs);
+    RTXPTErrorCode TraceOcclusion(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAmbientOcclusionAttribs& Attribs);
 
 private:
     //A shader, with the names of the resources of a view it has besides the surfaces.
@@ -122,6 +139,13 @@ private:
         const char* FilePath;
 
         std::vector<const char*> ViewResourceNames;
+    };
+
+    //What the shaders of the ambient occlusion take besides.
+    struct OcclusionRays
+    {
+        float  Radius = 0;
+        Uint32 Frame  = 0;
     };
 
     struct Pipeline
@@ -139,12 +163,13 @@ private:
     //The resources of a view in the order of ShaderInfo::ViewResourceNames.
     using ViewResources = std::vector<IDeviceObject*>;
 
-    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, Pipeline& Pass);
+    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, const OcclusionRays& Rays, Pipeline& Pass);
     bool           PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const ShaderInfo& Shader, Pipeline& Pass);
     bool           BindScene(const RTXPTSceneFrame& Frame, Pipeline& Pass);
 
     RefCntAutoPtr<IBuffer> m_Constants;
     Pipeline               m_Points;
     Pipeline               m_Areas;
+    Pipeline               m_Occlusion;
 };
 } // namespace Diligent

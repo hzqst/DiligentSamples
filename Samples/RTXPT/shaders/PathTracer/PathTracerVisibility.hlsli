@@ -139,6 +139,21 @@ namespace Bridge
         return rayQuery.CommittedStatus() == COMMITTED_NOTHING;
     }
 
+    // The distance to the closest occluder on ray, by the filter of traceHardShadowRay, or ray.TMax without one.
+    float traceHardShadowRayDistance(RayDesc ray, uint instanceMask)
+    {
+        RayQuery<RAY_FLAG_NONE> rayQuery;
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
+        while (rayQuery.Proceed())
+        {
+            if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                acceptOpaqueOccluder(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                     rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+                rayQuery.CommitNonOpaqueTriangleHit();
+        }
+        return rayQuery.CommittedStatus() == COMMITTED_NOTHING ? ray.TMax : rayQuery.CommittedRayT();
+    }
+
 #if USE_DX_HIT_OBJECT_EXTENSION
     void traceScatterRay(RayDesc ray, uint instanceMask, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
