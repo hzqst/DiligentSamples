@@ -219,9 +219,9 @@ Capture metadata includes scene/view tokens, rigid/skinned valid and invalid ins
 light-feedback reset, allocated previous-transform matrix bytes, occupied second
 skinned ranges and total skinned arena storage. The previous-surface byte total
 includes matrices and second ranges, excluding unused skinned arena capacity. Instance
-counts are not pixel correspondence counts or total GPU memory. Since the light
-feedback consumer cannot reject individual surfaces, any invalid instance or
-camera correspondence resets that consumer conservatively. Raw radiance never
+counts are not pixel correspondence counts or total GPU memory. Realtime views
+keep light feedback when individual instances lose correspondence. A camera cut
+or a missed scene frame still restarts it. Raw radiance never
 uses Reference accumulation. Normal continuous rigid/skinned/camera motion need not reset.
 
 Host GPU regression uses an independent planar projection oracle for translation,
