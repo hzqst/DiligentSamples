@@ -66,6 +66,11 @@ bool RTXPTAmbientOcclusionDenoiser::HasFailed() const
     return true;
 }
 
+bool RTXPTAmbientOcclusionDenoiser::IsCompiling() const
+{
+    return false;
+}
+
 bool RTXPTAmbientOcclusionDenoiser::Denoise(IDeviceContext*, const RTXPTOcclusionDenoiserAttribs&)
 {
     return Fail(RTXPTGetNrdUnavailableReason());
@@ -78,9 +83,6 @@ namespace
 
 // The threads of a group in RTXPTOcclusionDenoiserInputs.csh, in each direction.
 constexpr Uint32 kInputGroupSize = 8;
-
-// Surfaces from this view depth on (m) are not denoised, nor are pixels without surface.
-constexpr float kDenoisingRange = 20000.0f;
 
 // The share of the view depth that NRD adds to the length of the rays to normalize distances. It has to be more than 0.
 constexpr float kDepthShare = 1e-6f;
@@ -112,14 +114,22 @@ bool RTXPTAmbientOcclusionDenoiser::Initialize(IRenderDevice* pDevice, IRenderSt
     m_Width  = Width;
     m_Height = Height;
 
-    nrd::CommonSettings FrameSettings;
-    GetCommonSettings({}, FrameSettings);
+    // The passes of a frame do not depend on its camera, but NRD needs a valid one.
+    constexpr float               kFieldOfView = 1.0f, kNearPlane = 0.1f, kFarPlane = 100.0f;
+    RTXPTOcclusionDenoiserAttribs AnyFrame;
+    AnyFrame.WorldToView         = float4x4::Identity();
+    AnyFrame.PreviousWorldToView = AnyFrame.WorldToView;
+    AnyFrame.ViewToClip          = float4x4::Projection(kFieldOfView, 1.0f, kNearPlane, kFarPlane, false);
+    AnyFrame.PreviousViewToClip  = AnyFrame.ViewToClip;
 
-    const nrd::DenoiserDesc    Denoiser{kIdentifier, nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION};
+    nrd::CommonSettings FrameSettings;
+    PopulateCommonSettings(AnyFrame, FrameSettings);
+
+    const nrd::DenoiserDesc    DenoiserDesc{kIdentifier, nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION};
     RTXPTNrdInstanceCreateInfo InstanceCI;
     InstanceCI.pEngineFactory = pDevice->GetEngineFactory();
     InstanceCI.pStateCache    = pStateCache;
-    InstanceCI.pDenoisers     = &Denoiser;
+    InstanceCI.pDenoisers     = &DenoiserDesc;
     InstanceCI.DenoiserCount  = 1;
     InstanceCI.Width          = Width;
     InstanceCI.Height         = Height;
@@ -161,10 +171,9 @@ bool RTXPTAmbientOcclusionDenoiser::CreateInputPipeline(IRenderDevice* pDevice, 
     if (!Source)
         return Fail("Failed to create the shader source factory of the occlusion denoiser");
 
-    // As the pipelines of RTXPTNrdInstance.
     ShaderMacroHelper Macros;
-    Macros.Add("NRD_NORMAL_ENCODING", 2);
-    Macros.Add("NRD_ROUGHNESS_ENCODING", 1);
+    Macros.Add("NRD_NORMAL_ENCODING", kRTXPTNrdNormalEncoding);
+    Macros.Add("NRD_ROUGHNESS_ENCODING", kRTXPTNrdRoughnessEncoding);
 
     ShaderCreateInfo ShaderCI;
     ShaderCI.Desc.Name                       = "RTXPT occlusion denoiser inputs";
@@ -200,7 +209,7 @@ bool RTXPTAmbientOcclusionDenoiser::CreateInputPipeline(IRenderDevice* pDevice, 
 
 RTXPTAmbientOcclusionDenoiser::~RTXPTAmbientOcclusionDenoiser()
 {
-    // As RTXPTNrdInstance::Reset.
+    // The state cache may be written once the denoiser is gone, which takes finished shaders.
     if (m_InputPSO && !m_InputSRB)
         m_InputPSO->GetStatus(true);
 }
@@ -236,6 +245,12 @@ bool RTXPTAmbientOcclusionDenoiser::HasFailed() const
     return !m_InputPSO || m_Instance.HasFailed();
 }
 
+bool RTXPTAmbientOcclusionDenoiser::IsCompiling() const
+{
+    const bool InputsCompile = m_InputPSO && !m_InputSRB && m_InputPSO->GetStatus() == PIPELINE_STATE_STATUS_COMPILING;
+    return InputsCompile || m_Instance.IsCompiling();
+}
+
 bool RTXPTAmbientOcclusionDenoiser::PrepareInputs(IDeviceContext* pContext, const RTXPTOcclusionDenoiserAttribs& Attribs)
 {
     const auto Set = [&](const char* Name, IDeviceObject* pObject) {
@@ -263,7 +278,7 @@ bool RTXPTAmbientOcclusionDenoiser::PrepareInputs(IDeviceContext* pContext, cons
     return true;
 }
 
-void RTXPTAmbientOcclusionDenoiser::GetCommonSettings(const RTXPTOcclusionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const
+void RTXPTAmbientOcclusionDenoiser::PopulateCommonSettings(const RTXPTOcclusionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const
 {
     Settings = {};
 
@@ -279,15 +294,11 @@ void RTXPTAmbientOcclusionDenoiser::GetCommonSettings(const RTXPTOcclusionDenois
     Settings.cameraJitter[1]      = Attribs.Jitter.y;
     Settings.cameraJitterPrev[0]  = Attribs.PreviousJitter.x;
     Settings.cameraJitterPrev[1]  = Attribs.PreviousJitter.y;
-    Settings.denoisingRange       = kDenoisingRange;
+    Settings.denoisingRange       = kRTXPTNrdDenoisingRange;
     Settings.frameIndex           = m_FrameIndex;
     Settings.accumulationMode     = Attribs.ResetHistory ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
 
-    for (uint16_t* pSize : {Settings.resourceSize, Settings.resourceSizePrev, Settings.rectSize, Settings.rectSizePrev})
-    {
-        pSize[0] = RTXPTToNrdDimension(m_Width);
-        pSize[1] = RTXPTToNrdDimension(m_Height);
-    }
+    RTXPTSetNrdSize(Settings, m_Width, m_Height);
 }
 
 bool RTXPTAmbientOcclusionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTOcclusionDenoiserAttribs& Attribs)
@@ -300,7 +311,7 @@ bool RTXPTAmbientOcclusionDenoiser::Denoise(IDeviceContext* pContext, const RTXP
     ++m_FrameIndex;
 
     nrd::CommonSettings FrameSettings;
-    GetCommonSettings(Attribs, FrameSettings);
+    PopulateCommonSettings(Attribs, FrameSettings);
 
     const nrd::ReblurSettings Settings = MakeSettings(Attribs.Radius);
     if (nrd::SetDenoiserSettings(m_Instance.Get(), kIdentifier, &Settings) != nrd::Result::SUCCESS ||

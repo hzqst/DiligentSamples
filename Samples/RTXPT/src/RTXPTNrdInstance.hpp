@@ -101,12 +101,15 @@ public:
     // Takes the pipelines whose compilation has finished.
     void Update(bool WaitForCompletion = false);
 
-    // Runs the dispatches of a frame of the denoisers of pIdentifiers, whose settings were set, and counts them.
+    // Runs the dispatches of a frame of the denoisers of pIdentifiers, whose settings were set. DispatchNum receives how
+    // many ran, also when one fails.
     bool Execute(IDeviceContext* pContext, const nrd::Identifier* pIdentifiers, Uint32 IdentifierCount, const RTXPTNrdResources& Resources, Uint32& DispatchNum);
 
-    nrd::Instance&     Get() const { return *m_Instance; }
-    bool               IsReady() const { return m_State == State::Ready; }
-    bool               HasFailed() const { return m_State == State::Failed; }
+    nrd::Instance& Get() const { return *m_Instance; }
+    bool           IsReady() const { return m_State == State::Ready; }
+    bool           HasFailed() const { return m_State == State::Failed; }
+    // Whether pipelines still compile, for which Reset and the destructor would wait. A failed instance may have some too.
+    bool               IsCompiling() const;
     Uint64             GetPoolTextureBytes() const { return m_PoolTextureBytes; }
     const std::string& GetFailureReason() const { return m_FailureReason; }
 

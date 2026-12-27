@@ -43,7 +43,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     const float4 normal     = t_Normal[pixel];
     const float4 motion     = t_Motion[pixel];
     const bool   hasSurface = depth > 0.0;
-    const bool   hasHistory = motion.z > 0.0;
+    // Motion too large for the texture of the host is infinite in it, which the denoiser must not see.
+    const bool   hasHistory = motion.z > 0.0 && all(abs(motion.xyz) < kNoHistoryMotion);
 
     // The denoiser mixes no surfaces of different materials.
     const float  materialID = (uint(normal.w) & OCCLUSION_UNTRACED_SURFACE) != 0u ? 1.0 : 0.0;

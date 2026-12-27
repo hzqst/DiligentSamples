@@ -173,9 +173,17 @@ void RTXPTCopyMatrixToNrd(float* pDst, const float4x4& Matrix)
     std::memcpy(pDst, &Matrix, sizeof(Matrix));
 }
 
-uint16_t RTXPTToNrdDimension(Uint32 Value)
+void RTXPTSetNrdSize(nrd::CommonSettings& Settings, Uint32 Width, Uint32 Height)
 {
-    return static_cast<uint16_t>(std::min<Uint32>(Value, std::numeric_limits<uint16_t>::max()));
+    const auto ToNrdDimension = [](Uint32 Value) {
+        return static_cast<uint16_t>(std::min<Uint32>(Value, std::numeric_limits<uint16_t>::max()));
+    };
+
+    for (uint16_t* pSize : {Settings.resourceSize, Settings.resourceSizePrev, Settings.rectSize, Settings.rectSizePrev})
+    {
+        pSize[0] = ToNrdDimension(Width);
+        pSize[1] = ToNrdDimension(Height);
+    }
 }
 
 #endif

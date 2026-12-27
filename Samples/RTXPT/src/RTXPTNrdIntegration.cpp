@@ -182,7 +182,7 @@ void RTXPTNrdIntegration::PopulateCommonSettings(nrd::CommonSettings& Settings, 
     Settings.cameraJitterPrev[0]                 = FrameConstants.previousView.PixelOffset.x;
     Settings.cameraJitterPrev[1]                 = FrameConstants.previousView.PixelOffset.y;
     Settings.frameIndex                          = Attribs.FrameIndex;
-    Settings.denoisingRange                      = 20000.0f;
+    Settings.denoisingRange                      = kRTXPTNrdDenoisingRange;
     Settings.enableValidation                    = Attribs.EnableValidation && RenderTargets.GetDenoiserOutValidationUAV() != nullptr;
     Settings.disocclusionThreshold               = Realtime.NRDDisocclusionThreshold;
     Settings.disocclusionThresholdAlternate      = Realtime.NRDDisocclusionThresholdAlternate;
@@ -190,14 +190,8 @@ void RTXPTNrdIntegration::PopulateCommonSettings(nrd::CommonSettings& Settings, 
     Settings.isHistoryConfidenceAvailable        = Attribs.HistoryConfidence;
     Settings.timeDeltaBetweenFrames              = RTXPTNrdFrameTimeMilliseconds(Attribs.TimeDeltaSeconds);
     Settings.accumulationMode                    = Attribs.ResetHistory ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
-    Settings.resourceSize[0]                     = RTXPTToNrdDimension(RenderWidth);
-    Settings.resourceSize[1]                     = RTXPTToNrdDimension(RenderHeight);
-    Settings.resourceSizePrev[0]                 = RTXPTToNrdDimension(RenderWidth);
-    Settings.resourceSizePrev[1]                 = RTXPTToNrdDimension(RenderHeight);
-    Settings.rectSize[0]                         = RTXPTToNrdDimension(RenderWidth);
-    Settings.rectSize[1]                         = RTXPTToNrdDimension(RenderHeight);
-    Settings.rectSizePrev[0]                     = RTXPTToNrdDimension(RenderWidth);
-    Settings.rectSizePrev[1]                     = RTXPTToNrdDimension(RenderHeight);
+
+    RTXPTSetNrdSize(Settings, RenderWidth, RenderHeight);
 }
 
 bool RTXPTNrdIntegration::Dispatch(IDeviceContext* pContext, const RTXPTNrdFrameAttribs& Attribs)
@@ -262,10 +256,11 @@ bool RTXPTNrdIntegration::Dispatch(IDeviceContext* pContext, const RTXPTNrdFrame
 
     RTXPTNrdResources Resources;
     GetResources(Attribs, Resources);
-    if (!m_Instance.Execute(pContext, pIdentifiers, IdentifierCount, Resources, m_Stats.LastDispatches))
+    const bool Executed = m_Instance.Execute(pContext, pIdentifiers, IdentifierCount, Resources, m_Stats.LastDispatches);
+    m_Stats.DispatchCount += m_Stats.LastDispatches;
+    if (!Executed)
         return Fail(m_Instance.GetFailureReason().c_str());
 
-    m_Stats.DispatchCount += m_Stats.LastDispatches;
     m_Stats.LastDispatchExecuted  = m_Stats.LastDispatches != 0;
     m_Stats.LastSunShadowExecuted = Attribs.SunShadow && m_Stats.LastDispatchExecuted;
     m_Stats.LastPlaneIndex        = Attribs.PlaneIndex;

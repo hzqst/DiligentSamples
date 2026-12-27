@@ -88,8 +88,8 @@ void AddNrdRequiredMacros(ShaderMacroHelper& Macros, const nrd::InstanceDesc& In
 {
     Macros.Add("NRD_INTERNAL", 1);
     Macros.Add("NRD_COMPILER_DXC", 1);
-    Macros.Add("NRD_NORMAL_ENCODING", 2);
-    Macros.Add("NRD_ROUGHNESS_ENCODING", 1);
+    Macros.Add("NRD_NORMAL_ENCODING", kRTXPTNrdNormalEncoding);
+    Macros.Add("NRD_ROUGHNESS_ENCODING", kRTXPTNrdRoughnessEncoding);
     Macros.Add("NRD_CONSTANT_BUFFER_REGISTER_INDEX", static_cast<int>(InstanceDesc.constantBufferRegisterIndex));
     Macros.Add("NRD_SAMPLERS_BASE_REGISTER_INDEX", static_cast<int>(InstanceDesc.samplersBaseRegisterIndex));
     Macros.Add("NRD_RESOURCES_BASE_REGISTER_INDEX", static_cast<int>(InstanceDesc.resourcesBaseRegisterIndex));
@@ -263,6 +263,13 @@ void RTXPTNrdInstance::Reset()
     m_PoolTextureBytes = 0;
     m_State            = State::Empty;
     m_FailureReason.clear();
+}
+
+bool RTXPTNrdInstance::IsCompiling() const
+{
+    return std::any_of(m_Pipelines.begin(), m_Pipelines.end(), [](const PipelineState& Pipeline) {
+        return Pipeline.PSO && !Pipeline.SRB && Pipeline.PSO->GetStatus() == PIPELINE_STATE_STATUS_COMPILING;
+    });
 }
 
 bool RTXPTNrdInstance::Initialize(IRenderDevice* pDevice, const RTXPTNrdInstanceCreateInfo& CreateInfo)
@@ -718,10 +725,11 @@ bool RTXPTNrdInstance::Execute(IDeviceContext* pContext, const nrd::Identifier* 
 
     const nrd::InstanceDesc* pInstanceDesc  = nrd::GetInstanceDesc(*m_Instance);
     const nrd::DispatchDesc* pDispatchDescs = nullptr;
-    const nrd::Result        Result         = nrd::GetComputeDispatches(*m_Instance, pIdentifiers, IdentifierCount, pDispatchDescs, DispatchNum);
+    Uint32                   RequestedNum   = 0;
+    const nrd::Result        Result         = nrd::GetComputeDispatches(*m_Instance, pIdentifiers, IdentifierCount, pDispatchDescs, RequestedNum);
     if (Result != nrd::Result::SUCCESS)
         return Fail("Failed to get NRD compute dispatches");
-    if (DispatchNum != 0 && pDispatchDescs == nullptr)
+    if (RequestedNum != 0 && pDispatchDescs == nullptr)
         return Fail("NRD returned an empty dispatch list");
 
     auto BindDeviceObject = [&](PipelineState& Pipeline, const std::string& Name, IDeviceObject* pObject, const char* Kind) {
@@ -743,7 +751,7 @@ bool RTXPTNrdInstance::Execute(IDeviceContext* pContext, const nrd::Identifier* 
         return true;
     };
 
-    for (Uint32 DispatchIndex = 0; DispatchIndex < DispatchNum; ++DispatchIndex)
+    for (Uint32 DispatchIndex = 0; DispatchIndex < RequestedNum; ++DispatchIndex)
     {
         const nrd::DispatchDesc& DispatchDesc = pDispatchDescs[DispatchIndex];
         if (DispatchDesc.pipelineIndex >= m_Pipelines.size() ||
@@ -813,6 +821,7 @@ bool RTXPTNrdInstance::Execute(IDeviceContext* pContext, const nrd::Identifier* 
         pContext->SetPipelineState(Pipeline.PSO);
         pContext->CommitShaderResources(Pipeline.SRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         pContext->DispatchCompute(DispatchComputeAttribs{DispatchDesc.gridWidth, DispatchDesc.gridHeight, 1});
+        ++DispatchNum;
     }
 
     return true;

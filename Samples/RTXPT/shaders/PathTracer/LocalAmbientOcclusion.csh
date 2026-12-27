@@ -50,7 +50,7 @@ float3 GetAmbientOcclusionStep(uint2 pixel, int2 axis, float3 position, float de
 }
 
 // The normal of the triangle the pixel shows, facing the side of normal, which vertices may have turned away from it: rays
-// around the latter would meet the triangle itself. normal where the depth does not tell.
+// around the latter would meet the triangle itself. It is normal where the depth cannot tell.
 float3 GetAmbientOcclusionGeometryNormal(uint2 pixel, float3 position, float depth, float3 normal)
 {
     const float3 across       = cross(GetAmbientOcclusionStep(pixel, int2(1, 0), position, depth), GetAmbientOcclusionStep(pixel, int2(0, 1), position, depth));
