@@ -97,7 +97,7 @@ public:
                 IDeviceContext*            pContext,
                 const RTXPTSceneGraphData& SceneData,
                 const std::string&         AssetsRoot,
-                const RTXPTFileSource&     FileSource          = {},
+                const RTXPTFileSource&     FileSource         = {},
                 RTXPTMaterialDataCallback  AdjustMaterialData = {});
 
     const RTXPTMaterialStats& GetStats() const { return m_Stats; }

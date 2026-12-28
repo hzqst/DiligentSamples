@@ -14,10 +14,10 @@ static const uint kSubInstanceFlagUnchangedSurface       = 0x20u;
 static const uint kSubInstanceFlagDirections             = 0x40u;
 // The surface of a view model: the rays leaving it see view models, as camera rays do (see
 // PathTracerConstants::cameraInstanceInclusionMask).
-static const uint kSubInstanceFlagViewModel              = 0x80u;
+static const uint kSubInstanceFlagViewModel = 0x80u;
 // The vertices mirror the geometry their materials were authored for, which reverses their winding: front faces wind
 // clockwise in object space.
-static const uint kSubInstanceFlagMirroredVertices       = 0x100u;
+static const uint kSubInstanceFlagMirroredVertices = 0x100u;
 
 // Maximum area-light solid-angle pdf (G4). Mirrors RTXPT-fork PolymorphicLight.hlsli:25 MAX_SOLID_ANGLE_PDF;
 // clamps the area->solid-angle conversion for near-grazing / very close emissive-triangle samples.
@@ -284,15 +284,15 @@ struct SubInstanceData
     row_major float4x4 PreviousTransform;
     uint               PreviousVertexOffset;
     // The distances from the camera between which the surface fades in; nearFadeEnd is 0 for one that does not fade.
-    float              nearFadeStart;
-    float              nearFadeEnd;
+    float nearFadeStart;
+    float nearFadeEnd;
     // The entry of t_CelshadeData that cel shades the surface, kNoCelshadeIndex for one that is not.
-    uint               celshadeIndex;
+    uint celshadeIndex;
     // The share of the surface that rays hit, 1 for a transmissive material.
-    float              opacity;
-    uint               _padding0;
-    uint               _padding1;
-    uint               _padding2;
+    float opacity;
+    uint  _padding0;
+    uint  _padding1;
+    uint  _padding2;
 };
 
 // Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at
