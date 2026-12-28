@@ -53,21 +53,23 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: DiligentGraphics/github-action/checkout@v28
+      uses: DiligentGraphics/github-action/checkout@v43
 
     - name: Set up build environment
       if:   success()
-      uses: DiligentGraphics/github-action/setup-build-env@v28
+      uses: DiligentGraphics/github-action/setup-build-env@v43
       with:
         platform: ${{ matrix.platform }}
+        # Vulkan SDK 1.4.370.0 no longer bundles MoltenVK.xcframework.
+        vulkan-sdk-version: '1.4.363.0'
 
     - name: Configure CMake
       if:   success()
-      uses: DiligentGraphics/github-action/configure-cmake@v28
+      uses: DiligentGraphics/github-action/configure-cmake@v43
       with:
         build-type: ${{ matrix.build_type }}
         cmake-args: ${{ matrix.cmake_args }}
 
     - name: Build
       if:   success()
-      uses: DiligentGraphics/github-action/build@v28
+      uses: DiligentGraphics/github-action/build@v43

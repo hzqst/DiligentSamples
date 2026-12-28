@@ -5,7 +5,7 @@ on: [push, pull_request]
 jobs:
   precheks:
     name:    Linux -> Pre-checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
     - name: Clone DiligentCore
@@ -35,7 +35,7 @@ jobs:
 
   build:
     needs:   precheks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     strategy:
       fail-fast: false
@@ -52,41 +52,41 @@ jobs:
 
           - name:            "Clang"
             cmake_generator: "Ninja"
-            cc:              "clang-18"
-            cxx:             "clang++-18"
+            cc:              "clang-22"
+            cxx:             "clang++-22"
 
           - name:            "Clang-ASAN"
             build_type:      "RelWithDebInfo"
             cmake_generator: "Ninja"
             cmake_args:      ""
             sanitizer:       "address"
-            cc:              "clang-18"
-            cxx:             "clang++-18"
+            cc:              "clang-22"
+            cxx:             "clang++-22"
 
           - name:            "Clang-TSAN"
             build_type:      "RelWithDebInfo"
             cmake_generator: "Ninja"
             cmake_args:      ""
             sanitizer:       "thread"
-            cc:              "clang-18"
-            cxx:             "clang++-18"
+            cc:              "clang-22"
+            cxx:             "clang++-22"
 
     name: Linux -> ${{ matrix.name }}-x64, ${{ matrix.build_type }}
 
     steps:
     - name: Checkout
-      uses: DiligentGraphics/github-action/checkout@v28
+      uses: DiligentGraphics/github-action/checkout@v43
 
     - name: Set up build environment
       if:   success()
-      uses: DiligentGraphics/github-action/setup-build-env@v28
+      uses: DiligentGraphics/github-action/setup-build-env@v43
       with:
         platform:        Linux
         cmake-generator: ${{ matrix.cmake_generator }}
 
     - name: Configure CMake
       if:   success()
-      uses: DiligentGraphics/github-action/configure-cmake@v28
+      uses: DiligentGraphics/github-action/configure-cmake@v43
       with:
         cc:         ${{ matrix.cc }}
         cxx:        ${{ matrix.cxx }}
@@ -98,18 +98,18 @@ jobs:
     - name: Build
       id:   build
       if:   success()
-      uses: DiligentGraphics/github-action/build@v28
+      uses: DiligentGraphics/github-action/build@v43
 
     - name: Sample Tests Vk
       if:   success()
-      uses: DiligentGraphics/github-action/run-sample-tests@v28
+      uses: DiligentGraphics/github-action/run-sample-tests@v43
       with:
         mode:              "vk_sw"
         golden-image-mode: "compare_update"
 
     - name: Sample Tests Vk Compatibility
       if:   success()
-      uses: DiligentGraphics/github-action/run-sample-tests@v28
+      uses: DiligentGraphics/github-action/run-sample-tests@v43
       with:
         mode:              "vk_sw"
         golden-image-mode: "compare"
@@ -117,14 +117,14 @@ jobs:
 
     - name: Sample Tests GL
       if:    ${{ success() || failure() && steps.build.outcome == 'success' }}
-      uses: DiligentGraphics/github-action/run-sample-tests@v28
+      uses: DiligentGraphics/github-action/run-sample-tests@v43
       with:
         mode:              "gl"
         golden-image-mode: "compare_update"
 
     - name: Sample Tests GL with Non-Separable Programs
       if:    ${{ success() || failure() && steps.build.outcome == 'success' }}
-      uses: DiligentGraphics/github-action/run-sample-tests@v28
+      uses: DiligentGraphics/github-action/run-sample-tests@v43
       with:
         mode:                "gl"
         golden-image-mode:   "compare"
@@ -138,7 +138,7 @@ jobs:
       # Publish artifacts from the default branch only; other branches still run the full matrix.
       if: ${{ github.ref == 'refs/heads/master' && (success() || failure() && steps.build.outcome == 'success') && matrix.name != 'Clang-ASAN' && matrix.name != 'Clang-TSAN' }}
       with:
-        name: GoldenImages-${{ matrix.name }}-${{ matrix.toolset }}-${{ matrix.build_type }}
+        name: GoldenImages-${{ matrix.name }}-${{ matrix.build_type }}
         path: |
           ${{github.workspace}}/DiligentTestData/GoldenImages
         retention-days: 1

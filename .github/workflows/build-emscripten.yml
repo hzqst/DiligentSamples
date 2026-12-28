@@ -6,7 +6,7 @@ jobs:
   build:
     strategy:
       matrix:
-        os:         ["windows-2025", "ubuntu-24.04", "macos-26"]
+        os:         ["windows-2025", "ubuntu-26.04", "macos-26"]
         build_type: ["Debug", "Release"]
         exclude:
           # Exclude MacOS-Release
@@ -25,7 +25,7 @@ jobs:
             host_name:  "Win10"
             cmake_args: "-DDILIGENT_EMSCRIPTEN_STRIP_DEBUG_INFO=ON"
 
-          - os:        "ubuntu-24.04"
+          - os:        "ubuntu-26.04"
             host_name: "Linux"
             cmake_args: "-DDILIGENT_EMSCRIPTEN_STRIP_DEBUG_INFO=ON"
 
@@ -38,21 +38,29 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: DiligentGraphics/github-action/checkout@v28
+      uses: DiligentGraphics/github-action/checkout@v43
 
     - name: Set up build environment
       if:   success()
-      uses: DiligentGraphics/github-action/setup-build-env@v28
+      uses: DiligentGraphics/github-action/setup-build-env@v43
       with:
         platform: Web
 
     - name: Configure CMake
       if:   success()
-      uses: DiligentGraphics/github-action/configure-cmake@v28
+      uses: DiligentGraphics/github-action/configure-cmake@v43
       with:
         build-type: ${{ matrix.build_type }}
-        cmake-args: ${{ matrix.cmake_args }}
+        cmake-args: "${{ matrix.cmake_args }}"
 
     - name: Build
+      id: build
       if:   success()
-      uses: DiligentGraphics/github-action/build@v28
+      uses: DiligentGraphics/github-action/build@v43
+
+    - name: Test sample captures in Chrome
+      if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
+      timeout-minutes: 30
+      uses: DiligentGraphics/github-action/run-sample-browser-tests@v43
+      with:
+        artifact-name: SamplesChrome-WebGPU-${{matrix.build_type}}
