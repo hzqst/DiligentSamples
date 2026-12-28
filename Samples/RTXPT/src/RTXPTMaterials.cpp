@@ -239,7 +239,8 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
             SetTransmissionDominant(Data);
         }
 
-        Data.ior = std::max(Material.Transmission->IOR, 1.0f);
+        // Transmission is only loaded for the metallic-roughness workflow, where Attribs holds the IOR.
+        Data.ior = std::max(Material.Attribs.IOR, 1.0f);
 
         const int TransmissionTextureId = Material.GetTextureId(GLTF::DefaultTransmissionTextureAttribId);
         if (TransmissionTextureId >= 0)
