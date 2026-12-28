@@ -13,6 +13,7 @@
 //
 // Matrices follow Diligent's float4x4 convention: row vectors, p' = p * M, translation in _41.._43.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -566,6 +567,9 @@ struct RTXPTSceneInstanceState
     float                                                  Opacity = 1;
     // One record per material slot, null for an instance without cel shading (RTXPTInstanceDesc::pCelshades).
     std::shared_ptr<const std::vector<RTXPTCelshadeData>> Celshades;
+    // Changes when the instance changes in any way that RTXPTSceneSnapshot::ContentRevision follows: a view that this
+    // instance cannot affect need not follow the changes of the whole scene.
+    Uint64 ContentRevision = 0;
     // Incremented when the corresponding state of this instance changes; equal values mean equal state.
     Uint64                  TransformRevision = 0;
     Uint64                  PoseRevision      = 0;
@@ -577,6 +581,16 @@ struct RTXPTSceneInstanceState
     const RTXPTCelshadeData* GetCelshade(size_t Slot) const
     {
         return Celshades && (*Celshades)[Slot].IsEnabled() ? &(*Celshades)[Slot] : nullptr;
+    }
+
+    // Whether the surfaces of the instance light the scene, which they do whichever rays its mask lets hit them.
+    bool HasEmissiveAreaLights() const
+    {
+        const std::vector<RTXPTGeometryPrimitiveDesc>& Primitives = Geometry->Meshes[MeshIndex].Primitives;
+
+        return std::any_of(Primitives.begin(), Primitives.end(), [this](const RTXPTGeometryPrimitiveDesc& Primitive) {
+            return Materials[Primitive.MaterialSlot]->IsEmissiveAreaLight();
+        });
     }
 
     // The opacity of the surfaces of the material slot at index Slot: 1 for a transmissive material, which lets light
