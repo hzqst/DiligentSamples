@@ -337,6 +337,13 @@ struct RTXPTSceneRuntime::Impl
         return NextRevision++;
     }
 
+    // Marks a change of State, the new state of a live instance, that affects the image of the scene.
+    void MarkContentChanged(RTXPTSceneInstanceState& State)
+    {
+        State.ContentRevision = NewRevision();
+        bContentChanged       = true;
+    }
+
     static RTXPTSceneResult ValidatePose(const RTXPTGeometryAsset& Geometry, const float4x4* pPose, Uint32 MatrixCount)
     {
         if (Geometry.JointCount == 0)
@@ -804,12 +811,12 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         pState->PoseRevision      = I.NewRevision();
         pState->MaterialRevision  = I.NewRevision();
         pState->HistoryRevision   = I.NewRevision();
+        if (Desc.Enabled)
+            I.MarkContentChanged(*pState);
 
         Pending.Generations[Slot] = Generation;
         Pending.Instances[Slot]   = std::move(pState);
         ++Pending.LiveCount;
-        if (Desc.Enabled)
-            I.bContentChanged = true;
 
         Handle.Slot       = Slot;
         Handle.Generation = Generation;
@@ -831,12 +838,12 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceTransform(RTXPTInstanceHandle Han
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->Transform                = Transform;
-        pState->TransformRevision        = I.NewRevision();
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        auto pState               = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Transform         = Transform;
+        pState->TransformRevision = I.NewRevision();
         if (pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -857,12 +864,12 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstancePose(RTXPTInstanceHandle Handle, 
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->Pose                     = std::make_shared<const std::vector<float4x4>>(pPose, pPose + MatrixCount);
-        pState->PoseRevision             = I.NewRevision();
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        auto pState          = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Pose         = std::make_shared<const std::vector<float4x4>>(pPose, pPose + MatrixCount);
+        pState->PoseRevision = I.NewRevision();
         if (pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -892,9 +899,9 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceVertices(RTXPTInstanceHandle Hand
             pState->PoseRevision = I.NewRevision();
         if (ShadingChanged)
             pState->MaterialRevision = I.NewRevision();
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
         if ((Changed || ShadingChanged) && pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -916,12 +923,12 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceMaterial(RTXPTInstanceHandle Hand
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->Materials[Slot]          = *ppMaterial;
-        pState->MaterialRevision         = I.NewRevision();
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        auto pState              = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Materials[Slot]  = *ppMaterial;
+        pState->MaterialRevision = I.NewRevision();
         if (pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -938,10 +945,10 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceEnabled(RTXPTInstanceHandle Handl
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->Enabled                  = Enabled;
+        auto pState     = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Enabled = Enabled;
+        I.MarkContentChanged(*pState);
         I.Pending.Instances[Handle.Slot] = std::move(pState);
-        I.bContentChanged                = true;
         return RTXPTSceneResult::Ok;
     });
 }
@@ -979,11 +986,11 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceNearFade(RTXPTInstanceHandle Hand
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->NearFade                 = NearFade;
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        auto pState      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->NearFade = NearFade;
         if (pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -1002,11 +1009,11 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceOpacity(RTXPTInstanceHandle Handl
         return RTXPTSceneResult::Ok;
 
     return Impl::Guard([&]() {
-        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
-        pState->Opacity                  = Opacity;
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        auto pState     = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Opacity = Opacity;
         if (pCurrent->Enabled && HasSurfaceOfInstanceOpacity(*pCurrent))
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }
@@ -1032,9 +1039,9 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceCelshades(RTXPTInstanceHandle Han
         pState->Celshades = nullptr;
         if (Count != 0)
             pState->Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(pCelshades, pCelshades + Count);
-        I.Pending.Instances[Handle.Slot] = std::move(pState);
         if (pCurrent->Enabled)
-            I.bContentChanged = true;
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });
 }

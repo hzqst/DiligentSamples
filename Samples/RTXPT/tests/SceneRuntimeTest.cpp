@@ -372,6 +372,8 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceTransform(A, Translation(5)), "move A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Third), "commit 3");
     Require(Third->ContentRevision != Second->ContentRevision, "a move changes the content revision");
+    Require(Third->Instances[0]->ContentRevision != Second->Instances[0]->ContentRevision, "a move changes the content revision of its instance");
+    Require(Third->Instances[1]->ContentRevision == Second->Instances[1]->ContentRevision, "a move keeps the content revision of the other instances");
     Require(Third->Instances[0]->TransformRevision != Second->Instances[0]->TransformRevision, "a move changes the transform revision");
     Require(Third->Instances[0]->MaterialRevision == Second->Instances[0]->MaterialRevision, "a move keeps the material revision");
     Require(Second->Instances[0]->Transform._41 == 1.0f && Third->Instances[0]->Transform._41 == 5.0f, "snapshots are immutable");
@@ -397,6 +399,7 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMask(A, kFirstViewMask), "mask A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Masked), "commit mask");
     Require(Masked->ContentRevision == Fifth->ContentRevision, "a new mask keeps the content revision");
+    Require(Masked->Instances[0]->ContentRevision == Fifth->Instances[0]->ContentRevision, "a new mask keeps the content revision of its instance");
     Require(Fifth->Instances[0]->Mask == kRTXPTDefaultInstanceMask, "an earlier snapshot keeps the earlier mask");
     Require(Masked->Instances[0]->Mask == kFirstViewMask, "the next snapshot has the new mask");
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin disabled mask");

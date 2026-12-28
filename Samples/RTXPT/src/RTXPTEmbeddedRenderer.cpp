@@ -313,7 +313,7 @@ struct RTXPTEmbeddedView::Impl
     RTXPTPackedInitialMedia  PreviousInitialMedia{};
     Uint32                   Width{}, Height{}, DisplayWidth{}, DisplayHeight{}, FrameIndex{}, Samples{};
     //The scene frame revisions this view's light sampling and history last followed.
-    Uint64 LightingRevision{}, EmissiveRevision{}, ContentRevision{}, EnvironmentRevision{};
+    Uint64 LightingRevision{}, EmissiveRevision{}, EnvironmentRevision{};
     //Reference only: the effect mask its accumulation saw, and the revision of those effects
     //(RTXPTSceneSnapshot::GetEffectRevision).
     Uint8  EffectMask{};
@@ -331,8 +331,21 @@ struct RTXPTEmbeddedView::Impl
             return Camera == Other.Camera && World == Other.World && OwnerLight == Other.OwnerLight && OwnerLightViewModel == Other.OwnerLightViewModel;
         }
     };
-    //That of the last Reference frame, in snapshot order.
-    std::vector<InstanceVisibility> PreviousVisibility;
+    //An instance that affects the image of the Reference view: one its rays can hit, or one that lights the scene.
+    struct ReferenceInstance
+    {
+        RTXPTInstanceHandle Handle;
+        Uint64              ContentRevision = 0;
+        InstanceVisibility  Visibility;
+
+        bool operator==(const ReferenceInstance& Other) const
+        {
+            return Handle == Other.Handle && ContentRevision == Other.ContentRevision && Visibility == Other.Visibility;
+        }
+    };
+    //Those of the last Reference frame, in snapshot order, and its analytic lights.
+    std::vector<ReferenceInstance> PreviousInstances;
+    Uint64                         PreviousLightRevision{};
     //Reference only: RTXPTViewHistoryInfo::ReferenceSampleIndex of the last successful frame.
     Uint32           ReferenceSampleIndex{};
     bool             LightsBakerReady{};
@@ -358,32 +371,38 @@ struct RTXPTEmbeddedView::Impl
         return ViewModel ? static_cast<Uint8>(Masks.EntityLightOwner | ViewModelMask) : Masks.EntityLightOwner;
     }
 
-    //Records which instances the rays of the Reference view can hit, and returns whether that changed since the last
-    //frame. The masks themselves are not compared: their bits can be reassigned when another view or a hidden effect
-    //comes and goes. A failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless.
-    //May throw std::bad_alloc.
-    bool UpdateReferenceVisibility(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks)
+    //Records what the image of the Reference view shows of the scene, and returns whether it changed since the last frame.
+    //An instance the view hides, as a first person view does the player and its weapon, animates without changing it. The
+    //masks themselves are not compared: their bits can be reassigned when another view or a hidden effect comes and goes. A
+    //failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless. May throw
+    //std::bad_alloc.
+    bool UpdateReferenceContent(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks)
     {
         const Uint8 OwnerLightMask          = GetOwnerLightMask(false, Masks);
         const Uint8 OwnerLightViewModelMask = GetOwnerLightMask(true, Masks);
 
-        bool Changed = PreviousVisibility.size() != Snapshot.Instances.size();
-        PreviousVisibility.resize(Snapshot.Instances.size());
+        std::vector<ReferenceInstance> Instances;
+        Instances.reserve(Snapshot.Instances.size());
 
-        for (size_t Slot = 0; Slot < Snapshot.Instances.size(); ++Slot)
+        for (const auto& Instance : Snapshot.Instances)
         {
-            const auto& Instance = Snapshot.Instances[Slot];
-            const Uint8 Mask     = Instance && Instance->Enabled ? Instance->Mask : 0;
+            if (!Instance->Enabled)
+                continue;
 
-            InstanceVisibility Current;
-            Current.Camera              = (Mask & Masks.Camera) != 0;
-            Current.World               = (Mask & Masks.World) != 0;
-            Current.OwnerLight          = (Mask & OwnerLightMask) != 0;
-            Current.OwnerLightViewModel = (Mask & OwnerLightViewModelMask) != 0;
+            InstanceVisibility Visibility;
+            Visibility.Camera              = (Instance->Mask & Masks.Camera) != 0;
+            Visibility.World               = (Instance->Mask & Masks.World) != 0;
+            Visibility.OwnerLight          = (Instance->Mask & OwnerLightMask) != 0;
+            Visibility.OwnerLightViewModel = (Instance->Mask & OwnerLightViewModelMask) != 0;
 
-            Changed                  = Changed || !(PreviousVisibility[Slot] == Current);
-            PreviousVisibility[Slot] = Current;
+            const bool Hidden = Visibility == InstanceVisibility{};
+            if (!Hidden || Instance->HasEmissiveAreaLights())
+                Instances.push_back({Instance->Handle, Instance->ContentRevision, Visibility});
         }
+
+        const bool Changed    = Snapshot.LightRevision != PreviousLightRevision || !(Instances == PreviousInstances);
+        PreviousInstances     = std::move(Instances);
+        PreviousLightRevision = Snapshot.LightRevision;
 
         return Changed;
     }
@@ -417,7 +436,7 @@ struct RTXPTEmbeddedView::Impl
         return false;
     }
 
-    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& BackgroundColor, double Time, Uint32 SampleCount, Uint64 Revision, const RTXPTPreparedSceneToken& Prepared, const RTXPTPackedInitialMedia& InitialMedia)
+    void AcceptFrame(const PathTracerCameraData& Camera, const PathTracerViewData& View, const float4& BackgroundColor, double Time, Uint32 SampleCount, const RTXPTPreparedSceneToken& Prepared, const RTXPTPackedInitialMedia& InitialMedia)
     {
         History.Scene                         = Prepared;
         History.PreviousViewScene             = LastScene;
@@ -436,7 +455,6 @@ struct RTXPTEmbeddedView::Impl
         PreviousTime                          = Time;
         PreviousInitialMedia                  = InitialMedia;
         Samples                               = SampleCount;
-        ContentRevision                       = Revision;
         if (DeferredFrameCommit)
             PendingFrame = true;
         else
@@ -884,7 +902,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //change, the realtime modes, which add them after their history, never.
     const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
-    //Reference accumulation restarts on any camera/projection, scene content or effect change, and, with a scrolling
+    //Reference accumulation restarts on any camera/projection or effect change, on any change of the scene the view shows, and, with a scrolling
     //normal map resident, on any change of the time the shaders read (RTXPTSceneTime). The host additionally resets
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading and
     //display-referred emission follow the display exposure, so a change of the manual one, of the exposure mode or of the
@@ -906,18 +924,18 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const bool   DisplayExposureChanged = DisplayExposure != R.PreviousDisplayExposure || (ExposureShows && AutoExposureChanged);
     if (R.Mode == RTXPTViewMode::Reference)
     {
-        bool VisibilityChanged;
+        bool ContentChanged;
         try
         {
-            VisibilityChanged = R.UpdateReferenceVisibility(*Frame.Snapshot, InstanceMasks);
+            ContentChanged = R.UpdateReferenceContent(*Frame.Snapshot, InstanceMasks);
         }
         catch (const std::bad_alloc&)
         {
             return RTXPTErrorCode::OutOfMemory;
         }
-        ResetHistory = ResetHistory || VisibilityChanged || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
+        ResetHistory = ResetHistory || ContentChanged || !R.Samples || std::memcmp(&Camera, &R.PreviousCamera, sizeof(Camera)) != 0 ||
             std::memcmp(&View, &R.PreviousView, sizeof(View)) != 0 || BackgroundColorChanged || InitialMediumChanged ||
-            Frame.Snapshot->ContentRevision != R.ContentRevision || EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
+            EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
             NormalMapsScrolled || DisplayExposureChanged;
     }
     const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
@@ -998,7 +1016,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
             R.RayReconstruction.Executes     = Stats.RayReconstructionExecutes;
             R.RayReconstruction.Resets       = Stats.RayReconstructionResets;
         }
-        R.AcceptFrame(FrameCamera, FrameView, FrameBackgroundColor, Time, 0, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
+        R.AcceptFrame(FrameCamera, FrameView, FrameBackgroundColor, Time, 0, Frame.Prepared, InitialMedia);
         R.PublishAutoExposure(FrameAutoExposure);
         UpscalerFrame.Succeed(!R.DeferredFrameCommit);
         AutoExposureGuard.Succeed();
@@ -1059,7 +1077,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     const auto PostCode               = R.PostProcess.Apply(R.Context, R.Processed, ToneParameters, Display.Bloom, FrameAutoExposure, R.DisplayRTV, nullptr, MeterSource);
     if (PostCode != RTXPTErrorCode::Ok)
         return PostCode;
-    R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Snapshot->ContentRevision, Frame.Prepared, InitialMedia);
+    R.AcceptFrame(Camera, View, FrameBackgroundColor, Time, Samples, Frame.Prepared, InitialMedia);
     R.EffectMask                   = EffectMask;
     R.EffectRevision               = EffectRevision;
     R.PreviousDisplayExposure      = DisplayExposure;
