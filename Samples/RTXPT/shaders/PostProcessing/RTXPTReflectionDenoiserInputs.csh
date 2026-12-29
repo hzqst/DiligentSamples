@@ -34,6 +34,7 @@ struct PixelRays
 ConstantBuffer<PixelRays> g_PixelRays;
 
 Texture2D<float>  t_Depth;
+Texture2D<float4> t_Normal;
 Texture2D<float4> t_Reflector;
 Texture2D<uint4>  t_Hits;
 Texture2D<float4> t_Light;
@@ -41,6 +42,20 @@ Texture2D<float4> t_Light;
 VK_IMAGE_FORMAT("r32f")    RWTexture2D<float>  u_ViewZ;
 VK_IMAGE_FORMAT("rgb10a2") RWTexture2D<float4> u_NormalRoughness;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_PackedLight;
+
+// The normal of what the mirrored ray of pixel, whose camera ray is cameraRay, met, as the camera sees it through the mirror: hitNormal
+// mirrored back in the reverse order of MakeReflectionRay in LocalReflectionCommon.hlsli.
+float3 GetMirroredNormal(uint2 pixel, float3 cameraRay, float3 hitNormal)
+{
+    const float3 geometry  = normalize(t_Normal[pixel].xyz);
+    const float3 reflector = normalize(t_Reflector[pixel].xyz);
+
+    // The normal map sent the ray into the surface, which mirrored it once more.
+    if (dot(reflect(cameraRay, reflector), geometry) < 0.0)
+        hitNormal = reflect(hitNormal, geometry);
+
+    return reflect(hitNormal, reflector);
+}
 
 [numthreads(REFLECTION_INPUT_GROUP_SIZE, REFLECTION_INPUT_GROUP_SIZE, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
@@ -61,10 +76,11 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     {
         // A view depth of 1 is this far along the ray of the pixel.
         const float2 center    = float2(pixel) + 0.5;
-        const float  depthUnit = length(g_PixelRays.base.xyz + g_PixelRays.perPixelX.xyz * center.x + g_PixelRays.perPixelY.xyz * center.y);
+        const float3 cameraRay = g_PixelRays.base.xyz + g_PixelRays.perPixelX.xyz * center.x + g_PixelRays.perPixelY.xyz * center.y;
+        const float  depthUnit = length(cameraRay);
 
         viewZ  = t_Depth[pixel] + asfloat(hit.x & ~REFLECTION_HIT_SUN_HIDDEN) / depthUnit;
-        normal = reflect(UnpackReflectionNormal(hit.y), normalize(t_Reflector[pixel].xyz));
+        normal = GetMirroredNormal(pixel, cameraRay, UnpackReflectionNormal(hit.y));
     }
 
     u_ViewZ[pixel]           = viewZ;
