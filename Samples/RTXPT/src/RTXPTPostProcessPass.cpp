@@ -296,9 +296,9 @@ bool RTXPTPostProcessPass::Initialize(IRenderDevice* pDevice, IEngineFactory* pE
         return false;
     }
 
-    m_FrameConstants = pFrameConstants;
+    m_FrameConstants        = pFrameConstants;
     m_HybridDenoisingLayers = HybridDenoisingLayers;
-    m_Device         = pDevice;
+    m_Device                = pDevice;
 
     std::string ShaderSearchPaths = "shaders;shaders\\PostProcessing;shaders\\PathTracer";
 #if RTXPT_HAS_NRD

@@ -225,7 +225,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         DEV_ERROR("RTXPT reference path tracer requires frame constants");
         return false;
     }
-    m_FrameConstants = CreateInfo.pFrameConstants;
+    m_FrameConstants        = CreateInfo.pFrameConstants;
     m_HybridDenoisingLayers = CreateInfo.HybridDenoisingLayers;
 
     if (CreateInfo.IndexValueType != VT_UINT16 && CreateInfo.IndexValueType != VT_UINT32)

@@ -234,12 +234,12 @@ private:
     AsyncPrefix                             m_AsyncPrefix;
     std::vector<ImmediateContextCreateInfo> m_AsyncContextInfo;
     bool                                    m_HybridDenoisingLayers = true;
-    bool                                    m_EnableAsyncPrefix    = false;
-    bool                                    m_CreateAsyncQueue     = false;
-    bool                                    m_AsyncInputsPrepared  = false;
-    bool                                    m_AsyncPrefixReady     = false;
-    Uint64                                  m_AsyncFrames          = 0;
-    bool                                    m_ValidateAsyncPrefix  = false;
+    bool                                    m_EnableAsyncPrefix     = false;
+    bool                                    m_CreateAsyncQueue      = false;
+    bool                                    m_AsyncInputsPrepared   = false;
+    bool                                    m_AsyncPrefixReady      = false;
+    Uint64                                  m_AsyncFrames           = 0;
+    bool                                    m_ValidateAsyncPrefix   = false;
     Uint32                                  m_AsyncValidationFrame = 0, m_AsyncValidationFailures = 0;
     Uint32                                  m_AsyncValidationEngineErrors = 0;
     bool                                    m_EnableGpuProfiling          = false;

@@ -138,10 +138,10 @@ RWStructuredBuffer<float4> u_Result;
     // Check the second tile and the exclusive end of every plane against the CPU allocation.
     const uint stride = RTXPTGenericTSComputePlaneStride(17, 9);
     const uint tile = GenericTSPixelToAddress(uint2(8, 0), 0, RTXPTGenericTSComputeLineStride(17), stride);
-    u_Result[7] = float4(DenoisingLayerBlock(tile, stride, 0),
-                         DenoisingLayerBlock(stride - 1, stride, kBaseLayerBlocks - 1) + 1,
-                         DenoisingLayerBlock(2 * stride - 1, stride, kUpperLayerBlocks - 1) + 1,
-                         DenoisingLayerBlock(3 * stride - 1, stride, kUpperLayerBlocks - 1) + 1);
+    u_Result[7] = float4(DenoisingLayerBlockIndex(tile, stride, 0),
+                         DenoisingLayerBlockIndex(stride - 1, stride, kBaseLayerBlockCount - 1) + 1,
+                         DenoisingLayerBlockIndex(2 * stride - 1, stride, kUpperLayerBlockCount - 1) + 1,
+                         DenoisingLayerBlockIndex(3 * stride - 1, stride, kUpperLayerBlockCount - 1) + 1);
 })";
     ShaderCreateInfo S;
     S.Desc                       = {"NRD hit distance regression", SHADER_TYPE_COMPUTE, false};

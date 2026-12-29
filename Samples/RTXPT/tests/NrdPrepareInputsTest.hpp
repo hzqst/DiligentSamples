@@ -130,12 +130,12 @@ RWStructuredBuffer<float4> u_TestResult;
                 L.HitDistance.DiffuseDistance  = Missing ? 99.0f : 1.0f;
                 L.HitDistance.SpecularDistance = Missing ? 99.0f : 2.0f;
                 // Exactly representable in the float readback. Exercise the high bits of both counters.
-                L.HitDistance.DiffuseSamples                                 = Missing ? 0u : 0x10001u;
-                L.HitDistance.SpecularSamples                                = Missing ? 0u : 0x80000000u;
-                L.HitDistance.PendingDistance                                = 100000.0f;
-                auto                                  FrameCB                = MakeBuffer(&Frame, sizeof(Frame));
-                auto                                  MiniCB                 = MakeBuffer(&Mini, sizeof(Mini));
-                const auto                            Layout                 = ComputeRTXPTLayerBufferLayout(2, 1, Hybrid);
+                L.HitDistance.DiffuseSamples  = Missing ? 0u : 0x10001u;
+                L.HitDistance.SpecularSamples = Missing ? 0u : 0x80000000u;
+                L.HitDistance.PendingDistance = 100000.0f;
+                auto       FrameCB            = MakeBuffer(&Frame, sizeof(Frame));
+                auto       MiniCB             = MakeBuffer(&Mini, sizeof(Mini));
+                const auto Layout             = ComputeRTXPTLayerBufferLayout(2, 1, Hybrid);
                 // Independent fixture for the first pixel of each plane. Upper layers store SceneLength
                 // in the replay flags slot and both distance blocks where the replay ray used to be.
                 std::vector<uint4> Blocks;

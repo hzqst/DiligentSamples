@@ -1517,12 +1517,12 @@ void RTXPTSample::CreateSceneIndependentPasses()
 {
     m_BlitPass.Initialize(m_pDevice, m_pEngineFactory, m_pStateCache, m_pSwapChain);
     RTXPTPostProcessPipelineCreateInfo PostProcessCI;
-    PostProcessCI.pEngineFactory       = m_pEngineFactory;
-    PostProcessCI.pStateCache          = m_pStateCache;
-    PostProcessCI.pPSOCache            = m_pPSOCache;
-    PostProcessCI.ToneMappingRTVFormat = TEX_FORMAT_RGBA8_UNORM;
-    PostProcessCI.pFrameConstants      = m_FrameConstantsCB;
-    PostProcessCI.ComputeSupported     = m_FeatureCaps.ComputeShaders;
+    PostProcessCI.pEngineFactory        = m_pEngineFactory;
+    PostProcessCI.pStateCache           = m_pStateCache;
+    PostProcessCI.pPSOCache             = m_pPSOCache;
+    PostProcessCI.ToneMappingRTVFormat  = TEX_FORMAT_RGBA8_UNORM;
+    PostProcessCI.pFrameConstants       = m_FrameConstantsCB;
+    PostProcessCI.ComputeSupported      = m_FeatureCaps.ComputeShaders;
     PostProcessCI.HybridDenoisingLayers = m_HybridDenoisingLayers;
     m_PostProcessPipeline.Initialize(m_pDevice, PostProcessCI);
     m_DenoisingGuidesBaker.Initialize(m_pDevice,
@@ -2341,18 +2341,18 @@ bool RTXPTSample::RunSharedRealtime()
         m_SharedRealtime->GetDenoiser() != Denoiser)
     {
         RTXPTRealtimePipelineCreateInfo CreateInfo;
-        CreateInfo.Device             = m_pDevice;
-        CreateInfo.Cache              = m_pStateCache;
-        CreateInfo.PSOCache           = m_pPSOCache;
-        CreateInfo.Constants          = m_FrameConstantsCB;
-        CreateInfo.Width              = Width;
-        CreateInfo.Height             = Height;
-        CreateInfo.DisplayFormat      = m_RenderTargets.GetLdrColorRTV()->GetDesc().Format;
-        CreateInfo.Denoiser           = Denoiser;
-        CreateInfo.SunShadowDenoising = m_RealtimeNativeSunShadow;
+        CreateInfo.Device                = m_pDevice;
+        CreateInfo.Cache                 = m_pStateCache;
+        CreateInfo.PSOCache              = m_pPSOCache;
+        CreateInfo.Constants             = m_FrameConstantsCB;
+        CreateInfo.Width                 = Width;
+        CreateInfo.Height                = Height;
+        CreateInfo.DisplayFormat         = m_RenderTargets.GetLdrColorRTV()->GetDesc().Format;
+        CreateInfo.Denoiser              = Denoiser;
+        CreateInfo.SunShadowDenoising    = m_RealtimeNativeSunShadow;
         CreateInfo.HybridDenoisingLayers = m_HybridDenoisingLayers;
-        auto       Pipeline           = std::make_unique<RTXPTRealtimePipeline>();
-        const auto Code               = Pipeline->Initialize(CreateInfo);
+        auto       Pipeline              = std::make_unique<RTXPTRealtimePipeline>();
+        const auto Code                  = Pipeline->Initialize(CreateInfo);
         if (Code != RTXPTErrorCode::Ok)
         {
             RecordRealtimePathTraceStatus(GetRTXPTErrorCodeString(Code));

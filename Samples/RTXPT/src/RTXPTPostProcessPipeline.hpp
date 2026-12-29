@@ -74,9 +74,9 @@ struct RTXPTPostProcessPipelineCreateInfo
     IRenderStateCache*   pStateCache    = nullptr;
     IPipelineStateCache* pPSOCache      = nullptr;
     //Format of the actual tone mapping target, independent of host presentation.
-    TEXTURE_FORMAT ToneMappingRTVFormat = TEX_FORMAT_UNKNOWN;
-    IBuffer*       pFrameConstants      = nullptr;
-    bool           ComputeSupported     = false;
+    TEXTURE_FORMAT ToneMappingRTVFormat  = TEX_FORMAT_UNKNOWN;
+    IBuffer*       pFrameConstants       = nullptr;
+    bool           ComputeSupported      = false;
     bool           HybridDenoisingLayers = false;
 };
 

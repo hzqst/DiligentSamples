@@ -138,7 +138,7 @@ bool RTXPTDenoisingGuidesBaker::Initialize(IRenderDevice*     pDevice,
         return false;
     }
 
-    m_FrameConstants = pFrameConstants;
+    m_FrameConstants        = pFrameConstants;
     m_HybridDenoisingLayers = HybridDenoisingLayers;
 
     BufferDesc ConstantsDesc;
