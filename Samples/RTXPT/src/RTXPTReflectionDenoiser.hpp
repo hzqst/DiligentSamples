@@ -52,10 +52,10 @@ struct RTXPTReflectionDenoiserAttribs
     ITextureView*  pReflectorSRV = nullptr;
     ITextureView*  pHitSRV       = nullptr;
     RTXPTPixelRays PixelRays;
-    // The light that arrives there without the color of the surface, which the denoiser would blur (rgb), and the distance of the
-    // light (a), as RTXPTReflectionShadowAttribs::pLitUAV.
+    // The light that arrives there without the color of the surface, which the denoiser would blur (rgb), as
+    // RTXPTReflectionShadowAttribs::pLitUAV.
     ITextureView* pLightSRV = nullptr;
-    // Receives the same without noise, for the pixels whose ray met a surface alone.
+    // An RGBA16_FLOAT that receives the same without noise, for the pixels whose ray met a surface alone.
     ITextureView* pDenoisedSRV = nullptr;
     ITextureView* pDenoisedUAV = nullptr;
 
@@ -71,7 +71,7 @@ struct RTXPTReflectionDenoiserAttribs
     bool ResetHistory = false;
 };
 
-// Takes the noise out of the light of one ray for what each smooth surface of a view reflects, with RELAX_DIFFUSE of NRD. It
+// Takes the noise out of the light of one ray for what each smooth surface of a view reflects, with REBLUR_DIFFUSE of NRD. It
 // belongs to one view, whose last frames it keeps. Its shaders compile in the background.
 // The history follows what is behind a mirror that stands still, by the camera alone: what moves there loses its history or leaves
 // a trail.
@@ -98,17 +98,19 @@ private:
     bool Fail(const char* Reason);
 
 #if RTXPT_HAS_NRD
-    bool CreateInputs(IRenderDevice* pDevice);
+    bool CreateResources(IRenderDevice* pDevice);
     void PopulateCommonSettings(const RTXPTReflectionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const;
 
     static constexpr nrd::Identifier kIdentifier = 0;
 
     RTXPTNrdInstance  m_Instance;
     RTXPTNrdInputPass m_InputPass;
+    RTXPTNrdInputPass m_OutputPass;
 
     RefCntAutoPtr<IBuffer>  m_PixelRays;
     RefCntAutoPtr<ITexture> m_ViewZ;
     RefCntAutoPtr<ITexture> m_NormalRoughness;
+    RefCntAutoPtr<ITexture> m_PackedLight;
 
     Uint32 m_Width      = 0;
     Uint32 m_Height     = 0;

@@ -69,13 +69,26 @@ bool RTXPTReflectionDenoiser::Denoise(IDeviceContext*, const RTXPTReflectionDeno
 namespace
 {
 
-nrd::RelaxSettings MakeSettings()
+// How many frames the history has, and that of the last few it is clamped to. Half of what NRD has by default follows shadows that move
+// sooner.
+constexpr uint32_t kHistoryFrames     = 15;
+constexpr uint32_t kFastHistoryFrames = 3;
+
+// The frames after a restart whose holes NRD fills, which have to be fewer than those of the fast history.
+constexpr uint32_t kHistoryFixFrames = 2;
+
+// The largest blur (pixels). A third of what NRD has by default keeps the edges of the light, with little more noise.
+constexpr float kMaxBlurRadius = 10.0f;
+
+nrd::ReblurSettings MakeSettings()
 {
-    nrd::RelaxSettings Settings;
-    // A light that is drawn rarely is bright when it is.
-    Settings.enableAntiFirefly = true;
-    // Half of what NRD has by default blurs the edges of the light less, with as little noise.
-    Settings.diffusePhiLuminance = 1.0f;
+    nrd::ReblurSettings Settings;
+    Settings.maxAccumulatedFrameNum     = kHistoryFrames;
+    Settings.maxFastAccumulatedFrameNum = kFastHistoryFrames;
+    Settings.historyFixFrameNum         = kHistoryFixFrames;
+    Settings.maxBlurRadius              = kMaxBlurRadius;
+    // The stabilization would have the light follow later.
+    Settings.maxStabilizedFrameNum = 0;
     return Settings;
 }
 
@@ -100,7 +113,7 @@ bool RTXPTReflectionDenoiser::Initialize(IRenderDevice* pDevice, IRenderStateCac
     nrd::CommonSettings FrameSettings;
     PopulateCommonSettings(AnyFrame, FrameSettings);
 
-    const nrd::DenoiserDesc    DenoiserDesc{kIdentifier, nrd::Denoiser::RELAX_DIFFUSE};
+    const nrd::DenoiserDesc    DenoiserDesc{kIdentifier, nrd::Denoiser::REBLUR_DIFFUSE};
     RTXPTNrdInstanceCreateInfo InstanceCI;
     InstanceCI.pEngineFactory = pDevice->GetEngineFactory();
     InstanceCI.pStateCache    = pStateCache;
@@ -108,21 +121,23 @@ bool RTXPTReflectionDenoiser::Initialize(IRenderDevice* pDevice, IRenderStateCac
     InstanceCI.DenoiserCount  = 1;
     InstanceCI.Width          = Width;
     InstanceCI.Height         = Height;
-    // Its passes would be those of the default settings, without the anti-firefly pass.
+    // Its passes would be those of the default settings, with the stabilization.
     InstanceCI.pUsedSettings = nullptr;
     InstanceCI.Asynchronous  = true;
     if (!m_Instance.Initialize(pDevice, InstanceCI))
         return Fail(m_Instance.GetFailureReason().c_str());
 
-    if (!CreateInputs(pDevice))
-        return Fail("Failed to create the inputs of the reflection denoiser");
+    if (!CreateResources(pDevice))
+        return Fail("Failed to create the resources of the reflection denoiser");
     if (!m_InputPass.Initialize(pDevice, pStateCache, "RTXPT reflection denoiser inputs", "PostProcessing/RTXPTReflectionDenoiserInputs.csh"))
         return Fail("Failed to create the input pass of the reflection denoiser");
+    if (!m_OutputPass.Initialize(pDevice, pStateCache, "RTXPT reflection denoiser output", "PostProcessing/RTXPTReflectionDenoiserOutput.csh"))
+        return Fail("Failed to create the output pass of the reflection denoiser");
 
     return true;
 }
 
-bool RTXPTReflectionDenoiser::CreateInputs(IRenderDevice* pDevice)
+bool RTXPTReflectionDenoiser::CreateResources(IRenderDevice* pDevice)
 {
     BufferDesc RaysDesc;
     RaysDesc.Name      = "RTXPT reflection denoiser pixel rays";
@@ -143,8 +158,9 @@ bool RTXPTReflectionDenoiser::CreateInputs(IRenderDevice* pDevice)
     };
     Create("RTXPT reflected view depth", TEX_FORMAT_R32_FLOAT, m_ViewZ);
     Create("RTXPT reflected normals", TEX_FORMAT_RGB10A2_UNORM, m_NormalRoughness);
+    Create("RTXPT packed reflected light", TEX_FORMAT_RGBA16_FLOAT, m_PackedLight);
 
-    return m_PixelRays && m_ViewZ && m_NormalRoughness;
+    return m_PixelRays && m_ViewZ && m_NormalRoughness && m_PackedLight;
 }
 
 bool RTXPTReflectionDenoiser::UpdateReady()
@@ -160,17 +176,21 @@ bool RTXPTReflectionDenoiser::UpdateReady()
     if (m_InputPass.HasFailed())
         return Fail("Failed to compile the input pass of the reflection denoiser");
 
-    return m_InputPass.IsReady() && m_Instance.IsReady();
+    m_OutputPass.Update();
+    if (m_OutputPass.HasFailed())
+        return Fail("Failed to compile the output pass of the reflection denoiser");
+
+    return m_InputPass.IsReady() && m_OutputPass.IsReady() && m_Instance.IsReady();
 }
 
 bool RTXPTReflectionDenoiser::HasFailed() const
 {
-    return m_InputPass.HasFailed() || m_Instance.HasFailed();
+    return m_InputPass.HasFailed() || m_OutputPass.HasFailed() || m_Instance.HasFailed();
 }
 
 bool RTXPTReflectionDenoiser::IsCompiling() const
 {
-    return m_InputPass.IsCompiling() || m_Instance.IsCompiling();
+    return m_InputPass.IsCompiling() || m_OutputPass.IsCompiling() || m_Instance.IsCompiling();
 }
 
 void RTXPTReflectionDenoiser::PopulateCommonSettings(const RTXPTReflectionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const
@@ -200,19 +220,22 @@ void RTXPTReflectionDenoiser::PopulateCommonSettings(const RTXPTReflectionDenois
 
 bool RTXPTReflectionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTReflectionDenoiserAttribs& Attribs)
 {
-    if (pContext == nullptr || !m_InputPass.IsReady() || !m_Instance.IsReady())
+    if (pContext == nullptr || !m_InputPass.IsReady() || !m_OutputPass.IsReady() || !m_Instance.IsReady())
         return Fail("The reflection denoiser is not ready");
 
     pContext->UpdateBuffer(m_PixelRays, 0, sizeof(Attribs.PixelRays), &Attribs.PixelRays, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
+    // NRD also writes to its output before it is done with its input, so the output of the host holds the input, and NRD has its own.
     const bool Prepared = m_InputPass.Run(
         pContext,
         {{"g_PixelRays", m_PixelRays},
          {"t_Depth", Attribs.pDepthSRV},
          {"t_Reflector", Attribs.pReflectorSRV},
          {"t_Hits", Attribs.pHitSRV},
+         {"t_Light", Attribs.pLightSRV},
          {"u_ViewZ", m_ViewZ->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)},
-         {"u_NormalRoughness", m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)}},
+         {"u_NormalRoughness", m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)},
+         {"u_PackedLight", Attribs.pDenoisedUAV}},
         m_Width, m_Height);
     if (!Prepared)
         return Fail("Failed to bind the input pass of the reflection denoiser");
@@ -222,26 +245,30 @@ bool RTXPTReflectionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTRefle
     nrd::CommonSettings FrameSettings;
     PopulateCommonSettings(Attribs, FrameSettings);
 
-    const nrd::RelaxSettings Settings = MakeSettings();
+    const nrd::ReblurSettings Settings = MakeSettings();
     if (nrd::SetDenoiserSettings(m_Instance.Get(), kIdentifier, &Settings) != nrd::Result::SUCCESS ||
         nrd::SetCommonSettings(m_Instance.Get(), FrameSettings) != nrd::Result::SUCCESS)
     {
         return Fail("Failed to set the NRD settings of the reflection denoiser");
     }
 
-    ITextureView* const pNormalSRV = m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    ITextureView* const pPackedLightSRV = m_PackedLight->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    ITextureView* const pPackedLightUAV = m_PackedLight->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS);
 
     RTXPTNrdResources Resources;
     Resources.Set(nrd::ResourceType::IN_VIEWZ, m_ViewZ->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), nullptr);
-    Resources.Set(nrd::ResourceType::IN_NORMAL_ROUGHNESS, pNormalSRV, nullptr);
-    // Scaled by 0, any finite texture has no motion.
-    Resources.Set(nrd::ResourceType::IN_MV, pNormalSRV, nullptr);
-    Resources.Set(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, Attribs.pLightSRV, nullptr);
-    Resources.Set(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, Attribs.pDenoisedSRV, Attribs.pDenoisedUAV);
+    Resources.Set(nrd::ResourceType::IN_NORMAL_ROUGHNESS, m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), nullptr);
+    // Scaled by 0, any finite texture has no motion. A restart clears it, so it cannot be another input.
+    Resources.Set(nrd::ResourceType::IN_MV, pPackedLightSRV, pPackedLightUAV);
+    Resources.Set(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, Attribs.pDenoisedSRV, nullptr);
+    Resources.Set(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, pPackedLightSRV, pPackedLightUAV);
 
     Uint32 DispatchCount = 0;
     if (!m_Instance.Execute(pContext, &kIdentifier, 1, Resources, DispatchCount))
         return Fail(m_Instance.GetFailureReason().c_str());
+
+    if (!m_OutputPass.Run(pContext, {{"t_PackedLight", pPackedLightSRV}, {"u_Light", Attribs.pDenoisedUAV}}, m_Width, m_Height))
+        return Fail("Failed to bind the output pass of the reflection denoiser");
 
     return true;
 }

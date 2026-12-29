@@ -41,7 +41,8 @@ namespace Diligent
 
 struct IRenderStateCache;
 
-// The compute pass that writes the surfaces of a view a host rasterized as NRD takes them, compiled in the background.
+// A compute pass that writes the surfaces of a view a host rasterized as NRD takes them, or what NRD returns as the host does,
+// compiled in the background.
 class RTXPTNrdInputPass
 {
 public:

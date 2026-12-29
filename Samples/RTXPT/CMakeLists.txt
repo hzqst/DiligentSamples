@@ -170,6 +170,7 @@ set(SHADERS
     shaders/PostProcessing/RTXPTDenoiserNRD.hlsli
     shaders/PostProcessing/RTXPTOcclusionDenoiserInputs.csh
     shaders/PostProcessing/RTXPTReflectionDenoiserInputs.csh
+    shaders/PostProcessing/RTXPTReflectionDenoiserOutput.csh
     shaders/PostProcessing/RTXPTAutoExposureShared.h
     shaders/PostProcessing/RTXPTAutoExposure.csh
     shaders/PostProcessing/RTXPTBloomShared.h
