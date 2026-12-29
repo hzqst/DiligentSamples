@@ -16,6 +16,7 @@
 #define REFLECTION_HIT_NORMAL_MAX     4095.0
 #define REFLECTION_HIT_ROUGHNESS_SHIFT 24
 #define REFLECTION_HIT_UNORM8_MAX     255.0
+#define REFLECTION_HIT_EMISSION_SCALE (1.0 / 64.0)
 
 float3 UnpackReflectionNormal(uint packed)
 {
