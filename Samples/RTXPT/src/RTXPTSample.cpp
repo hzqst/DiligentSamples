@@ -663,6 +663,7 @@ RTXPTSample::CommandLineStatus RTXPTSample::ProcessCommandLine(int argc, const c
     Args.Parse("sr_validation", m_ValidateSuperResolution);
     Args.Parse("rr_embedded_validation", m_ValidateEmbeddedReconstruction);
     Args.Parse("asyncPrefix", m_EnableAsyncPrefix);
+    Args.Parse("hybrid_layers", m_HybridDenoisingLayers);
     const bool bAsyncQueueOption = Args.Parse("async_queue", m_CreateAsyncQueue);
     Args.Parse("async_validation", m_ValidateAsyncPrefix);
     //The device fixes its immediate contexts at creation. Only runs that ask for AsyncPrefix create the second queue: an
@@ -1516,18 +1517,20 @@ void RTXPTSample::CreateSceneIndependentPasses()
 {
     m_BlitPass.Initialize(m_pDevice, m_pEngineFactory, m_pStateCache, m_pSwapChain);
     RTXPTPostProcessPipelineCreateInfo PostProcessCI;
-    PostProcessCI.pEngineFactory       = m_pEngineFactory;
-    PostProcessCI.pStateCache          = m_pStateCache;
-    PostProcessCI.pPSOCache            = m_pPSOCache;
-    PostProcessCI.ToneMappingRTVFormat = TEX_FORMAT_RGBA8_UNORM;
-    PostProcessCI.pFrameConstants      = m_FrameConstantsCB;
-    PostProcessCI.ComputeSupported     = m_FeatureCaps.ComputeShaders;
+    PostProcessCI.pEngineFactory        = m_pEngineFactory;
+    PostProcessCI.pStateCache           = m_pStateCache;
+    PostProcessCI.pPSOCache             = m_pPSOCache;
+    PostProcessCI.ToneMappingRTVFormat  = TEX_FORMAT_RGBA8_UNORM;
+    PostProcessCI.pFrameConstants       = m_FrameConstantsCB;
+    PostProcessCI.ComputeSupported      = m_FeatureCaps.ComputeShaders;
+    PostProcessCI.HybridDenoisingLayers = m_HybridDenoisingLayers;
     m_PostProcessPipeline.Initialize(m_pDevice, PostProcessCI);
     m_DenoisingGuidesBaker.Initialize(m_pDevice,
                                       m_pEngineFactory,
                                       m_pStateCache,
                                       m_FrameConstantsCB,
-                                      m_FeatureCaps.ComputeShaders);
+                                      m_FeatureCaps.ComputeShaders,
+                                      m_HybridDenoisingLayers);
 }
 
 void RTXPTSample::CreateSceneDependentPasses()
@@ -1555,6 +1558,7 @@ void RTXPTSample::CreateSceneDependentPasses()
     RaysCI.pStateCache                    = m_pStateCache;
     RaysCI.pPSOCache                      = m_pPSOCache;
     RaysCI.pFrameConstants                = m_FrameConstantsCB;
+    RaysCI.HybridDenoisingLayers          = m_HybridDenoisingLayers;
     // Any-hit filtering follows the geometry flags of each material binding.
     RaysCI.IndexValueType               = VT_UINT32;
     RaysCI.EnableAnyHit                 = true;
@@ -1669,6 +1673,7 @@ bool RTXPTSample::EnsureRenderTargets()
     SanitizeRealtimeSettings(m_RealtimeUI);
     RTXPTRenderTargetCreateInfo CreateInfo =
         MakeRenderTargetCreateInfo(m_CurrentTargetDimensions, m_RealtimeUI, m_FeatureCaps.RayTracing);
+    CreateInfo.HybridDenoisingLayers = m_HybridDenoisingLayers;
     if (IsSharedRealtimeEnabled())
     {
         //The shared realtime pipeline owns layers/guides/denoiser targets and never needs progressive radiance storage.
@@ -2336,17 +2341,18 @@ bool RTXPTSample::RunSharedRealtime()
         m_SharedRealtime->GetDenoiser() != Denoiser)
     {
         RTXPTRealtimePipelineCreateInfo CreateInfo;
-        CreateInfo.Device             = m_pDevice;
-        CreateInfo.Cache              = m_pStateCache;
-        CreateInfo.PSOCache           = m_pPSOCache;
-        CreateInfo.Constants          = m_FrameConstantsCB;
-        CreateInfo.Width              = Width;
-        CreateInfo.Height             = Height;
-        CreateInfo.DisplayFormat      = m_RenderTargets.GetLdrColorRTV()->GetDesc().Format;
-        CreateInfo.Denoiser           = Denoiser;
-        CreateInfo.SunShadowDenoising = m_RealtimeNativeSunShadow;
-        auto       Pipeline           = std::make_unique<RTXPTRealtimePipeline>();
-        const auto Code               = Pipeline->Initialize(CreateInfo);
+        CreateInfo.Device                = m_pDevice;
+        CreateInfo.Cache                 = m_pStateCache;
+        CreateInfo.PSOCache              = m_pPSOCache;
+        CreateInfo.Constants             = m_FrameConstantsCB;
+        CreateInfo.Width                 = Width;
+        CreateInfo.Height                = Height;
+        CreateInfo.DisplayFormat         = m_RenderTargets.GetLdrColorRTV()->GetDesc().Format;
+        CreateInfo.Denoiser              = Denoiser;
+        CreateInfo.SunShadowDenoising    = m_RealtimeNativeSunShadow;
+        CreateInfo.HybridDenoisingLayers = m_HybridDenoisingLayers;
+        auto       Pipeline              = std::make_unique<RTXPTRealtimePipeline>();
+        const auto Code                  = Pipeline->Initialize(CreateInfo);
         if (Code != RTXPTErrorCode::Ok)
         {
             RecordRealtimePathTraceStatus(GetRTXPTErrorCodeString(Code));
@@ -3780,8 +3786,9 @@ void RTXPTSample::UpdateUI()
                         "not requested");
         if (m_RenderTargets.AreRealtimeRenderTargetsRequested())
         {
-            ImGui::Text("DenoisingLayersBuffer elements: %llu",
-                        static_cast<unsigned long long>(m_RenderTargets.GetDenoisingLayersElementCount()));
+            if (const auto* Layers = m_RenderTargets.GetDenoisingLayersBuffer())
+                ImGui::Text("Denoising layers: %s, %.1f MiB", m_HybridDenoisingLayers ? "hybrid" : "legacy",
+                            static_cast<double>(Layers->GetDesc().Size) / (1024.0 * 1024.0));
             ImGui::Text("StableRadiance: %s", m_RenderTargets.GetStableRadianceSRV() != nullptr ? "created" : "missing");
             ImGui::Text("DenoisingLayersHeader: %s", m_RenderTargets.GetDenoisingLayersHeaderSRV() != nullptr ? "created" : "missing");
             ImGui::Text("DenoisingLayersBuffer: %s", m_RenderTargets.GetDenoisingLayersBufferSRV() != nullptr ? "created" : "missing");

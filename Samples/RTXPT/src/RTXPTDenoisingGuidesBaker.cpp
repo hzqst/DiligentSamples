@@ -31,6 +31,7 @@
 #include "GraphicsTypesX.hpp"
 #include "MapHelper.hpp"
 #include "RenderStateCache.h"
+#include "ShaderMacroHelper.hpp"
 
 #include "AsyncPrefix.hpp"
 
@@ -121,7 +122,8 @@ bool RTXPTDenoisingGuidesBaker::Initialize(IRenderDevice*     pDevice,
                                            IEngineFactory*    pEngineFactory,
                                            IRenderStateCache* pStateCache,
                                            IBuffer*           pFrameConstants,
-                                           bool               ComputeSupported)
+                                           bool               ComputeSupported,
+                                           bool               HybridDenoisingLayers)
 {
     Reset();
 
@@ -136,7 +138,8 @@ bool RTXPTDenoisingGuidesBaker::Initialize(IRenderDevice*     pDevice,
         return false;
     }
 
-    m_FrameConstants = pFrameConstants;
+    m_FrameConstants        = pFrameConstants;
+    m_HybridDenoisingLayers = HybridDenoisingLayers;
 
     BufferDesc ConstantsDesc;
     ConstantsDesc.ImmediateContextMask = kRTXPTImmediateContextMask;
@@ -175,7 +178,10 @@ bool RTXPTDenoisingGuidesBaker::CreatePass(IRenderDevice*                   pDev
 {
     PassState& State = m_Passes[static_cast<size_t>(Pass)];
 
+    ShaderMacroHelper Macros;
+    Macros.Add("RTXPT_HYBRID_DENOISING_LAYERS", m_HybridDenoisingLayers ? 1 : 0);
     ShaderCreateInfo ShaderCI;
+    ShaderCI.Macros                     = Macros;
     ShaderCI.Desc.ShaderType            = SHADER_TYPE_COMPUTE;
     ShaderCI.Desc.Name                  = GetPassName(Pass);
     ShaderCI.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;
@@ -310,7 +316,7 @@ bool RTXPTDenoisingGuidesBaker::DispatchPass(IDeviceContext*              pConte
                                              RTXPTGuideHistoryMode        HistoryMode)
 {
     PassState& State = m_Passes[static_cast<size_t>(Pass)];
-    if (!State.PSO || !State.SRB || pContext == nullptr)
+    if (!State.PSO || !State.SRB || pContext == nullptr || !RenderTargets.HasLayerLayout(m_HybridDenoisingLayers))
         return false;
 
     const Uint32 RenderWidth  = RenderTargets.GetRenderWidth();

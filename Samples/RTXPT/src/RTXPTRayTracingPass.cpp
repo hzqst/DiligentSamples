@@ -25,6 +25,7 @@
  */
 
 #include "RTXPTRayTracingPass.hpp"
+#include "RTXPTRenderTargets.hpp"
 #include "RTXPTMaterialSamplerSignature.hpp"
 #include "RTXPTShaderSource.hpp"
 #include "RTXPTPipelineStateCache.hpp"
@@ -224,7 +225,8 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         DEV_ERROR("RTXPT reference path tracer requires frame constants");
         return false;
     }
-    m_FrameConstants = CreateInfo.pFrameConstants;
+    m_FrameConstants        = CreateInfo.pFrameConstants;
+    m_HybridDenoisingLayers = CreateInfo.HybridDenoisingLayers;
 
     if (CreateInfo.IndexValueType != VT_UINT16 && CreateInfo.IndexValueType != VT_UINT32)
     {
@@ -317,6 +319,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         ShaderCI.pShaderSourceStreamFactory = pShaderSourceFactory;
 
         ShaderMacroHelper Macros;
+        Macros.Add("RTXPT_HYBRID_DENOISING_LAYERS", m_HybridDenoisingLayers ? 1 : 0);
         Macros.Add("RTXPT_SHARC_TRAIN", Variant == RTXPTPathTraceVariant::SharcTrain ? 1 : 0);
         Macros.Add("RTXPT_SHARC_CONSUME", Variant == RTXPTPathTraceVariant::SharcFill ? 1 : 0);
         Macros.Add("USE_DX_HIT_OBJECT_EXTENSION", UseHitObject ? 1 : 0);
@@ -793,7 +796,8 @@ bool RTXPTRayTracingPass::Dispatch(IDeviceContext*                pContext,
         (StableRadianceRequired && DispatchInfo.pStableRadianceUAV == nullptr) ||
         (DenoisingLayersRequired &&
          (DispatchInfo.pDenoisingLayersHeaderUAV == nullptr ||
-          DispatchInfo.pDenoisingLayersBufferUAV == nullptr)) ||
+          DispatchInfo.pDenoisingLayersBufferUAV == nullptr ||
+          DispatchInfo.pDenoisingLayersBufferUAV->GetBuffer()->GetDesc().ElementByteStride != RTXPTLayerElementStride(m_HybridDenoisingLayers))) ||
         (SunShadowInputsRequired &&
          (DispatchInfo.pSunDirectLightingUAV == nullptr ||
           DispatchInfo.pSunHitDistanceUAV == nullptr)))

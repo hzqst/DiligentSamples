@@ -268,7 +268,7 @@ void RTXPTPostProcessPass::Reset()
     m_Stats = {};
 }
 
-bool RTXPTPostProcessPass::Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet)
+bool RTXPTPostProcessPass::Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet, bool HybridDenoisingLayers)
 {
     Reset();
 
@@ -296,8 +296,9 @@ bool RTXPTPostProcessPass::Initialize(IRenderDevice* pDevice, IEngineFactory* pE
         return false;
     }
 
-    m_FrameConstants = pFrameConstants;
-    m_Device         = pDevice;
+    m_FrameConstants        = pFrameConstants;
+    m_HybridDenoisingLayers = HybridDenoisingLayers;
+    m_Device                = pDevice;
 
     std::string ShaderSearchPaths = "shaders;shaders\\PostProcessing;shaders\\PathTracer";
 #if RTXPT_HAS_NRD
@@ -365,6 +366,7 @@ bool RTXPTPostProcessPass::CreatePostProcessPSO(IRenderDevice*          pDevice,
     State.SRB.Release();
 
     ShaderMacroHelper Macros;
+    Macros.Add("RTXPT_HYBRID_DENOISING_LAYERS", m_HybridDenoisingLayers ? 1 : 0);
     Macros.Add("RTXPT_POST_PROCESS_MODE", GetModeMacro(Pass));
     Macros.Add("RTXPT_HAS_NRD_HEADERS", RTXPT_HAS_NRD && Pass != RTXPTPostProcessPassId::NoDenoiserFinalMerge ? 1 : 0);
 #if RTXPT_HAS_NRD
@@ -476,6 +478,7 @@ bool RTXPTPostProcessPass::DispatchPass(IDeviceContext*                        p
     const RTXPTRenderTargets* pRenderTargets = Attribs.pRenderTargets;
     if (!IsReady() || pContext == nullptr ||
         pRenderTargets == nullptr ||
+        !pRenderTargets->HasLayerLayout(m_HybridDenoisingLayers) ||
         Attribs.pMergeOutputUAV == nullptr ||
         pRenderTargets->GetRenderWidth() == 0 ||
         pRenderTargets->GetRenderHeight() == 0 ||

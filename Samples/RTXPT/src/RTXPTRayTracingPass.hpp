@@ -122,7 +122,8 @@ struct RTXPTRayTracingPassCreateInfo
     bool   EnableSharc                  = false;
     // Compiles the effects the camera rays see (RTXPTSceneEffectDesc) into the Reference and BuildDenoisingLayers
     // variants, on a device with inline ray tracing (IsRTXPTEffectsSupported); Bind then requires their TLAS and records.
-    bool EnableEffects = false;
+    bool EnableEffects         = false;
+    bool HybridDenoisingLayers = false;
 };
 
 // The scene, lighting and environment resources of the pass. Changing any object creates new resource bindings, so
@@ -254,12 +255,13 @@ private:
     RefCntAutoPtr<IShaderResourceBinding>                                       m_MaterialSamplerSRB;
     RTXPTRayTracingBindings                                                     m_Bound;
     std::vector<IDeviceObject*>                                                 m_BoundTextures;
-    bool                                                                        m_HasBindings         = false;
-    VALUE_TYPE                                                                  m_IndexValueType      = VT_UNDEFINED;
-    bool                                                                        m_UseAnyHitTextures   = false;
-    bool                                                                        m_UseHitObject        = false;
-    bool                                                                        m_UseInlineVisibility = false;
-    bool                                                                        m_UseEffects          = false;
+    bool                                                                        m_HasBindings           = false;
+    VALUE_TYPE                                                                  m_IndexValueType        = VT_UNDEFINED;
+    bool                                                                        m_UseAnyHitTextures     = false;
+    bool                                                                        m_UseHitObject          = false;
+    bool                                                                        m_UseInlineVisibility   = false;
+    bool                                                                        m_UseEffects            = false;
+    bool                                                                        m_HybridDenoisingLayers = false;
     RTXPTRayTracingPassStats                                                    m_Stats;
 };
 

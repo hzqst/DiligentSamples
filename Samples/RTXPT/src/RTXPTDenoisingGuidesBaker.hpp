@@ -79,7 +79,8 @@ public:
                     IEngineFactory*    pEngineFactory,
                     IRenderStateCache* pStateCache,
                     IBuffer*           pFrameConstants,
-                    bool               ComputeSupported);
+                    bool               ComputeSupported,
+                    bool               HybridDenoisingLayers = false);
 
     bool Bake(IDeviceContext*              pContext,
               const RTXPTRenderTargets&    RenderTargets,
@@ -111,6 +112,7 @@ private:
     RefCntAutoPtr<IBuffer>                                    m_FrameConstants;
     RefCntAutoPtr<IBuffer>                                    m_Constants;
     RTXPTDenoisingGuidesBakerStats                            m_Stats;
+    bool                                                      m_HybridDenoisingLayers = false;
 };
 
 } // namespace Diligent

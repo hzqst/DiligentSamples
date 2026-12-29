@@ -98,6 +98,7 @@ RTXPTErrorCode RTXPTRealtimePipeline::Initialize(const RTXPTRealtimePipelineCrea
     Targets.Dimensions                       = {Width, Height, DisplayWidth, DisplayHeight, bUpscaled};
     Targets.CreateRealtimeResources          = true;
     Targets.CreateRayReconstructionResources = bReconstruction;
+    Targets.HybridDenoisingLayers            = CreateInfo.HybridDenoisingLayers;
     if (!m_Targets.Resize(Device, Targets))
         return RTXPTErrorCode::FrameTargetsFailed;
     //The full-rate shader still declares the compaction list; with a 1x1 pattern it never reads entries.
@@ -135,8 +136,8 @@ RTXPTErrorCode RTXPTRealtimePipeline::Initialize(const RTXPTRealtimePipelineCrea
                                                                                RTXPTPostProcessPassSet::RealtimeNativeReblur;
     const auto PassSet = bReconstruction ? RTXPTPostProcessPassSet::RealtimeRR :
                                            (bNative ? NativePassSet : RTXPTPostProcessPassSet::RealtimeRaw);
-    if (!m_Guides.Initialize(Device, Factory, Cache, m_Constants, true) ||
-        !m_Merge.Initialize(Device, Factory, Cache, m_Constants, true, PassSet) ||
+    if (!m_Guides.Initialize(Device, Factory, Cache, m_Constants, true, CreateInfo.HybridDenoisingLayers) ||
+        !m_Merge.Initialize(Device, Factory, Cache, m_Constants, true, PassSet, CreateInfo.HybridDenoisingLayers) ||
         !m_PostProcess.Initialize(Device, Cache, CreateInfo.PSOCache, DisplayWidth, DisplayHeight, m_DisplayFormat))
         return RTXPTErrorCode::PostProcessSetupFailed;
     if (m_SuperResolution && CreateInfo.TemporalSuperResolution &&
