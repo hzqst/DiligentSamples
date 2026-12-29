@@ -32,9 +32,11 @@ struct LocalShadowConstants
     // Of the ambient occlusion alone: which of the successive random numbers of a pixel turn its ray, and its length.
     uint   occlusionFrame;
     float  occlusionRadius;
+    // Of the reflections alone: the roughness of the roughest surfaces with rays, and the unit direction to the sun, zero without one.
+    float  reflectionMaxRoughness;
     uint   padding0;
     uint   padding1;
-    uint   padding2;
+    float4 toSun;
 };
 ConstantBuffer<LocalShadowConstants> g_LocalShadow;
 

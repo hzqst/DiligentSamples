@@ -117,6 +117,58 @@ struct RTXPTAmbientOcclusionAttribs
     Uint32                Frame        = 0;
 };
 
+//What a mirrored ray met, a texel of an RGBA32_UINT image. The host lights it:
+// - x: the distance (m) from the surface of the pixel as a 32-bit float, 0 for a pixel without ray (None) and infinity for a ray that
+//   met nothing (Miss). Its sign bit (SunHidden) tells that the sun does not shine on what it met;
+// - y: the unit normal of what it met, interpolated from the vertices, on the side of the ray, octahedral, two unorms of
+//   NormalBits from the low bits on, then its roughness, a unorm of 8 bits;
+// - z: the square roots of its linear base color, then its metalness, unorms of 8 bits from the low bits on;
+// - w: its emission in the units of the material, as a texel of an R11G11B10_FLOAT image.
+//Keep in sync with shaders/PathTracer/LocalReflections.csh and the shaders of the host.
+struct RTXPTReflectionHit
+{
+    static constexpr TEXTURE_FORMAT Format         = TEX_FORMAT_RGBA32_UINT;
+    static constexpr Uint32         None           = 0;
+    static constexpr Uint32         Miss           = 0x7F800000;
+    static constexpr Uint32         SunHidden      = 0x80000000;
+    static constexpr Uint32         NormalBits     = 12;
+    static constexpr Uint32         RoughnessShift = 24;
+};
+
+//The rays that find what the smooth surfaces of a view reflect, one in the mirrored direction for each:
+// - pReflectorSRV: the unit normal of the surface as its material turns it (xyz), and its roughness (w), negative for one without
+//   ray. Surfaces rougher than MaxRoughness have none either;
+// - pHitUAV: receives the RTXPTReflectionHit of each pixel;
+// - ToSun: the unit direction to the sun, zero without one.
+//The rays pass what the shadow rays pass: blended and transmissive surfaces. The normal maps of what they meet are not read.
+struct RTXPTReflectionAttribs
+{
+    RTXPTShadowedSurfaces Surfaces;
+    ITextureView*         pReflectorSRV = nullptr;
+    ITextureView*         pHitUAV       = nullptr;
+    float                 MaxRoughness  = 0;
+    float3                ToSun;
+};
+
+//The rays from what the mirrored rays of RTXPTReflectionAttribs met to a point on a light each, which the host drew at random:
+// - pReflectorSRV and pHitSRV: those of RTXPTReflectionAttribs, for the same Surfaces;
+// - pRaySRV: an RG32_UINT texel for each pixel: the direction to the point, octahedral, two 16-bit unorms from the low bits on, and
+//   its distance (m) as a 32-bit float, 0 for a pixel without a light;
+// - pLightSRV: the light of the point (rgb), in any unit;
+// - pLitUAV: receives, as an RGBA16_FLOAT, that light if it arrives, otherwise black (rgb), and the distance (a), 0 without a light.
+struct RTXPTReflectionShadowAttribs
+{
+    static constexpr TEXTURE_FORMAT RayFormat   = TEX_FORMAT_RG32_UINT;
+    static constexpr TEXTURE_FORMAT LightFormat = TEX_FORMAT_RGBA16_FLOAT;
+
+    RTXPTShadowedSurfaces Surfaces;
+    ITextureView*         pReflectorSRV = nullptr;
+    ITextureView*         pHitSRV       = nullptr;
+    ITextureView*         pRaySRV       = nullptr;
+    ITextureView*         pLightSRV     = nullptr;
+    ITextureView*         pLitUAV       = nullptr;
+};
+
 //Traces the shadows of a host's lights on the surfaces of a view it rasterized, with inline rays from a compute shader
 //(IsRTXPTEffectsSupported tells whether a device has them). Blended materials and those excluded from NEE cast none; masked
 //ones cast where their texture is opaque. Each pipeline is compiled when it is first traced, for the sizes of the scene's
@@ -124,12 +176,16 @@ struct RTXPTAmbientOcclusionAttribs
 // - TracePoints: the hard shadows of point lights, one ray per slot to the center of its light. They have no noise.
 // - TraceAreas: the soft shadows of area lights, one ray per sample. They are as noisy as few samples are.
 // - TraceOcclusion: the ambient occlusion, one ray per surface. A pixel needs those of many frames or neighbors.
+// - TraceReflections: what smooth surfaces reflect, one ray per surface, and one from there to the sun. They have no noise.
+// - TraceReflectionShadows: the shadows on what these met, one ray to a light each. They are as noisy as the host draws the lights.
 class RTXPTLocalShadowPass
 {
 public:
     RTXPTErrorCode TracePoints(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTLocalShadowAttribs& Attribs);
     RTXPTErrorCode TraceAreas(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAreaShadowAttribs& Attribs);
     RTXPTErrorCode TraceOcclusion(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTAmbientOcclusionAttribs& Attribs);
+    RTXPTErrorCode TraceReflections(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTReflectionAttribs& Attribs);
+    RTXPTErrorCode TraceReflectionShadows(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTReflectionShadowAttribs& Attribs);
 
 private:
     //A shader, with the names of the resources of a view it has besides the surfaces.
@@ -141,11 +197,13 @@ private:
         std::vector<const char*> ViewResourceNames;
     };
 
-    //What the shaders of the ambient occlusion take besides.
-    struct OcclusionRays
+    //What the shaders of the ambient occlusion and of the reflections take besides.
+    struct RayParameters
     {
-        float  Radius = 0;
-        Uint32 Frame  = 0;
+        float  OcclusionRadius        = 0;
+        Uint32 OcclusionFrame         = 0;
+        float  ReflectionMaxRoughness = 0;
+        float3 ToSun;
     };
 
     struct Pipeline
@@ -163,7 +221,7 @@ private:
     //The resources of a view in the order of ShaderInfo::ViewResourceNames.
     using ViewResources = std::vector<IDeviceObject*>;
 
-    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, const OcclusionRays& Rays, Pipeline& Pass);
+    RTXPTErrorCode Trace(IRenderDevice* Device, IDeviceContext* Context, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const RTXPTShadowedSurfaces& Surfaces, const ShaderInfo& Shader, const ViewResources& Resources, const RayParameters& Rays, Pipeline& Pass);
     bool           PreparePipeline(IRenderDevice* Device, IRenderStateCache* Cache, const RTXPTSceneFrame& Frame, const ShaderInfo& Shader, Pipeline& Pass);
     bool           BindScene(const RTXPTSceneFrame& Frame, Pipeline& Pass);
 
@@ -171,5 +229,7 @@ private:
     Pipeline               m_Points;
     Pipeline               m_Areas;
     Pipeline               m_Occlusion;
+    Pipeline               m_Reflections;
+    Pipeline               m_ReflectionShadows;
 };
 } // namespace Diligent

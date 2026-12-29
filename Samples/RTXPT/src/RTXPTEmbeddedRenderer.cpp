@@ -248,6 +248,22 @@ RTXPTErrorCode RTXPTEmbeddedScene::TraceAmbientOcclusion(IDeviceContext* Context
     return m_Impl->LocalShadows.TraceOcclusion(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
 }
 
+RTXPTErrorCode RTXPTEmbeddedScene::TraceReflections(IDeviceContext* Context, const RTXPTReflectionAttribs& Attribs)
+{
+    if (!m_Impl->Ready)
+        return RTXPTErrorCode::NotInitialized;
+    RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
+    return m_Impl->LocalShadows.TraceReflections(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
+}
+
+RTXPTErrorCode RTXPTEmbeddedScene::TraceReflectionShadows(IDeviceContext* Context, const RTXPTReflectionShadowAttribs& Attribs)
+{
+    if (!m_Impl->Ready)
+        return RTXPTErrorCode::NotInitialized;
+    RTXPTShaderSourceScope ShaderScope{m_Impl->Shaders};
+    return m_Impl->LocalShadows.TraceReflectionShadows(m_Impl->Device, Context, m_Impl->Cache, m_Impl->Frames.GetFrame(), Attribs);
+}
+
 RTXPTSceneRuntime& RTXPTEmbeddedScene::GetRuntime() { return m_Impl->Runtime; }
 
 const RTXPTImportedScene& RTXPTEmbeddedScene::GetImportedScene() const { return m_Impl->Imported; }
