@@ -77,6 +77,8 @@ set(INCLUDE
     src/RTXPTCoverageAlphaPass.hpp
     src/RTXPTLocalShadowPass.hpp
     src/RTXPTAmbientOcclusionDenoiser.hpp
+    src/RTXPTNrdComputePass.hpp
+    src/RTXPTReflectionDenoiser.hpp
     src/RTXPTBlitPass.hpp
     src/RTXPTPipelineStateCache.hpp
     RTXPT_FORK_MAPPING.md
@@ -98,6 +100,10 @@ set(SHADERS
     shaders/PathTracer/SubSampling.h
     shaders/PathTracer/SubSamplingCompaction.hlsl
     shaders/PathTracer/LocalAmbientOcclusion.csh
+    shaders/PathTracer/LocalReflections.csh
+    shaders/PathTracer/LocalReflectionShadows.csh
+    shaders/PathTracer/LocalReflectionCommon.hlsli
+    shaders/PathTracer/LocalReflectionHit.hlsli
     shaders/PathTracer/LocalAreaShadows.csh
     shaders/PathTracer/LocalLightShadows.csh
     shaders/PathTracer/LocalShadowCommon.hlsli
@@ -163,6 +169,8 @@ set(SHADERS
     shaders/PostProcessing/RTXPTSuperResolutionInputs.csh
     shaders/PostProcessing/RTXPTDenoiserNRD.hlsli
     shaders/PostProcessing/RTXPTOcclusionDenoiserInputs.csh
+    shaders/PostProcessing/RTXPTReflectionDenoiserInputs.csh
+    shaders/PostProcessing/RTXPTReflectionDenoiserOutput.csh
     shaders/PostProcessing/RTXPTAutoExposureShared.h
     shaders/PostProcessing/RTXPTAutoExposure.csh
     shaders/PostProcessing/RTXPTBloomShared.h

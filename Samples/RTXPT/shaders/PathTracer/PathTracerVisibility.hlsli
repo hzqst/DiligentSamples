@@ -99,14 +99,10 @@ namespace Bridge
         return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true);
     }
 
-    // The candidate filter of traceHardShadowRay: the visibility rays', but the same for every sample,
-    // so that the shadows have no noise. Blended materials and instances that are not opaque, whose coverage the others
-    // take at random, cast none; surfaces that fade in near the camera cast theirs whole.
-    bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    // Whether a ray in the direction objectRay meets subInstance, of material, where it is opaque.
+    bool isOpaqueAt(SubInstanceData subInstance, MaterialPTData material, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
-        const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
-        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
-        if ((material.flags & (kMaterialFlagExcludeFromNEE | kMaterialFlagAlphaBlend)) != 0u || subInstance.opacity < 1.0)
+        if ((material.flags & kMaterialFlagAlphaBlend) != 0u || subInstance.opacity < 1.0)
             return false;
 
         GeometryVertexData v0, v1, v2;
@@ -115,6 +111,32 @@ namespace Bridge
             return false;
 
         return getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) >= 1.0;
+    }
+
+    // The candidate filter of traceHardShadowRay: the visibility rays', but the same for every sample,
+    // so that the shadows have no noise. Blended materials and instances that are not opaque, whose coverage the others
+    // take at random, cast none; surfaces that fade in near the camera cast theirs whole.
+    bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
+        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
+        if ((material.flags & kMaterialFlagExcludeFromNEE) != 0u)
+            return false;
+
+        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay);
+    }
+
+    // The candidate filter of the rays of reflections without noise: that of acceptOpaqueOccluder, but with the materials that
+    // are excluded from NEE for shadowing no light, as lamps around a point light. Liquids, excluded as well, transmit.
+    bool acceptReflectedSurface(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    {
+        const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
+        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
+        const uint            liquidFlags = kMaterialFlagExcludeFromNEE | kMaterialFlagHasTransmission;
+        if ((material.flags & liquidFlags) == liquidFlags)
+            return false;
+
+        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay);
     }
 
     // Whether no occluder is on ray, by the hard shadows without noise of acceptOpaqueOccluder. With ignoreFaded, surfaces

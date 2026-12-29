@@ -8,7 +8,7 @@
 #define NRD_HEADER_ONLY
 #include "NRD.hlsli"
 
-// Keep in sync with kInputGroupSize in RTXPTAmbientOcclusionDenoiser.cpp.
+// Keep in sync with RTXPTNrdComputePass::kGroupSize.
 #define OCCLUSION_INPUT_GROUP_SIZE 8
 
 // The flag in w of the normal of a surface that took no rays. Keep in sync with

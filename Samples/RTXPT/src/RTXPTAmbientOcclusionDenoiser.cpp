@@ -28,16 +28,6 @@
 
 #include "RTXPTNrdConfig.hpp"
 
-#if RTXPT_HAS_NRD
-#    include "GraphicsTypesX.hpp"
-#    include "RenderStateCache.h"
-#    include "Shader.h"
-#    include "ShaderMacroHelper.hpp"
-
-#    include "RTXPTRenderTargets.hpp"
-#    include "RTXPTShaderSource.hpp"
-#endif
-
 namespace Diligent
 {
 
@@ -48,8 +38,6 @@ bool RTXPTAmbientOcclusionDenoiser::Fail(const char* Reason)
 }
 
 #if !RTXPT_HAS_NRD
-
-RTXPTAmbientOcclusionDenoiser::~RTXPTAmbientOcclusionDenoiser() = default;
 
 bool RTXPTAmbientOcclusionDenoiser::Initialize(IRenderDevice*, IRenderStateCache*, Uint32, Uint32)
 {
@@ -80,9 +68,6 @@ bool RTXPTAmbientOcclusionDenoiser::Denoise(IDeviceContext*, const RTXPTOcclusio
 
 namespace
 {
-
-// The threads of a group in RTXPTOcclusionDenoiserInputs.csh, in each direction.
-constexpr Uint32 kInputGroupSize = 8;
 
 // The share of the view depth that NRD adds to the length of the rays to normalize distances. It has to be more than 0.
 constexpr float kDepthShare = 1e-6f;
@@ -138,7 +123,11 @@ bool RTXPTAmbientOcclusionDenoiser::Initialize(IRenderDevice* pDevice, IRenderSt
     if (!m_Instance.Initialize(pDevice, InstanceCI))
         return Fail(m_Instance.GetFailureReason().c_str());
 
-    return CreateInputTextures(pDevice) && CreateInputPipeline(pDevice, pStateCache);
+    if (!CreateInputTextures(pDevice))
+        return false;
+
+    const bool Created = m_InputPass.Initialize(pDevice, pStateCache, "RTXPT occlusion denoiser inputs", "PostProcessing/RTXPTOcclusionDenoiserInputs.csh");
+    return Created ? true : Fail("Failed to create the input pass of the occlusion denoiser");
 }
 
 bool RTXPTAmbientOcclusionDenoiser::CreateInputTextures(IRenderDevice* pDevice)
@@ -162,58 +151,6 @@ bool RTXPTAmbientOcclusionDenoiser::CreateInputTextures(IRenderDevice* pDevice)
     return Created ? true : Fail("Failed to create the inputs of the occlusion denoiser");
 }
 
-bool RTXPTAmbientOcclusionDenoiser::CreateInputPipeline(IRenderDevice* pDevice, IRenderStateCache* pStateCache)
-{
-    std::string SearchDirs = "shaders;shaders/PostProcessing";
-    RTXPTAppendNrdShaderSearchDirs(SearchDirs);
-    RefCntAutoPtr<IShaderSourceInputStreamFactory> Source;
-    CreateRTXPTShaderSourceFactory(pDevice->GetEngineFactory(), SearchDirs.c_str(), &Source);
-    if (!Source)
-        return Fail("Failed to create the shader source factory of the occlusion denoiser");
-
-    ShaderMacroHelper Macros;
-    Macros.Add("NRD_NORMAL_ENCODING", kRTXPTNrdNormalEncoding);
-    Macros.Add("NRD_ROUGHNESS_ENCODING", kRTXPTNrdRoughnessEncoding);
-
-    ShaderCreateInfo ShaderCI;
-    ShaderCI.Desc.Name                       = "RTXPT occlusion denoiser inputs";
-    ShaderCI.Desc.ShaderType                 = SHADER_TYPE_COMPUTE;
-    ShaderCI.Desc.UseCombinedTextureSamplers = false;
-    ShaderCI.SourceLanguage                  = SHADER_SOURCE_LANGUAGE_HLSL;
-    ShaderCI.ShaderCompiler                  = SHADER_COMPILER_DXC;
-    ShaderCI.CompileFlags                    = SHADER_COMPILE_FLAG_PACK_MATRIX_ROW_MAJOR | SHADER_COMPILE_FLAG_ASYNCHRONOUS;
-    ShaderCI.ShaderOptimizationLevel         = SHADER_OPTIMIZATION_LEVEL_3;
-    ShaderCI.FilePath                        = "PostProcessing/RTXPTOcclusionDenoiserInputs.csh";
-    ShaderCI.EntryPoint                      = "main";
-    ShaderCI.pShaderSourceStreamFactory      = Source;
-    ShaderCI.Macros                          = Macros;
-
-    RefCntAutoPtr<IShader> CS;
-    pStateCache->CreateShader(ShaderCI, &CS);
-    if (!CS)
-        return Fail("Failed to create the input shader of the occlusion denoiser");
-
-    PipelineResourceLayoutDescX ResourceLayout;
-    ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
-
-    ComputePipelineStateCreateInfo PSOCreateInfo;
-    PSOCreateInfo.PSODesc.Name           = ShaderCI.Desc.Name;
-    PSOCreateInfo.PSODesc.PipelineType   = PIPELINE_TYPE_COMPUTE;
-    PSOCreateInfo.PSODesc.ResourceLayout = ResourceLayout;
-    PSOCreateInfo.pCS                    = CS;
-    PSOCreateInfo.Flags                  = PSO_CREATE_FLAG_ASYNCHRONOUS;
-    pStateCache->CreateComputePipelineState(PSOCreateInfo, &m_InputPSO);
-
-    return m_InputPSO ? true : Fail("Failed to create the input pass of the occlusion denoiser");
-}
-
-RTXPTAmbientOcclusionDenoiser::~RTXPTAmbientOcclusionDenoiser()
-{
-    // The state cache may be written once the denoiser is gone, which takes finished shaders.
-    if (m_InputPSO && !m_InputSRB)
-        m_InputPSO->GetStatus(true);
-}
-
 bool RTXPTAmbientOcclusionDenoiser::UpdateReady()
 {
     if (HasFailed())
@@ -223,59 +160,35 @@ bool RTXPTAmbientOcclusionDenoiser::UpdateReady()
     if (m_Instance.HasFailed())
         return Fail(m_Instance.GetFailureReason().c_str());
 
-    if (!m_InputSRB)
-    {
-        const PIPELINE_STATE_STATUS Status = m_InputPSO->GetStatus();
-        if (Status == PIPELINE_STATE_STATUS_COMPILING)
-            return false;
-        if (Status == PIPELINE_STATE_STATUS_READY)
-            m_InputPSO->CreateShaderResourceBinding(&m_InputSRB, true);
-        if (!m_InputSRB)
-        {
-            m_InputPSO.Release();
-            return Fail("Failed to compile the input pass of the occlusion denoiser");
-        }
-    }
+    m_InputPass.Update();
+    if (m_InputPass.HasFailed())
+        return Fail("Failed to compile the input pass of the occlusion denoiser");
 
-    return m_Instance.IsReady();
+    return m_InputPass.IsReady() && m_Instance.IsReady();
 }
 
 bool RTXPTAmbientOcclusionDenoiser::HasFailed() const
 {
-    return !m_InputPSO || m_Instance.HasFailed();
+    return m_InputPass.HasFailed() || m_Instance.HasFailed();
 }
 
 bool RTXPTAmbientOcclusionDenoiser::IsCompiling() const
 {
-    const bool InputsCompile = m_InputPSO && !m_InputSRB && m_InputPSO->GetStatus() == PIPELINE_STATE_STATUS_COMPILING;
-    return InputsCompile || m_Instance.IsCompiling();
+    return m_InputPass.IsCompiling() || m_Instance.IsCompiling();
 }
 
 bool RTXPTAmbientOcclusionDenoiser::PrepareInputs(IDeviceContext* pContext, const RTXPTOcclusionDenoiserAttribs& Attribs)
 {
-    const auto Set = [&](const char* Name, IDeviceObject* pObject) {
-        IShaderResourceVariable* pVariable = m_InputSRB->GetVariableByName(SHADER_TYPE_COMPUTE, Name);
-        if (pVariable == nullptr || pObject == nullptr)
-            return false;
-        pVariable->Set(pObject);
-        return true;
-    };
-
-    const bool Bound =
-        Set("t_Depth", Attribs.pDepthSRV) &&
-        Set("t_Normal", Attribs.pNormalSRV) &&
-        Set("t_Motion", Attribs.pMotionSRV) &&
-        Set("u_ViewZ", m_ViewZ->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)) &&
-        Set("u_NormalRoughness", m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)) &&
-        Set("u_MotionVectors", m_MotionVectors->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
-    if (!Bound)
-        return Fail("Failed to bind the input pass of the occlusion denoiser");
-
-    pContext->SetPipelineState(m_InputPSO);
-    pContext->CommitShaderResources(m_InputSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    pContext->DispatchCompute(DispatchComputeAttribs{(m_Width + kInputGroupSize - 1) / kInputGroupSize,
-                                                     (m_Height + kInputGroupSize - 1) / kInputGroupSize, 1});
-    return true;
+    const bool Prepared = m_InputPass.Run(
+        pContext,
+        {{"t_Depth", Attribs.pDepthSRV},
+         {"t_Normal", Attribs.pNormalSRV},
+         {"t_Motion", Attribs.pMotionSRV},
+         {"u_ViewZ", m_ViewZ->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)},
+         {"u_NormalRoughness", m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)},
+         {"u_MotionVectors", m_MotionVectors->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS)}},
+        m_Width, m_Height);
+    return Prepared ? true : Fail("Failed to bind the input pass of the occlusion denoiser");
 }
 
 void RTXPTAmbientOcclusionDenoiser::PopulateCommonSettings(const RTXPTOcclusionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const
@@ -303,7 +216,7 @@ void RTXPTAmbientOcclusionDenoiser::PopulateCommonSettings(const RTXPTOcclusionD
 
 bool RTXPTAmbientOcclusionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTOcclusionDenoiserAttribs& Attribs)
 {
-    if (pContext == nullptr || !m_InputSRB || !m_Instance.IsReady())
+    if (pContext == nullptr || !m_InputPass.IsReady() || !m_Instance.IsReady())
         return Fail("The occlusion denoiser is not ready");
     if (!PrepareInputs(pContext, Attribs))
         return false;
