@@ -28,12 +28,11 @@
 
 #include "BasicMath.hpp"
 #include "DeviceContext.h"
-#include "PipelineState.h"
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
-#include "ShaderResourceBinding.h"
 #include "Texture.h"
 
+#include "RTXPTNrdInputPass.hpp"
 #include "RTXPTNrdInstance.hpp"
 
 #include <string>
@@ -78,8 +77,6 @@ struct RTXPTOcclusionDenoiserAttribs
 class RTXPTAmbientOcclusionDenoiser
 {
 public:
-    ~RTXPTAmbientOcclusionDenoiser();
-
     // False with a failure reason without NRD (RTXPTIsNrdAvailable), or when a resource cannot be created. The shaders come
     // from the shader source in scope (RTXPTShaderSourceScope).
     bool Initialize(IRenderDevice* pDevice, IRenderStateCache* pStateCache, Uint32 Width, Uint32 Height);
@@ -100,21 +97,18 @@ private:
     bool Fail(const char* Reason);
 
 #if RTXPT_HAS_NRD
-    bool CreateInputPipeline(IRenderDevice* pDevice, IRenderStateCache* pStateCache);
     bool CreateInputTextures(IRenderDevice* pDevice);
     bool PrepareInputs(IDeviceContext* pContext, const RTXPTOcclusionDenoiserAttribs& Attribs);
     void PopulateCommonSettings(const RTXPTOcclusionDenoiserAttribs& Attribs, nrd::CommonSettings& Settings) const;
 
     static constexpr nrd::Identifier kIdentifier = 0;
 
-    RTXPTNrdInstance m_Instance;
+    RTXPTNrdInstance  m_Instance;
+    RTXPTNrdInputPass m_InputPass;
 
-    // Writes the surfaces of a frame as NRD takes them.
-    RefCntAutoPtr<IPipelineState>         m_InputPSO;
-    RefCntAutoPtr<IShaderResourceBinding> m_InputSRB;
-    RefCntAutoPtr<ITexture>               m_ViewZ;
-    RefCntAutoPtr<ITexture>               m_NormalRoughness;
-    RefCntAutoPtr<ITexture>               m_MotionVectors;
+    RefCntAutoPtr<ITexture> m_ViewZ;
+    RefCntAutoPtr<ITexture> m_NormalRoughness;
+    RefCntAutoPtr<ITexture> m_MotionVectors;
 
     Uint32 m_Width      = 0;
     Uint32 m_Height     = 0;
