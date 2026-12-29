@@ -230,6 +230,7 @@ bool RTXPTReflectionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTRefle
         pContext,
         {{"g_PixelRays", m_PixelRays},
          {"t_Depth", Attribs.pDepthSRV},
+         {"t_Normal", Attribs.pNormalSRV},
          {"t_Reflector", Attribs.pReflectorSRV},
          {"t_Hits", Attribs.pHitSRV},
          {"t_Light", Attribs.pLightSRV},

@@ -54,11 +54,12 @@ uint PackReflectionColor(float3 color, float metallic)
         (PackReflectionUnorm(root.b, REFLECTION_HIT_UNORM8_MAX) << 16) | (PackReflectionUnorm(metallic, REFLECTION_HIT_UNORM8_MAX) << 24);
 }
 
-// As the texels of an R11G11B10_FLOAT image: the bits of 16-bit floats without their sign and lowest mantissa bits.
+// As the texels of an R11G11B10_FLOAT image: the bits of 16-bit floats without their sign and lowest mantissa bits. Lamps in
+// physical units are brighter than those hold, hence the scale.
 uint PackReflectionEmission(float3 emission)
 {
     // The largest value that 10 bits hold.
-    const uint3 bits = f32tof16(clamp(emission, 0.0, 64512.0));
+    const uint3 bits = f32tof16(clamp(emission * REFLECTION_HIT_EMISSION_SCALE, 0.0, 64512.0));
 
     return (bits.r >> 4) | ((bits.g >> 4) << 11) | ((bits.b >> 5) << 22);
 }

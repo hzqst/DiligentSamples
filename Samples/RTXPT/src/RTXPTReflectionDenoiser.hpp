@@ -49,6 +49,7 @@ struct RTXPTReflectionDenoiserAttribs
 {
     // The surfaces of the frame and what their mirrored rays met, as RTXPTReflectionAttribs has them.
     ITextureView*  pDepthSRV     = nullptr;
+    ITextureView*  pNormalSRV    = nullptr;
     ITextureView*  pReflectorSRV = nullptr;
     ITextureView*  pHitSRV       = nullptr;
     RTXPTPixelRays PixelRays;

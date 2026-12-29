@@ -123,7 +123,7 @@ struct RTXPTAmbientOcclusionAttribs
 // - y: the unit normal of what it met, interpolated from the vertices, on the side of the ray, octahedral, two unorms of
 //   NormalBits from the low bits on, then its roughness, a unorm of 8 bits;
 // - z: the square roots of its linear base color, then its metalness, unorms of 8 bits from the low bits on;
-// - w: its emission in the units of the material, as a texel of an R11G11B10_FLOAT image.
+// - w: its emission in the units of the material times EmissionScale, as a texel of an R11G11B10_FLOAT image.
 //Keep in sync with shaders/PathTracer/LocalReflectionHit.hlsli, which LocalReflections.csh packs by, and the shaders of the host.
 struct RTXPTReflectionHit
 {
@@ -133,6 +133,7 @@ struct RTXPTReflectionHit
     static constexpr Uint32         SunHidden      = 0x80000000;
     static constexpr Uint32         NormalBits     = 12;
     static constexpr Uint32         RoughnessShift = 24;
+    static constexpr float          EmissionScale  = 1.0f / 64.0f;
 };
 
 //The rays that find what the smooth surfaces of a view reflect, one in the mirrored direction for each:
