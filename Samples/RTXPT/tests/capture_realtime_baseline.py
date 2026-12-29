@@ -46,6 +46,7 @@ def run_sample(args, label, denoiser, start, count, sequence):
         "--show_ui", "false", "--break_on_error", "false",
         "--width", str(args.width), "--height", str(args.height),
         "--asyncPrefix", "false", "--async_queue", "false", "--sharc", "false",
+        "--hybrid_layers", args.hybrid_layers,
         "--spp", "1", "--subsampling", "0", "--aa", "off", "--nee_type", str(args.nee_type),
         "--nrd", "true" if denoiser and args.preset == "sample" else "false",
         "--hdr_capture_path", capture_path,
@@ -113,6 +114,8 @@ def main():
     parser.add_argument("--width", type=int, default=320)
     parser.add_argument("--height", type=int, default=240)
     parser.add_argument("--nee-type", type=int, choices=(0, 1), default=1)
+    parser.add_argument("--hybrid-layers", choices=("true", "false"), default="true",
+                        help="Use the hybrid 320-byte layer layout. Select false for the legacy control.")
     parser.add_argument("--denoiser", choices=("relax", "reblur"), default="relax")
     parser.add_argument("--preset", choices=("sample", "native"), default="sample",
                         help="Denoise with the Sample's NRD path or the --realtime_native preset.")
@@ -147,6 +150,7 @@ def main():
             "asset_hashes": asset_hashes(args.sample_dir, scene_path),
             "runtime_dlls": {p.name: sha256(p) for p in args.exe.parent.glob("*.dll")},
             "settings": {"width": args.width, "height": args.height, "nee_type": args.nee_type,
+                         "hybrid_layers": args.hybrid_layers == "true",
                          "warmup": args.warmup, "mean_frames": args.mean_frames, "frames": args.frames,
                          "repeats": args.repeats, "tail_fraction": args.tail_fraction},
         })

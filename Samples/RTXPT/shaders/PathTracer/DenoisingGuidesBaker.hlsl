@@ -34,7 +34,7 @@ VK_IMAGE_FORMAT("rg16f") RWTexture2D<float2> u_RRSpecMotionVectors;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_OutputColor;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_StableRadiance;
 VK_IMAGE_FORMAT("r32ui") RWTexture2DArray<uint> u_DenoisingLayersHeader;
-RWStructuredBuffer<DenoisingLayer> u_DenoisingLayersBuffer;
+RWStructuredBuffer<DenoisingLayerElement> u_DenoisingLayersBuffer;
 #include "DenoisingGuidesRR.hlsli"
 [numthreads(DGB_2D_THREADGROUP_SIZE, DGB_2D_THREADGROUP_SIZE, 1)]
 void PrepareDLSSRRGuides(uint2 pixelPos : SV_DispatchThreadID)
@@ -53,7 +53,7 @@ VK_IMAGE_FORMAT("r32f") RWTexture2D<float>        u_SpecularHitT;
 VK_IMAGE_FORMAT("r32f") RWTexture2D<float>        u_ScratchFloat1;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>    u_StableRadiance;
 VK_IMAGE_FORMAT("r32ui") RWTexture2DArray<uint>   u_DenoisingLayersHeader;
-RWStructuredBuffer<DenoisingLayer>                   u_DenoisingLayersBuffer;
+RWStructuredBuffer<DenoisingLayerElement>            u_DenoisingLayersBuffer;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>    u_DenoiserAvgLayerRadianceHalfRes;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>    u_DebugOutput;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>    u_SpecularMotion;
@@ -277,7 +277,7 @@ void DebugViz(uint2 DispatchThreadID : SV_DispatchThreadID)
         if (Layer < g_Const.ptConsts.GetActiveDenoisingLayerCount() &&
             Layers.GetBranchID(SourcePixel, Layer) != cDenoisingLayerInvalidBranchID)
         {
-            DenoisingHitDistance Distance = Layers.LoadDenoisingLayer(SourcePixel, Layer).HitDistance;
+            DenoisingHitDistance Distance = Layers.LoadHitDistance(Layers.PixelToAddress(SourcePixel, Layer));
             if (DebugView == RTXPT_DENOISING_GUIDE_DEBUG_LAYER_DISTANCE_VALIDITY)
             {
                 const uint MissFlags = kDenoisingHitDistanceDiffuseMiss | kDenoisingHitDistanceSpecularMiss;

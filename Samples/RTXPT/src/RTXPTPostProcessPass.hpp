@@ -115,7 +115,7 @@ class RTXPTPostProcessPass
 {
 public:
     void Reset();
-    bool Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet = RTXPTPostProcessPassSet::All);
+    bool Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet = RTXPTPostProcessPassSet::All, bool HybridDenoisingLayers = false);
     bool RunDenoisingLayersDebugViz(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
     bool RunDenoiserPrepare(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
     bool RunDenoiserFinalMerge(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
@@ -147,6 +147,7 @@ private:
     RefCntAutoPtr<IRenderDevice>                                                   m_Device;
     RefCntAutoPtr<ITexture>                                                        m_HistoryConfidenceCoverage;
     RTXPTPostProcessPassStats                                                      m_Stats;
+    bool                                                                           m_HybridDenoisingLayers = false;
 };
 
 } // namespace Diligent

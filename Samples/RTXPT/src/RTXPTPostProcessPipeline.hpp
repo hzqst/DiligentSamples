@@ -77,6 +77,7 @@ struct RTXPTPostProcessPipelineCreateInfo
     TEXTURE_FORMAT ToneMappingRTVFormat = TEX_FORMAT_UNKNOWN;
     IBuffer*       pFrameConstants      = nullptr;
     bool           ComputeSupported     = false;
+    bool           HybridDenoisingLayers = false;
 };
 
 class RTXPTPostProcessPipeline

@@ -123,6 +123,7 @@ struct RTXPTRayTracingPassCreateInfo
     // Compiles the effects the camera rays see (RTXPTSceneEffectDesc) into the Reference and BuildDenoisingLayers
     // variants, on a device with inline ray tracing (IsRTXPTEffectsSupported); Bind then requires their TLAS and records.
     bool EnableEffects = false;
+    bool HybridDenoisingLayers = false;
 };
 
 // The scene, lighting and environment resources of the pass. Changing any object creates new resource bindings, so
@@ -260,6 +261,7 @@ private:
     bool                                                                        m_UseHitObject        = false;
     bool                                                                        m_UseInlineVisibility = false;
     bool                                                                        m_UseEffects          = false;
+    bool                                                                        m_HybridDenoisingLayers = false;
     RTXPTRayTracingPassStats                                                    m_Stats;
 };
 

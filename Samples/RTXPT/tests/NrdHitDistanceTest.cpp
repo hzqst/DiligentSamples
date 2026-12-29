@@ -73,6 +73,7 @@ try
     RunNrdHistoryConfidenceTest(Device, Context, Source);
     const char*      Code = R"(
 #define RTXPT_HAS_NRD_HEADERS 1
+#define RTXPT_HYBRID_DENOISING_LAYERS 1
 #define NRD_NORMAL_ENCODING 2
 #define NRD_ROUGHNESS_ENCODING 1
 #include "PathTracer/DenoisingLayers.hlsli"
@@ -134,6 +135,13 @@ RWStructuredBuffer<float4> u_Result;
         RTXPTDenoiserRelaxPackRadianceHitDist(0.0.xxx, b.HitDistance.SpecularDistance).w,
         RTXPTDenoiserReblurGetNormHitDist(b.HitDistance.SpecularDistance, 1000000.0, 1.0),
         REBLUR_FrontEnd_GetNormHitDist(100000.0, 1000000.0, float3(3.0, 0.1, 20.0), 1.0));
+    // Check the second tile and the exclusive end of every plane against the CPU allocation.
+    const uint stride = RTXPTGenericTSComputePlaneStride(17, 9);
+    const uint tile = GenericTSPixelToAddress(uint2(8, 0), 0, RTXPTGenericTSComputeLineStride(17), stride);
+    u_Result[7] = float4(DenoisingLayerBlock(tile, stride, 0),
+                         DenoisingLayerBlock(stride - 1, stride, kBaseLayerBlocks - 1) + 1,
+                         DenoisingLayerBlock(2 * stride - 1, stride, kUpperLayerBlocks - 1) + 1,
+                         DenoisingLayerBlock(3 * stride - 1, stride, kUpperLayerBlocks - 1) + 1);
 })";
     ShaderCreateInfo S;
     S.Desc                       = {"NRD hit distance regression", SHADER_TYPE_COMPUTE, false};
@@ -155,7 +163,7 @@ RWStructuredBuffer<float4> u_Result;
     Device->CreateComputePipelineState(P, &PSO);
     Require(PSO != nullptr, "PSO");
     constexpr Uint32 LayerStride = sizeof(RTXPTDenoisingLayerData);
-    constexpr Uint32 ResultCount = 7;
+    constexpr Uint32 ResultCount = 8;
     auto             Buffer      = [&](Uint32 Stride, Uint32 Count) {
         BufferDesc D;
         D.Name              = "NRD regression buffer";
@@ -199,7 +207,17 @@ RWStructuredBuffer<float4> u_Result;
     Require(R[4][0] == 0 && R[4][1] > 0 && std::abs(R[4][1] - R[4][2]) < 1e-6f, "REBLUR preserves missing lobe and normalizes valid samples");
     Require(R[5][0] == 0 && R[5][1] == 0, "cancelled sample");
     Require(R[6][0] == 100000 && R[6][1] == 65504 && std::abs(R[6][2] - R[6][3]) < 1e-6f, "large geometry distances normalize before format clamping");
-    RunNrdPrepareInputsTest(Device, Context, Source);
+    constexpr Uint32 PaddedPixels = 24u * 16u;
+    Require(R[7][0] == 64 * 8 && R[7][1] == PaddedPixels * 8 && R[7][2] == PaddedPixels * 14, "hybrid tile and plane boundaries");
+    for (bool Hybrid : {false, true})
+    {
+        const auto Layout = ComputeRTXPTLayerBufferLayout(17, 9, Hybrid);
+        Require(Layout.ElementByteStride == (Hybrid ? 16u : 128u), "layer buffer element stride");
+        Require(Layout.ElementCount * Layout.ElementByteStride == PaddedPixels * (Hybrid ? 320u : 384u), "layer buffer padded size");
+        if (Hybrid)
+            Require(R[7][3] == static_cast<float>(Layout.ElementCount), "last hybrid record ends at the allocation boundary");
+        RunNrdPrepareInputsTest(Device, Context, Source, Hybrid);
+    }
     RunNrdRadianceScaleTest(Device, Context, Source);
     RunNrdSunShadowTest(Device, Context, Source);
     Require(Errors == 0, "GPU validation errors");

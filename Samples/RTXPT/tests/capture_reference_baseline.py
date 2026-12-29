@@ -39,7 +39,8 @@ def asset_hashes(sample_dir, scene_path):
 
     def visit(node):
         if isinstance(node, dict):
-            if "path" in node:
+            # The procedural sky is generated from the scene settings in RTXPTEnvMapBaker.
+            if "path" in node and node["path"] != "==PROCEDURAL_SKY==":
                 paths.add((assets / node["path"]).resolve(strict=True))
             for value in node.values():
                 visit(value)

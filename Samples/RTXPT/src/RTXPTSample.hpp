@@ -233,6 +233,7 @@ private:
     RTXPTGpuProfiler                        m_GpuProfiler;
     AsyncPrefix                             m_AsyncPrefix;
     std::vector<ImmediateContextCreateInfo> m_AsyncContextInfo;
+    bool                                    m_HybridDenoisingLayers = true;
     bool                                    m_EnableAsyncPrefix    = false;
     bool                                    m_CreateAsyncQueue     = false;
     bool                                    m_AsyncInputsPrepared  = false;

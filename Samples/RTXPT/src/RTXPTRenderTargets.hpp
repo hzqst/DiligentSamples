@@ -158,6 +158,29 @@ static_assert(offsetof(RTXPTDenoisingLayerData, PackedNoisyRadianceAndSpecAvg) =
 static_assert(offsetof(RTXPTDenoisingLayerData, FlagsAndVertexIndex) == 72, "RTXPTDenoisingLayerData FlagsAndVertexIndex offset must match DenoisingLayer");
 static_assert(offsetof(RTXPTDenoisingLayerData, PackedCounters) == 76, "RTXPTDenoisingLayerData PackedCounters offset must match DenoisingLayer");
 
+struct RTXPTLayerBufferLayout
+{
+    Uint64 ElementCount;
+    Uint32 ElementByteStride;
+};
+
+inline Uint32 RTXPTLayerElementStride(bool Hybrid)
+{
+    return Hybrid ? sizeof(uint4) : sizeof(RTXPTDenoisingLayerData);
+}
+
+inline RTXPTLayerBufferLayout ComputeRTXPTLayerBufferLayout(Uint32 Width, Uint32 Height, bool Hybrid)
+{
+    // DenoisingLayers.hlsli addresses one full base plane and two upper planes of six uint4s.
+    // Upper planes reuse the exploration payload for the final surface, including both distance blocks.
+    constexpr Uint32 BaseBytes   = sizeof(RTXPTDenoisingLayerData);
+    constexpr Uint32 UpperBytes  = offsetof(RTXPTDenoisingLayerData, HitDistance);
+    constexpr Uint32 HybridBytes = BaseBytes + (kRTXPTDenoisingLayerCount - 1) * UpperBytes;
+    static_assert(sizeof(uint4) == 16 && HybridBytes == 320, "Hybrid layer layout must match DenoisingLayers.hlsli");
+    const Uint32 ElementsPerPixel = Hybrid ? HybridBytes / sizeof(uint4) : kRTXPTDenoisingLayerCount;
+    return {ComputeRTXPTLayerPlaneStride(Width, Height) * ElementsPerPixel, RTXPTLayerElementStride(Hybrid)};
+}
+
 struct RTXPTRenderTargetCreateInfo
 {
     RTXPTRenderTargetDimensions Dimensions;
@@ -167,6 +190,7 @@ struct RTXPTRenderTargetCreateInfo
     bool                        CreateRealtimeResources          = false;
     bool                        CreateDenoiserValidation         = false;
     bool                        CreateRayReconstructionResources = false;
+    bool                        HybridDenoisingLayers            = false;
 };
 
 class RTXPTRenderTargets
@@ -225,6 +249,7 @@ public:
     bool          AreRealtimeRenderTargetsRequested() const { return m_RealtimeResourcesRequested; }
     const char*   GetLastFailureReason() const { return m_LastFailureReason.c_str(); }
     Uint64        GetDenoisingLayersElementCount() const { return m_DenoisingLayersElementCount; }
+    bool          HasLayerLayout(bool Hybrid) const { return m_DenoisingLayersBuffer && m_DenoisingLayersBuffer->GetDesc().ElementByteStride == RTXPTLayerElementStride(Hybrid); }
 
     bool          HasRayReconstructionRenderTargets() const;
     ITextureView* GetRRDiffuseAlbedoUAV() const;
@@ -313,7 +338,7 @@ private:
     bool        CreateZeroedTarget(IRenderDevice* pDevice, const TextureDesc& Desc, std::vector<Uint8>& Zeros, RefCntAutoPtr<ITexture>& Target);
     static bool ValidateTargetViews(const TextureDesc& Desc, RefCntAutoPtr<ITexture>& Target);
     bool        CreateDenoisingLayersBuffer(IRenderDevice*          pDevice,
-                                            Uint64                  ElementCount,
+                                            RTXPTLayerBufferLayout  Layout,
                                             RefCntAutoPtr<IBuffer>& Target);
     bool        SupportsBindFlags(IRenderDevice* pDevice, TEXTURE_FORMAT TargetFormat, BIND_FLAGS BindFlags) const;
     bool        FailResize(const char* Reason);

@@ -57,7 +57,7 @@ Texture2D<float>        t_SunShadow;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_OutputColor;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_StableRadiance;
 VK_IMAGE_FORMAT("r32ui")  RWTexture2DArray<uint>    u_DenoisingLayersHeader;
-RWStructuredBuffer<DenoisingLayer>                     u_DenoisingLayersBuffer;
+RWStructuredBuffer<DenoisingLayerElement>              u_DenoisingLayersBuffer;
 VK_IMAGE_FORMAT("r32f")   RWTexture2D<float>        u_DenoiserViewspaceZ;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_DenoiserMotionVectors;
 VK_IMAGE_FORMAT("rgb10a2") RWTexture2D<float4>     u_DenoiserNormalRoughness;
@@ -264,7 +264,8 @@ void main(uint3 DispatchThreadID : SV_DispatchThreadID)
     {
         float3 DiffBSDFEstimate;
         float3 SpecBSDFEstimate;
-        UnpackTwoFp32ToFp16(u_DenoisingLayersBuffer[SPAddress].DenoiserPackedBSDFEstimate, DiffBSDFEstimate, SpecBSDFEstimate);
+        UnpackTwoFp32ToFp16(LoadDenoisingLayerBSDF(u_DenoisingLayersBuffer, SPAddress, g_Frame.ptConsts.genericTSPlaneStride),
+                            DiffBSDFEstimate, SpecBSDFEstimate);
         DiffBSDFEstimate = max(DiffBSDFEstimate, 0.04.xxx);
         SpecBSDFEstimate = max(SpecBSDFEstimate, 0.04.xxx);
 

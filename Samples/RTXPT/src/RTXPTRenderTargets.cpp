@@ -89,11 +89,6 @@ TextureDesc MakeTargetDesc(const char* Name, Uint32 Width, Uint32 Height, TEXTUR
     return Desc;
 }
 
-Uint64 ComputeDenoisingLayersElementCount(Uint32 ImageWidth, Uint32 ImageHeight)
-{
-    return ComputeRTXPTLayerPlaneStride(ImageWidth, ImageHeight) * kRTXPTDenoisingLayerCount;
-}
-
 } // namespace
 
 void RTXPTRenderTargets::Reset()
@@ -206,7 +201,7 @@ bool RTXPTRenderTargets::ValidateTargetViews(const TextureDesc& Desc, RefCntAuto
 }
 
 bool RTXPTRenderTargets::CreateDenoisingLayersBuffer(IRenderDevice*          pDevice,
-                                                     Uint64                  ElementCount,
+                                                     RTXPTLayerBufferLayout  Layout,
                                                      RefCntAutoPtr<IBuffer>& Target)
 {
     BufferDesc Desc;
@@ -215,8 +210,8 @@ bool RTXPTRenderTargets::CreateDenoisingLayersBuffer(IRenderDevice*          pDe
     Desc.Usage                = USAGE_DEFAULT;
     Desc.BindFlags            = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
     Desc.Mode                 = BUFFER_MODE_STRUCTURED;
-    Desc.ElementByteStride    = sizeof(RTXPTDenoisingLayerData);
-    Desc.Size                 = std::max<Uint64>(ElementCount, Uint64{1}) * sizeof(RTXPTDenoisingLayerData);
+    Desc.ElementByteStride    = Layout.ElementByteStride;
+    Desc.Size                 = Layout.ElementCount * Layout.ElementByteStride;
 
     Target.Release();
     pDevice->CreateBuffer(Desc, nullptr, &Target);
@@ -299,7 +294,7 @@ bool RTXPTRenderTargets::Resize(IRenderDevice* pDevice, const RTXPTRenderTargetC
           m_TemporalFeedback2 != nullptr)) &&
         (!RequiresHistoryClampRelax || m_CombinedHistoryClampRelax != nullptr);
     const bool HasRealtimeTargets =
-        !CreateRealtimeResources || HasRealtimeRenderTargets();
+        !CreateRealtimeResources || (HasRealtimeRenderTargets() && HasLayerLayout(CreateInfo.HybridDenoisingLayers));
     const bool HasRequestedTargets =
         HasP6PostProcessTargets &&
         (!CreateComputeOutput || m_ComputeColor != nullptr) &&
@@ -503,7 +498,8 @@ bool RTXPTRenderTargets::Resize(IRenderDevice* pDevice, const RTXPTRenderTargetC
 
     if (CreateRealtimeResources)
     {
-        DenoisingLayersElementCount = ComputeDenoisingLayersElementCount(RenderWidth, RenderHeight);
+        const auto LayerLayout      = ComputeRTXPTLayerBufferLayout(RenderWidth, RenderHeight, CreateInfo.HybridDenoisingLayers);
+        DenoisingLayersElementCount = LayerLayout.ElementCount;
 
         if (!CreateTarget(pDevice, MakeTargetDesc("RTXPT StableRadiance", RenderWidth, RenderHeight, Formats.StableRadiance, UavFlags), StableRadiance))
             return FailResize("Failed to create RTXPT StableRadiance");
@@ -512,8 +508,10 @@ bool RTXPTRenderTargets::Resize(IRenderDevice* pDevice, const RTXPTRenderTargetC
         DenoisingLayersHeaderDesc.ArraySize   = kDenoisingLayersHeaderPlaneCount;
         if (!CreateTarget(pDevice, DenoisingLayersHeaderDesc, DenoisingLayersHeader))
             return FailResize("Failed to create RTXPT DenoisingLayersHeader");
-        if (!CreateDenoisingLayersBuffer(pDevice, DenoisingLayersElementCount, DenoisingLayersBuffer))
+        if (!CreateDenoisingLayersBuffer(pDevice, LayerLayout, DenoisingLayersBuffer))
             return FailResize("Failed to create RTXPT DenoisingLayersBuffer");
+        LOG_INFO_MESSAGE("RTXPT DenoisingLayersBuffer: ", CreateInfo.HybridDenoisingLayers ? "hybrid" : "legacy",
+                         ", ", RenderWidth, "x", RenderHeight, ", ", DenoisingLayersBuffer->GetDesc().Size, " bytes");
         if (!CreateTarget(pDevice, MakeTargetDesc("RTXPT Throughput", RenderWidth, RenderHeight, Formats.Throughput, UavFlags), Throughput))
             return FailResize("Failed to create RTXPT Throughput");
         if (!CreateTarget(pDevice, MakeTargetDesc("RTXPT SpecularHitT", RenderWidth, RenderHeight, Formats.SpecularHitT, UavFlags), SpecularHitT))

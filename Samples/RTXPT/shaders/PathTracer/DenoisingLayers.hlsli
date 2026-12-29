@@ -5,6 +5,10 @@
 #include "PathTracerShared.h"
 #include "DenoisingHitDistance.hlsli"
 
+#ifndef RTXPT_HYBRID_DENOISING_LAYERS
+#    define RTXPT_HYBRID_DENOISING_LAYERS 0
+#endif
+
 #if !defined(__cplusplus)
 #    include "PathState.hlsli"
 #endif
@@ -86,16 +90,50 @@ struct DenoisingLayer
 #endif
 };
 
+#if !defined(__cplusplus)
+#    if RTXPT_HYBRID_DENOISING_LAYERS
+// PixelToAddress stays in logical, Morton-ordered pixels. Only the storage boundary uses
+// uint4 indices. See ComputeRTXPTLayerBufferLayout for the allocation in the render targets.
+typedef uint4 DenoisingLayerElement;
+static const uint kLayerTilePixels  = RTXPT_GENERIC_TS_TILE_SIZE * RTXPT_GENERIC_TS_TILE_SIZE;
+static const uint kBaseLayerBlocks  = 8u;
+static const uint kUpperLayerBlocks = 6u;
+static const uint kLayerSurface     = 2u;
+static const uint kLayerMaterial    = 3u;
+static const uint kLayerRadiance    = 4u;
+static const uint kLayerHistory     = 5u;
+
+uint DenoisingLayerBlock(uint address, uint planeStride, uint block)
+{
+    // Plane zero groups each field across an 8x8 tile. Upper planes keep each record contiguous.
+    if (address < planeStride)
+        return (address / kLayerTilePixels * kBaseLayerBlocks + block) * kLayerTilePixels + address % kLayerTilePixels;
+    return planeStride * kBaseLayerBlocks + (address - planeStride) * kUpperLayerBlocks + block;
+}
+#    else
+typedef DenoisingLayer DenoisingLayerElement;
+#    endif
+
+uint3 LoadDenoisingLayerBSDF(RWStructuredBuffer<DenoisingLayerElement> layers, uint address, uint planeStride)
+{
+#    if RTXPT_HYBRID_DENOISING_LAYERS
+    return layers[DenoisingLayerBlock(address, planeStride, kLayerMaterial)].xyz;
+#    else
+    return layers[address].DenoiserPackedBSDFEstimate;
+#    endif
+}
+#endif
+
 struct DenoisingLayersContext
 {
 #if !defined(__cplusplus)
     RWTexture2D<float4>             StableRadianceUAV;
     RWTexture2DArray<uint>          DenoisingLayersHeaderUAV;
-    RWStructuredBuffer<DenoisingLayer> DenoisingLayersUAV;
+    RWStructuredBuffer<DenoisingLayerElement> DenoisingLayersUAV;
     PathTracerConstants             PTConstants;
 
     static DenoisingLayersContext make(RWTexture2DArray<uint> denoisingLayersHeaderUAV,
-                                    RWStructuredBuffer<DenoisingLayer> denoisingLayersUAV,
+                                    RWStructuredBuffer<DenoisingLayerElement> denoisingLayersUAV,
                                     RWTexture2D<float4> stableRadianceUAV,
                                     PathTracerConstants ptConstants)
     {
@@ -109,7 +147,7 @@ struct DenoisingLayersContext
 
     static uint ComputeDominantAddress(uint2 pixelPos,
                                        RWTexture2DArray<uint> denoisingLayersHeaderUAV,
-                                       RWStructuredBuffer<DenoisingLayer> denoisingLayersUAV,
+                                       RWStructuredBuffer<DenoisingLayerElement> denoisingLayersUAV,
                                        RWTexture2D<float4> stableRadianceUAV,
                                        PathTracerConstants ptConstants)
     {
@@ -129,10 +167,95 @@ struct DenoisingLayersContext
 
     uint PixelToAddress(uint2 pixelPos) { return PixelToAddress(pixelPos, 0); }
 
+#if RTXPT_HYBRID_DENOISING_LAYERS
+    uint Block(uint address, uint block)
+    {
+        return DenoisingLayerBlock(address, PTConstants.genericTSPlaneStride, block);
+    }
+
+    // FILL replays only plane zero. After BUILD consumes an upper plane's exploration payload,
+    // its first two blocks can hold the full FP32 hit distances and 32-bit counters instead.
+    uint DistanceBlock(uint address)
+    {
+        return address < PTConstants.genericTSPlaneStride ? kUpperLayerBlocks : 0u;
+    }
+#endif
+
+    DenoisingHitDistance LoadHitDistance(uint address)
+    {
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        const uint first = DistanceBlock(address);
+        uint4 a = DenoisingLayersUAV[Block(address, first)];
+        uint4 b = DenoisingLayersUAV[Block(address, first + 1u)];
+        DenoisingHitDistance d;
+        d.DiffuseDistance  = asfloat(a.x);
+        d.SpecularDistance = asfloat(a.y);
+        d.DiffuseSamples   = a.z;
+        d.SpecularSamples  = a.w;
+        d.PendingDistance  = asfloat(b.x);
+        d.PendingLobe      = b.y;
+        d.Flags            = b.z;
+        d.Padding          = b.w;
+        return d;
+#else
+        return DenoisingLayersUAV[address].HitDistance;
+#endif
+    }
+
+    void StoreHitDistance(uint address, DenoisingHitDistance d)
+    {
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        const uint first = DistanceBlock(address);
+        DenoisingLayersUAV[Block(address, first)]      = uint4(asuint(d.DiffuseDistance), asuint(d.SpecularDistance), d.DiffuseSamples, d.SpecularSamples);
+        DenoisingLayersUAV[Block(address, first + 1u)] = uint4(asuint(d.PendingDistance), d.PendingLobe, d.Flags, d.Padding);
+#else
+        DenoisingLayersUAV[address].HitDistance = d;
+#endif
+    }
+
+    uint2 LoadPackedRadiance(uint address)
+    {
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        return DenoisingLayersUAV[Block(address, kLayerRadiance)].xy;
+#else
+        return DenoisingLayersUAV[address].PackedNoisyRadianceAndSpecAvg;
+#endif
+    }
+
     DenoisingLayer LoadDenoisingLayer(const uint2 pixelPos, const uint planeIndex)
     {
         uint address = PixelToAddress(pixelPos, planeIndex);
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        DenoisingLayer sp = (DenoisingLayer)0;
+        uint4 surface  = DenoisingLayersUAV[Block(address, kLayerSurface)];
+        uint4 material = DenoisingLayersUAV[Block(address, kLayerMaterial)];
+        uint4 radiance = DenoisingLayersUAV[Block(address, kLayerRadiance)];
+        if (planeIndex == 0u)
+        {
+            float4 origin = asfloat(DenoisingLayersUAV[Block(address, 0u)]);
+            float4 ray    = asfloat(DenoisingLayersUAV[Block(address, 1u)]);
+            sp.RayOrigin           = origin.xyz;
+            sp.LastRayTCurrent     = origin.w;
+            sp.RayDir              = ray.xyz;
+            sp.SceneLength         = ray.w;
+            sp.FlagsAndVertexIndex = radiance.z;
+            sp.PackedCounters      = radiance.w;
+        }
+        else
+        {
+            sp.SceneLength = asfloat(radiance.z);
+        }
+        sp.PackedThpAndMVs               = surface.xyz;
+        sp.VertexIndexAndRoughness       = surface.w;
+        sp.DenoiserPackedBSDFEstimate    = material.xyz;
+        sp.PackedNormal                  = material.w;
+        sp.PackedNoisyRadianceAndSpecAvg = radiance.xy;
+        sp.PreviousVirtualPosition       = asfloat(DenoisingLayersUAV[Block(address, kLayerHistory)]);
+        sp.HitDistance                   = LoadHitDistance(address);
+        return sp;
+#else
         return DenoisingLayersUAV[address];
+#endif
     }
 
     uint GetBranchID(const uint2 pixelPos, const uint planeIndex)
@@ -274,7 +397,23 @@ struct DenoisingLayersContext
         sp.PackedCounters                = packedCounters;
         sp.PreviousVirtualPosition        = previousVirtualPosition;
         sp.HitDistance                    = (DenoisingHitDistance)0;
-        DenoisingLayersUAV[address]         = sp;
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        if (planeIndex == 0u)
+        {
+            DenoisingLayersUAV[Block(address, 0u)] = asuint(float4(sp.RayOrigin, sp.LastRayTCurrent));
+            DenoisingLayersUAV[Block(address, 1u)] = asuint(float4(sp.RayDir, sp.SceneLength));
+        }
+        // Upper planes still need scene length for virtual motion, NRD and RR. Keep it
+        // beside radiance so committing a new sample must only write the xy components.
+        uint2 replay = planeIndex == 0u ? uint2(sp.FlagsAndVertexIndex, sp.PackedCounters) : uint2(asuint(sp.SceneLength), 0u);
+        DenoisingLayersUAV[Block(address, kLayerSurface)]  = uint4(sp.PackedThpAndMVs, sp.VertexIndexAndRoughness);
+        DenoisingLayersUAV[Block(address, kLayerMaterial)] = uint4(sp.DenoiserPackedBSDFEstimate, sp.PackedNormal);
+        DenoisingLayersUAV[Block(address, kLayerRadiance)] = uint4(sp.PackedNoisyRadianceAndSpecAvg, replay);
+        DenoisingLayersUAV[Block(address, kLayerHistory)]  = asuint(sp.PreviousVirtualPosition);
+        StoreHitDistance(address, sp.HitDistance);
+#else
+        DenoisingLayersUAV[address] = sp;
+#endif
         SetBranchID(pixelPos, planeIndex, stableBranchID);
 
         if (dominantSP && planeIndex != 0)
@@ -284,18 +423,28 @@ struct DenoisingLayersContext
     void StoreExplorationStart(uint2 pixelPos, uint planeIndex, const uint4 pathPayload[6])
     {
         uint address = PixelToAddress(pixelPos, planeIndex);
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        [unroll] for (uint i = 0; i < kUpperLayerBlocks; ++i)
+            DenoisingLayersUAV[Block(address, i)] = pathPayload[i];
+#else
         DenoisingLayer sp;
         sp.PackCustomPayload(pathPayload);
         sp.HitDistance = (DenoisingHitDistance)0;
         DenoisingLayersUAV[address] = sp;
+#endif
         SetBranchID(pixelPos, planeIndex, cDenoisingLayerEnqueuedBranchID);
     }
 
     void ExplorationStart(uint2 pixelPos, uint planeIndex, inout uint4 pathPayload[6])
     {
         uint address = PixelToAddress(pixelPos, planeIndex);
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        [unroll] for (uint i = 0; i < kUpperLayerBlocks; ++i)
+            pathPayload[i] = DenoisingLayersUAV[Block(address, i)];
+#else
         DenoisingLayer sp = DenoisingLayersUAV[address];
         sp.UnpackCustomPayload(pathPayload);
+#endif
         SetBranchID(pixelPos, planeIndex, cDenoisingLayerJustStartedID);
     }
 
@@ -331,9 +480,9 @@ struct DenoisingLayersContext
             if (GetBranchID(pixelPos, planeIndex) == cDenoisingLayerInvalidBranchID)
                 continue;
             const uint address = PixelToAddress(pixelPos, planeIndex);
-            DenoisingHitDistance distance = DenoisingLayersUAV[address].HitDistance;
+            DenoisingHitDistance distance = LoadHitDistance(address);
             distance.Begin(0u);
-            DenoisingLayersUAV[address].HitDistance = distance;
+            StoreHitDistance(address, distance);
         }
 #endif
     }
@@ -342,29 +491,29 @@ struct DenoisingLayersContext
     void BeginHitDistance(const PathState path, uint lobe)
     {
         const uint address = PixelToAddress(path.GetPixelPos(), path.getDenoisingLayerIndex());
-        DenoisingHitDistance distance = DenoisingLayersUAV[address].HitDistance;
+        DenoisingHitDistance distance = LoadHitDistance(address);
         distance.Begin(lobe);
-        DenoisingLayersUAV[address].HitDistance = distance;
+        StoreHitDistance(address, distance);
     }
 
     void AddHitDistanceSegment(const PathState path, float rayTCurrent)
     {
         const uint address = PixelToAddress(path.GetPixelPos(), path.getDenoisingLayerIndex());
-        DenoisingHitDistance distance = DenoisingLayersUAV[address].HitDistance;
+        DenoisingHitDistance distance = LoadHitDistance(address);
         if (distance.PendingLobe == 0u)
             return;
         distance.AddSegment(rayTCurrent);
-        DenoisingLayersUAV[address].HitDistance = distance;
+        StoreHitDistance(address, distance);
     }
 
     void CompleteHitDistance(const PathState path, bool environmentMiss)
     {
         const uint address = PixelToAddress(path.GetPixelPos(), path.getDenoisingLayerIndex());
-        DenoisingHitDistance distance = DenoisingLayersUAV[address].HitDistance;
+        DenoisingHitDistance distance = LoadHitDistance(address);
         if (distance.PendingLobe == 0u)
             return;
         distance.Complete(environmentMiss);
-        DenoisingLayersUAV[address].HitDistance = distance;
+        StoreHitDistance(address, distance);
     }
 
     void CommitDenoiserRadiance(inout PathState path)
@@ -373,10 +522,14 @@ struct DenoisingLayersContext
         const uint  planeIndex     = path.getDenoisingLayerIndex();
         uint        address        = PixelToAddress(pixelPos, planeIndex);
         float4      accumRadiance  = path.GetL();
-        const uint2 existingPacked = DenoisingLayersUAV[address].PackedNoisyRadianceAndSpecAvg;
+        const uint2 existingPacked = LoadPackedRadiance(address);
         if (existingPacked.x != 0 && existingPacked.y != 0)
             accumRadiance += Fp16ToFp32(existingPacked);
+#if RTXPT_HYBRID_DENOISING_LAYERS
+        DenoisingLayersUAV[Block(address, kLayerRadiance)].xy = Fp32ToFp16(accumRadiance);
+#else
         DenoisingLayersUAV[address].PackedNoisyRadianceAndSpecAvg = Fp32ToFp16(accumRadiance);
+#endif
         path.SetL(float4(0, 0, 0, 0));
     }
 #endif
@@ -390,7 +543,7 @@ struct DenoisingLayersContext
             {
                 if (GetBranchID(pixelPos, i) == cDenoisingLayerInvalidBranchID)
                     continue;
-                pathL += DenoisingLayersUAV[PixelToAddress(pixelPos, i)].GetNoisyRadiance();
+                pathL += Fp16ToFp32(LoadPackedRadiance(PixelToAddress(pixelPos, i))).xyz;
             }
         }
         return pathL;

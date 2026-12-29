@@ -115,6 +115,8 @@ struct RTXPTRealtimePipelineCreateInfo
     //radiance of the effects its camera rays see and adds it to the HDR after denoising, super resolution and
     //reconstruction, before display post processing.
     bool Effects = false;
+    // The embedded view exports its original structured records. The Sample can opt into tiled storage.
+    bool HybridDenoisingLayers = false;
 };
 
 //The temporal state the host determined for one frame. Raw ignores the denoiser part.

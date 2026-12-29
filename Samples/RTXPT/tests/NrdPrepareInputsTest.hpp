@@ -2,7 +2,7 @@
 // Invoke the production Prepare entry point, then read both radiance alpha channels.
 #pragma once
 
-static void RunNrdPrepareInputsTest(IRenderDevice* Device, IDeviceContext* Context, IShaderSourceInputStreamFactory* Source)
+static void RunNrdPrepareInputsTest(IRenderDevice* Device, IDeviceContext* Context, IShaderSourceInputStreamFactory* Source, bool Hybrid)
 {
     auto MakeTexture = [&](TEXTURE_FORMAT Format, Uint32 ArraySize = 1u) {
         TextureDesc D;
@@ -48,10 +48,15 @@ RWStructuredBuffer<float4> u_TestResult;
     u_TestResult[0].x = u_DenoiserHistoryConfidenceCoverage[uint2(1,0)];
     u_TestResult[1] = u_DenoiserSpecRadianceHitDist[uint2(0,0)];
     u_TestResult[1].x = u_DenoiserHistoryConfidenceCoverage[uint2(0,0)];
+    DenoisingLayersContext layers = DenoisingLayersContext::make(
+        u_DenoisingLayersHeader, u_DenoisingLayersBuffer, u_StableRadiance, g_Frame.ptConsts);
+    DenoisingLayer layer = layers.LoadDenoisingLayer(uint2(0,0), g_Mini.params.x);
+    u_TestResult[0].yz = float2(layer.HitDistance.DiffuseSamples, layer.HitDistance.SpecularSamples);
+    u_TestResult[1].yz = float2(layer.SceneLength, layer.HitDistance.PendingDistance);
 })";
     for (bool Reblur : {false, true})
     {
-        ShaderMacro      Macros[] = {{"RTXPT_POST_PROCESS_MODE", Reblur ? "5" : "4"}};
+        ShaderMacro      Macros[] = {{"RTXPT_POST_PROCESS_MODE", Reblur ? "5" : "4"}, {"RTXPT_HYBRID_DENOISING_LAYERS", Hybrid ? "1" : "0"}};
         ShaderCreateInfo S;
         S.Desc                       = {"Production NRD prepare regression", SHADER_TYPE_COMPUTE, false};
         S.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;
@@ -60,7 +65,7 @@ RWStructuredBuffer<float4> u_TestResult;
         S.pShaderSourceStreamFactory = Source;
         S.Source                     = Code;
         S.EntryPoint                 = "main";
-        S.Macros                     = {Macros, 1};
+        S.Macros                     = {Macros, 2};
         RefCntAutoPtr<IShader> Shader;
         Device->CreateShader(S, &Shader);
         Require(Shader != nullptr, "production prepare shader");
@@ -97,7 +102,7 @@ RWStructuredBuffer<float4> u_TestResult;
                                    RESOURCE_STATE_TRANSITION_MODE_TRANSITION, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
         auto Results = MakeBuffer(nullptr, sizeof(float) * 8, sizeof(float) * 4);
-        for (Uint32 Layer : {0u, 2u})
+        for (Uint32 Layer : {0u, 1u, 2u})
         {
             for (bool Missing : {false, true})
             {
@@ -124,10 +129,32 @@ RWStructuredBuffer<float4> u_TestResult;
                 // Counts, not stale numeric contents, decide whether the lobe was sampled.
                 L.HitDistance.DiffuseDistance  = Missing ? 99.0f : 1.0f;
                 L.HitDistance.SpecularDistance = Missing ? 99.0f : 2.0f;
-                L.HitDistance.DiffuseSamples = L.HitDistance.SpecularSamples = Missing ? 0u : 1u;
+                // Exactly representable in the float readback. Exercise the high bits of both counters.
+                L.HitDistance.DiffuseSamples                                 = Missing ? 0u : 0x10001u;
+                L.HitDistance.SpecularSamples                                = Missing ? 0u : 0x80000000u;
+                L.HitDistance.PendingDistance                                = 100000.0f;
                 auto                                  FrameCB                = MakeBuffer(&Frame, sizeof(Frame));
                 auto                                  MiniCB                 = MakeBuffer(&Mini, sizeof(Mini));
-                auto                                  LayerBuffer            = MakeBuffer(Layers.data(), Layers.size() * sizeof(Layers[0]), sizeof(Layers[0]));
+                const auto                            Layout                 = ComputeRTXPTLayerBufferLayout(2, 1, Hybrid);
+                // Independent fixture for the first pixel of each plane. Upper layers store SceneLength
+                // in the replay flags slot and both distance blocks where the replay ray used to be.
+                std::vector<uint4> Blocks;
+                if (Hybrid)
+                {
+                    Blocks.resize(static_cast<size_t>(Layout.ElementCount));
+                    constexpr size_t TilePixels = 64;
+                    const size_t     Base       = Layer == 0 ? 0 : TilePixels * (8 + (Layer - 1) * 6);
+                    const size_t     Step       = Layer == 0 ? TilePixels : 1;
+                    Blocks[Base + 2 * Step].w   = L.VertexIndexAndRoughness;
+                    std::memcpy(&Blocks[Base + 5 * Step], &L.PreviousVirtualPosition, sizeof(uint4));
+                    auto& Length = Layer == 0 ? Blocks[Step].w : Blocks[Base + 4].z;
+                    std::memcpy(&Length, &L.SceneLength, sizeof(float));
+                    const size_t Distance = Layer == 0 ? 6 * Step : Base;
+                    std::memcpy(&Blocks[Distance], &L.HitDistance, sizeof(uint4));
+                    std::memcpy(&Blocks[Distance + Step].x, &L.HitDistance.PendingDistance, sizeof(float));
+                }
+                const void*                           DataSource  = Hybrid ? static_cast<const void*>(Blocks.data()) : Layers.data();
+                auto                                  LayerBuffer = MakeBuffer(DataSource, Layout.ElementCount * Layout.ElementByteStride, Layout.ElementByteStride);
                 RefCntAutoPtr<IShaderResourceBinding> SRB;
                 PSO->CreateShaderResourceBinding(&SRB, true);
                 auto Bind = [&](const char* Name, IDeviceObject* Object) {
@@ -175,6 +202,8 @@ RWStructuredBuffer<float4> u_TestResult;
                 const float ExpectedSpec = Missing ? 0.0f : (Reblur ? 0.5f : 2.0f);
                 Require((Missing ? 2.0f : 1.0f) == R[0], "production prepare scatters path validity");
                 Require(0.0f == R[4], "production prepare leaves the current coordinate unmapped");
+                Require(static_cast<float>(L.HitDistance.DiffuseSamples) == R[1] && static_cast<float>(L.HitDistance.SpecularSamples) == R[2], "full layer sample counts");
+                Require(L.SceneLength == R[5] && L.HitDistance.PendingDistance == R[6], "layer scene length and FP32 pending distance");
                 if (std::abs(ExpectedDiff - R[3]) >= 0.001f || std::abs(ExpectedSpec - R[7]) >= 0.001f)
                     std::cerr << "Prepare layer " << Layer << ", reblur " << Reblur << ", missing " << Missing
                               << ": alpha " << R[3] << ", " << R[7] << '\n';

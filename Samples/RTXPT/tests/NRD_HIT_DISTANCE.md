@@ -43,9 +43,14 @@ the Sample also accepts `--relax_hit_distance_reconstruction off|3x3|5x5`,
 Zero distance does not imply zero radiance: direct-light NEE and continuation
 samples have separate provenance.
 
-The shared layer record grows from 96 to 128 bytes. Allocation uses the C++
-record size; the existing BUILD/FILL/Prepare UAV dependencies remain in use.
-At 1920x1080 with three layers, the additional storage is about 190 MiB.
+The logical layer and the legacy structured buffer use 128-byte records.
+The Sample's hybrid layout keeps eight 16-byte blocks per pixel in layer 0,
+grouped by field in each 8×8 tile. FILL only replays layer 0. After BUILD
+consumes an upper layer's six-block exploration payload, its first two blocks
+store the hit distances and counters. Scene length moves to the third word of
+the radiance block. The distances stay FP32 and both counts stay 32-bit.
+This saves 64 bytes per padded pixel (126.56 MiB at 1920×1080) with the same
+BUILD/FILL/Prepare UAV dependencies.
 The legacy pixel-level specular distance and its smoothing remain available to
 RR/specular motion; they no longer supply NRD radiance input alpha.
 
@@ -61,8 +66,9 @@ tests\build_nrd_hit_distance_test.bat <absolute-CMake-build-root> Debug
 
 The test runs production HLSL aggregation and compares specular aggregation
 against the linked NRD shader helpers. It also invokes the actual NRD Prepare
-entry point and reads back both alpha channels for layer 0 and non-dominant
-layer 2. Cases cover multiple samples, rejected-boundary segments, black
+entry point and reads back both alpha channels for all three layers in both
+layouts. It checks the hybrid tile and plane boundaries against the padded
+allocation for a 17×9 image. Cases cover multiple samples, rejected-boundary segments, black
 radiance, finite environment miss, NaN, cancellation, missing samples with stale
 numeric contents, geometry distances beyond FP16 range, C++/shader
 structured-buffer stride, and both NRD packers.
