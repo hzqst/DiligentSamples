@@ -10,7 +10,7 @@
 #include "NRD.hlsli"
 #include "PathTracer/LocalReflectionHit.hlsli"
 
-// Keep in sync with RTXPTNrdInputPass::kGroupSize.
+// Keep in sync with RTXPTNrdComputePass::kGroupSize.
 #define REFLECTION_INPUT_GROUP_SIZE 8
 
 // Beyond the range of the denoiser, for a pixel whose ray met no surface.

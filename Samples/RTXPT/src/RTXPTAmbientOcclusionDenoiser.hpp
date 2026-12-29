@@ -32,7 +32,7 @@
 #include "RenderDevice.h"
 #include "Texture.h"
 
-#include "RTXPTNrdInputPass.hpp"
+#include "RTXPTNrdComputePass.hpp"
 #include "RTXPTNrdInstance.hpp"
 
 #include <string>
@@ -103,8 +103,8 @@ private:
 
     static constexpr nrd::Identifier kIdentifier = 0;
 
-    RTXPTNrdInstance  m_Instance;
-    RTXPTNrdInputPass m_InputPass;
+    RTXPTNrdInstance    m_Instance;
+    RTXPTNrdComputePass m_InputPass;
 
     RefCntAutoPtr<ITexture> m_ViewZ;
     RefCntAutoPtr<ITexture> m_NormalRoughness;

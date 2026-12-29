@@ -124,7 +124,7 @@ struct RTXPTAmbientOcclusionAttribs
 //   NormalBits from the low bits on, then its roughness, a unorm of 8 bits;
 // - z: the square roots of its linear base color, then its metalness, unorms of 8 bits from the low bits on;
 // - w: its emission in the units of the material, as a texel of an R11G11B10_FLOAT image.
-//Keep in sync with shaders/PathTracer/LocalReflections.csh and the shaders of the host.
+//Keep in sync with shaders/PathTracer/LocalReflectionHit.hlsli, which LocalReflections.csh packs by, and the shaders of the host.
 struct RTXPTReflectionHit
 {
     static constexpr TEXTURE_FORMAT Format         = TEX_FORMAT_RGBA32_UINT;
@@ -169,7 +169,7 @@ struct RTXPTReflectionShadowAttribs
     ITextureView*         pLitUAV       = nullptr;
 };
 
-//Traces the shadows of a host's lights on the surfaces of a view it rasterized, with inline rays from a compute shader
+//Traces the shadows of a host's lights on the surfaces of a view it rasterized, and what these reflect, with inline rays from a compute shader
 //(IsRTXPTEffectsSupported tells whether a device has them). Blended materials and those excluded from NEE cast none; masked
 //ones cast where their texture is opaque. Each pipeline is compiled when it is first traced, for the sizes of the scene's
 //material tables, and again, synchronously, when they grow.

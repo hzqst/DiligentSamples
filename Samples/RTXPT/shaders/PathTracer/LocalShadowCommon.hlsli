@@ -3,7 +3,7 @@
 #ifndef __LOCAL_SHADOW_COMMON_HLSLI__
 #define __LOCAL_SHADOW_COMMON_HLSLI__
 
-// What the shadow passes of a host's lights share: the surfaces of the view it rasterized, and the rays from them. See
+// What the passes of the shadows and reflections of a host's view share: the surfaces it rasterized, and the rays from them. See
 // RTXPTLocalShadowPass.hpp for the inputs.
 
 #ifndef VK_IMAGE_FORMAT
@@ -16,7 +16,8 @@
 #define LOCAL_SHADOW_THREADS_PER_DIM 8
 
 // How far a ray starts from its surface along the normal: an absolute distance (m), against the rounding of the
-// geometry's coordinates, and a fraction of the view depth, against that of the reconstructed position.
+// geometry's coordinates, and a fraction of the view depth, against that of the reconstructed position. Hosts that light what
+// the reflections met start from there too.
 static const float kLocalShadowNormalOffset      = 0.001;
 static const float kLocalShadowDepthOffsetFactor = 0.0002;
 

@@ -74,7 +74,7 @@ uint4 PackReflectionHit(ReflectionHit hit, bool sunVisible)
     return packed;
 }
 
-// The closest surface on ray, by the filter of the hard shadows, whose texels a pixel covers viewDepth away and the length of the
+// The closest surface on ray, by acceptReflectedSurface, whose texels a pixel covers viewDepth away and the length of the
 // ray on. False without one.
 bool TraceReflectionRay(RayDesc ray, float viewDepth, out ReflectionHit hit)
 {
@@ -85,8 +85,8 @@ bool TraceReflectionRay(RayDesc ray, float viewDepth, out ReflectionHit hit)
     while (rayQuery.Proceed())
     {
         if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            Bridge::acceptOpaqueOccluder(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
-                                         rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
+            Bridge::acceptReflectedSurface(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
+                                           rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection()))
             rayQuery.CommitNonOpaqueTriangleHit();
     }
     if (rayQuery.CommittedStatus() == COMMITTED_NOTHING)

@@ -77,7 +77,7 @@ set(INCLUDE
     src/RTXPTCoverageAlphaPass.hpp
     src/RTXPTLocalShadowPass.hpp
     src/RTXPTAmbientOcclusionDenoiser.hpp
-    src/RTXPTNrdInputPass.hpp
+    src/RTXPTNrdComputePass.hpp
     src/RTXPTReflectionDenoiser.hpp
     src/RTXPTBlitPass.hpp
     src/RTXPTPipelineStateCache.hpp

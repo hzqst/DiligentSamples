@@ -7,7 +7,7 @@
 #define NRD_HEADER_ONLY
 #include "NRD.hlsli"
 
-// Keep in sync with RTXPTNrdInputPass::kGroupSize.
+// Keep in sync with RTXPTNrdComputePass::kGroupSize.
 #define REFLECTION_OUTPUT_GROUP_SIZE 8
 
 Texture2D<float4> t_PackedLight;

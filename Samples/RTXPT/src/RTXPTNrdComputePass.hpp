@@ -43,7 +43,7 @@ struct IRenderStateCache;
 
 // A compute pass that writes the surfaces of a view a host rasterized as NRD takes them, or what NRD returns as the host does,
 // compiled in the background.
-class RTXPTNrdInputPass
+class RTXPTNrdComputePass
 {
 public:
     // The threads of a group of its shaders, in each direction.
@@ -55,10 +55,10 @@ public:
         IDeviceObject* pObject;
     };
 
-    RTXPTNrdInputPass() = default;
-    ~RTXPTNrdInputPass();
-    RTXPTNrdInputPass(const RTXPTNrdInputPass&) = delete;
-    RTXPTNrdInputPass& operator=(const RTXPTNrdInputPass&) = delete;
+    RTXPTNrdComputePass() = default;
+    ~RTXPTNrdComputePass();
+    RTXPTNrdComputePass(const RTXPTNrdComputePass&) = delete;
+    RTXPTNrdComputePass& operator=(const RTXPTNrdComputePass&) = delete;
 
     // False when the pass cannot be created. The shader comes from the shader source in scope (RTXPTShaderSourceScope).
     bool Initialize(IRenderDevice* pDevice, IRenderStateCache* pStateCache, const char* Name, const char* FilePath);

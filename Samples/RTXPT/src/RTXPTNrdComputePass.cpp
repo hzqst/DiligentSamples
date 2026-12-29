@@ -26,7 +26,7 @@
 
 #if RTXPT_HAS_NRD
 
-#    include "RTXPTNrdInputPass.hpp"
+#    include "RTXPTNrdComputePass.hpp"
 
 #    include "GraphicsTypesX.hpp"
 #    include "RenderStateCache.h"
@@ -42,14 +42,14 @@
 namespace Diligent
 {
 
-RTXPTNrdInputPass::~RTXPTNrdInputPass()
+RTXPTNrdComputePass::~RTXPTNrdComputePass()
 {
     // The state cache may be written once the denoiser is gone, which takes finished shaders.
     if (m_PSO && !m_SRB)
         m_PSO->GetStatus(true);
 }
 
-bool RTXPTNrdInputPass::Initialize(IRenderDevice* pDevice, IRenderStateCache* pStateCache, const char* Name, const char* FilePath)
+bool RTXPTNrdComputePass::Initialize(IRenderDevice* pDevice, IRenderStateCache* pStateCache, const char* Name, const char* FilePath)
 {
     std::string SearchDirs = "shaders;shaders/PostProcessing";
     RTXPTAppendNrdShaderSearchDirs(SearchDirs);
@@ -94,7 +94,7 @@ bool RTXPTNrdInputPass::Initialize(IRenderDevice* pDevice, IRenderStateCache* pS
     return m_PSO != nullptr;
 }
 
-void RTXPTNrdInputPass::Update()
+void RTXPTNrdComputePass::Update()
 {
     if (!m_PSO || m_SRB)
         return;
@@ -109,22 +109,22 @@ void RTXPTNrdInputPass::Update()
         m_PSO.Release();
 }
 
-bool RTXPTNrdInputPass::IsCompiling() const
+bool RTXPTNrdComputePass::IsCompiling() const
 {
     return m_PSO && !m_SRB && m_PSO->GetStatus() == PIPELINE_STATE_STATUS_COMPILING;
 }
 
-bool RTXPTNrdInputPass::Run(IDeviceContext* pContext, std::initializer_list<Resource> Resources, Uint32 Width, Uint32 Height)
+bool RTXPTNrdComputePass::Run(IDeviceContext* pContext, std::initializer_list<Resource> Resources, Uint32 Width, Uint32 Height)
 {
     if (!m_SRB)
         return false;
 
-    for (const Resource& Input : Resources)
+    for (const Resource& Binding : Resources)
     {
-        IShaderResourceVariable* pVariable = m_SRB->GetVariableByName(SHADER_TYPE_COMPUTE, Input.Name);
-        if (pVariable == nullptr || Input.pObject == nullptr)
+        IShaderResourceVariable* pVariable = m_SRB->GetVariableByName(SHADER_TYPE_COMPUTE, Binding.Name);
+        if (pVariable == nullptr || Binding.pObject == nullptr)
             return false;
-        pVariable->Set(Input.pObject);
+        pVariable->Set(Binding.pObject);
     }
 
     pContext->SetPipelineState(m_PSO);

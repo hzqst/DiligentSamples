@@ -158,9 +158,9 @@ bool RTXPTReflectionDenoiser::CreateResources(IRenderDevice* pDevice)
     };
     Create("RTXPT reflected view depth", TEX_FORMAT_R32_FLOAT, m_ViewZ);
     Create("RTXPT reflected normals", TEX_FORMAT_RGB10A2_UNORM, m_NormalRoughness);
-    Create("RTXPT packed reflected light", TEX_FORMAT_RGBA16_FLOAT, m_PackedLight);
+    Create("RTXPT packed denoised reflections", TEX_FORMAT_RGBA16_FLOAT, m_PackedDenoised);
 
-    return m_PixelRays && m_ViewZ && m_NormalRoughness && m_PackedLight;
+    return m_PixelRays && m_ViewZ && m_NormalRoughness && m_PackedDenoised;
 }
 
 bool RTXPTReflectionDenoiser::UpdateReady()
@@ -252,22 +252,22 @@ bool RTXPTReflectionDenoiser::Denoise(IDeviceContext* pContext, const RTXPTRefle
         return Fail("Failed to set the NRD settings of the reflection denoiser");
     }
 
-    ITextureView* const pPackedLightSRV = m_PackedLight->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-    ITextureView* const pPackedLightUAV = m_PackedLight->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS);
+    ITextureView* const pPackedDenoisedSRV = m_PackedDenoised->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    ITextureView* const pPackedDenoisedUAV = m_PackedDenoised->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS);
 
     RTXPTNrdResources Resources;
     Resources.Set(nrd::ResourceType::IN_VIEWZ, m_ViewZ->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), nullptr);
     Resources.Set(nrd::ResourceType::IN_NORMAL_ROUGHNESS, m_NormalRoughness->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), nullptr);
     // Scaled by 0, any finite texture has no motion. A restart clears it, so it cannot be another input.
-    Resources.Set(nrd::ResourceType::IN_MV, pPackedLightSRV, pPackedLightUAV);
+    Resources.Set(nrd::ResourceType::IN_MV, pPackedDenoisedSRV, pPackedDenoisedUAV);
     Resources.Set(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, Attribs.pDenoisedSRV, nullptr);
-    Resources.Set(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, pPackedLightSRV, pPackedLightUAV);
+    Resources.Set(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, pPackedDenoisedSRV, pPackedDenoisedUAV);
 
     Uint32 DispatchCount = 0;
     if (!m_Instance.Execute(pContext, &kIdentifier, 1, Resources, DispatchCount))
         return Fail(m_Instance.GetFailureReason().c_str());
 
-    if (!m_OutputPass.Run(pContext, {{"t_PackedLight", pPackedLightSRV}, {"u_Light", Attribs.pDenoisedUAV}}, m_Width, m_Height))
+    if (!m_OutputPass.Run(pContext, {{"t_PackedLight", pPackedDenoisedSRV}, {"u_Light", Attribs.pDenoisedUAV}}, m_Width, m_Height))
         return Fail("Failed to bind the output pass of the reflection denoiser");
 
     return true;

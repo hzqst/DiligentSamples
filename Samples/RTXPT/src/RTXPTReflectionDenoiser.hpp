@@ -34,7 +34,7 @@
 #include "Texture.h"
 
 #include "RTXPTLocalShadowPass.hpp"
-#include "RTXPTNrdInputPass.hpp"
+#include "RTXPTNrdComputePass.hpp"
 #include "RTXPTNrdInstance.hpp"
 
 #include <string>
@@ -103,14 +103,14 @@ private:
 
     static constexpr nrd::Identifier kIdentifier = 0;
 
-    RTXPTNrdInstance  m_Instance;
-    RTXPTNrdInputPass m_InputPass;
-    RTXPTNrdInputPass m_OutputPass;
+    RTXPTNrdInstance    m_Instance;
+    RTXPTNrdComputePass m_InputPass;
+    RTXPTNrdComputePass m_OutputPass;
 
     RefCntAutoPtr<IBuffer>  m_PixelRays;
     RefCntAutoPtr<ITexture> m_ViewZ;
     RefCntAutoPtr<ITexture> m_NormalRoughness;
-    RefCntAutoPtr<ITexture> m_PackedLight;
+    RefCntAutoPtr<ITexture> m_PackedDenoised;
 
     Uint32 m_Width      = 0;
     Uint32 m_Height     = 0;
