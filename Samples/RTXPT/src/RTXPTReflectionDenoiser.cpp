@@ -74,6 +74,8 @@ nrd::RelaxSettings MakeSettings()
     nrd::RelaxSettings Settings;
     // A light that is drawn rarely is bright when it is.
     Settings.enableAntiFirefly = true;
+    // Half of what NRD has by default blurs the edges of the light less, with as little noise.
+    Settings.diffusePhiLuminance = 1.0f;
     return Settings;
 }
 
