@@ -426,7 +426,7 @@ bool RTXPTSuperResolutionPass::Execute(IDeviceContext* pContext, const RTXPTSupe
         return FailExecute("super resolution output UAV is null");
     if (m_Upscaler == nullptr)
         return FailExecute("super resolution upscaler is null");
-    if (!PrepareInputs(pContext, RenderTargets))
+    if (!ExecuteAttribs.InputsPrepared && !PrepareInputs(pContext, RenderTargets))
         return false;
 
     // Projected depth, not the ray distance of the guides, which DLSS would misread as depth.

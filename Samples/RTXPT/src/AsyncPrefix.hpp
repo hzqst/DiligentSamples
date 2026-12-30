@@ -26,6 +26,13 @@ inline void ReleasePrefixResource(IDeviceContext* Context, ResourceType* Resourc
 class AsyncPrefix
 {
 public:
+    enum class Mode
+    {
+        Inactive,
+        RayReconstruction,
+        SuperResolution
+    };
+
     static bool Configure(IEngineFactory* Factory, EngineCreateInfo& CI, std::vector<ImmediateContextCreateInfo>& Contexts, bool SameQueueFamily = false)
     {
         Uint32 Count = 0;
@@ -68,7 +75,7 @@ public:
         if (!m_Compute) return;
         FenceDesc Desc;
         Desc.Type = FENCE_TYPE_GENERAL;
-        Desc.Name = "RTXPT graphics completion";
+        Desc.Name = "RTXPT graphics input release";
         Device->CreateFence(Desc, &m_GraphicsFence);
         Desc.Name = "RTXPT prefix completion";
         Device->CreateFence(Desc, &m_ComputeFence);
@@ -77,15 +84,16 @@ public:
     bool            IsAvailable() const { return m_Compute && m_GraphicsFence && m_ComputeFence; }
     IDeviceContext* GetContext() const { return m_Compute; }
 
-    void Begin()
+    void Begin(Mode Path = Mode::RayReconstruction)
     {
         // A serial frame or a resource rebuild may have populated prefix inputs.
-        if (!m_Active)
-        {
+        if (!IsActive())
             SignalGraphics();
+        // SR consumes the raw PT outputs on graphics. The previous release is
+        // required before BUILD, while RR can defer its wait until RR prepare.
+        if (!IsActive() || Path == Mode::SuperResolution)
             m_Compute->DeviceWaitForFence(m_GraphicsFence, m_GraphicsValue);
-        }
-        m_Active = true;
+        m_Mode = Path;
         m_Compute->BeginDebugGroup("RTXPT AsyncPrefix early");
     }
 
@@ -104,11 +112,15 @@ public:
         m_Compute->EnqueueSignal(m_ComputeFence, ++m_ComputeValue);
         m_Compute->Flush();
         m_Graphics->DeviceWaitForFence(m_ComputeFence, m_ComputeValue);
+        m_GraphicsPending = true;
     }
 
+    // Signal as soon as the last graphics consumer of the shared inputs finishes.
+    // Graphics-only work can continue in the next submission.
     void EndGraphics()
     {
         SignalGraphics();
+        m_GraphicsPending = false;
     }
 
     // The swap chain finishes only context 0. Call once per frame, also when the
@@ -126,17 +138,20 @@ public:
 
     void Drain()
     {
-        if (!m_Active) return;
+        if (!IsActive()) return;
         m_Compute->Flush();
         m_Graphics->Flush();
         m_Compute->WaitForIdle();
         m_Graphics->WaitForIdle();
         m_Compute->InvalidateState();
         m_Graphics->InvalidateState();
-        m_Active = false;
+        m_Mode            = Mode::Inactive;
+        m_GraphicsPending = false;
     }
 
-    bool IsActive() const { return m_Active; }
+    bool IsActive() const { return m_Mode != Mode::Inactive; }
+    Mode GetMode() const { return m_Mode; }
+    bool IsGraphicsPending() const { return m_GraphicsPending; }
 
 private:
     void SignalGraphics()
@@ -147,7 +162,8 @@ private:
     RefCntAutoPtr<IDeviceContext> m_Graphics, m_Compute;
     RefCntAutoPtr<IFence>         m_GraphicsFence, m_ComputeFence;
     Uint64                        m_GraphicsValue = 0, m_ComputeValue = 0;
-    bool                          m_Active = false;
+    Mode                          m_Mode            = Mode::Inactive;
+    bool                          m_GraphicsPending = false;
 };
 
 } // namespace Diligent

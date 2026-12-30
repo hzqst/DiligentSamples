@@ -56,6 +56,10 @@ const char* GetPassName(RTXPTPostProcessPassId Pass)
         case RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs: return "ReblurDenoiserPrepareInputs";
         case RTXPTPostProcessPassId::RelaxDenoiserFinalMerge: return "RelaxDenoiserFinalMerge";
         case RTXPTPostProcessPassId::ReblurDenoiserFinalMerge: return "ReblurDenoiserFinalMerge";
+        case RTXPTPostProcessPassId::RelaxSnapshotPrepare: return "RelaxSnapshotPrepare";
+        case RTXPTPostProcessPassId::ReblurSnapshotPrepare: return "ReblurSnapshotPrepare";
+        case RTXPTPostProcessPassId::RelaxSnapshotMerge: return "RelaxSnapshotMerge";
+        case RTXPTPostProcessPassId::ReblurSnapshotMerge: return "ReblurSnapshotMerge";
         case RTXPTPostProcessPassId::NoDenoiserFinalMerge: return "NoDenoiserFinalMerge";
         case RTXPTPostProcessPassId::DLSSRRDenoiserPrepareInputs: return "DLSSRRDenoiserPrepareInputs";
         case RTXPTPostProcessPassId::NrdConfidenceClear: return "NrdConfidenceClear";
@@ -70,9 +74,13 @@ const char* GetModeMacro(RTXPTPostProcessPassId Pass)
     switch (Pass)
     {
         case RTXPTPostProcessPassId::DenoisingLayersDebugViz: return "RTXPT_POST_PROCESS_DENOISING_LAYERS_DEBUG_VIZ";
+        case RTXPTPostProcessPassId::RelaxSnapshotPrepare:
         case RTXPTPostProcessPassId::RelaxDenoiserPrepareInputs: return "RTXPT_POST_PROCESS_RELAX_PREPARE_INPUTS";
+        case RTXPTPostProcessPassId::ReblurSnapshotPrepare:
         case RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs: return "RTXPT_POST_PROCESS_REBLUR_PREPARE_INPUTS";
+        case RTXPTPostProcessPassId::RelaxSnapshotMerge:
         case RTXPTPostProcessPassId::RelaxDenoiserFinalMerge: return "RTXPT_POST_PROCESS_RELAX_FINAL_MERGE";
+        case RTXPTPostProcessPassId::ReblurSnapshotMerge:
         case RTXPTPostProcessPassId::ReblurDenoiserFinalMerge: return "RTXPT_POST_PROCESS_REBLUR_FINAL_MERGE";
         case RTXPTPostProcessPassId::NoDenoiserFinalMerge: return "RTXPT_POST_PROCESS_NO_DENOISER_FINAL_MERGE";
         case RTXPTPostProcessPassId::DLSSRRDenoiserPrepareInputs: return "RTXPT_POST_PROCESS_DLSS_RR_PREPARE_INPUTS";
@@ -83,16 +91,28 @@ const char* GetModeMacro(RTXPTPostProcessPassId Pass)
     return "0";
 }
 
+bool IsSnapshotPass(RTXPTPostProcessPassId Pass)
+{
+    return Pass == RTXPTPostProcessPassId::RelaxSnapshotPrepare ||
+        Pass == RTXPTPostProcessPassId::ReblurSnapshotPrepare ||
+        Pass == RTXPTPostProcessPassId::RelaxSnapshotMerge ||
+        Pass == RTXPTPostProcessPassId::ReblurSnapshotMerge;
+}
+
 bool IsDenoiserPreparePass(RTXPTPostProcessPassId Pass)
 {
     return Pass == RTXPTPostProcessPassId::RelaxDenoiserPrepareInputs ||
-        Pass == RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs;
+        Pass == RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs ||
+        Pass == RTXPTPostProcessPassId::RelaxSnapshotPrepare ||
+        Pass == RTXPTPostProcessPassId::ReblurSnapshotPrepare;
 }
 
 bool IsDenoiserFinalMergePass(RTXPTPostProcessPassId Pass)
 {
     return Pass == RTXPTPostProcessPassId::RelaxDenoiserFinalMerge ||
-        Pass == RTXPTPostProcessPassId::ReblurDenoiserFinalMerge;
+        Pass == RTXPTPostProcessPassId::ReblurDenoiserFinalMerge ||
+        Pass == RTXPTPostProcessPassId::RelaxSnapshotMerge ||
+        Pass == RTXPTPostProcessPassId::ReblurSnapshotMerge;
 }
 
 bool IsHistoryConfidencePass(RTXPTPostProcessPassId Pass)
@@ -102,6 +122,8 @@ bool IsHistoryConfidencePass(RTXPTPostProcessPassId Pass)
 
 bool IsPassInSet(RTXPTPostProcessPassId Pass, RTXPTPostProcessPassSet PassSet)
 {
+    if (IsSnapshotPass(Pass))
+        return PassSet == RTXPTPostProcessPassSet::AllWithAsyncNrd;
     switch (PassSet)
     {
         case RTXPTPostProcessPassSet::RealtimeRaw:
@@ -209,7 +231,9 @@ bool BindDispatchResources(IShaderResourceBinding*                pSRB,
         PreparePass || RRPreparePass ||
         Pass == RTXPTPostProcessPassId::DenoisingLayersDebugViz ||
         Pass == RTXPTPostProcessPassId::NoDenoiserFinalMerge;
-    const bool StableBufferRequired = DenoisingLayersRequired || FinalMergePass;
+    const bool SnapshotMerge        = FinalMergePass && IsSnapshotPass(Pass);
+    const bool LayerMerge           = FinalMergePass && !SnapshotMerge;
+    const bool StableBufferRequired = DenoisingLayersRequired || LayerMerge;
 
     ITextureView* pDenoiserOutDiffRadianceHitDistSRV = RenderTargets.GetDenoiserOutDiffRadianceHitDistSRV(Attribs.PlaneIndex);
     ITextureView* pDenoiserOutValidationSRV          = RenderTargets.GetDenoiserOutValidationSRV();
@@ -234,8 +258,10 @@ bool BindDispatchResources(IShaderResourceBinding*                pSRB,
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_DenoiserViewspaceZ", RenderTargets.GetDenoiserViewspaceZSRV(), FinalMergePass, Pass, "denoiser viewspace Z SRV") &&
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_DenoiserDisocclusionThresholdMix", RenderTargets.GetDenoiserDisocclusionThresholdMixSRV(), false, Pass, "denoiser disocclusion threshold mix SRV") &&
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_SunHitDistance", RenderTargets.GetSunHitDistanceSRV(), PreparePass, Pass, "sun hit distance SRV") &&
-        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_SunDirectLighting", RenderTargets.GetSunDirectLightingSRV(), FinalMergePass, Pass, "sun direct lighting SRV") &&
-        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_SunShadow", RenderTargets.GetSunShadowSRV(), FinalMergePass, Pass, "sun shadow SRV") &&
+        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_SunDirectLighting", RenderTargets.GetSunDirectLightingSRV(), LayerMerge, Pass, "sun direct lighting SRV") &&
+        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_SunShadow", RenderTargets.GetSunShadowSRV(), LayerMerge, Pass, "sun shadow SRV") &&
+        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "u_BSDFSnapshot", Attribs.pBSDFSnapshot, PreparePass && IsSnapshotPass(Pass), Pass, "BSDF snapshot UAV") &&
+        SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "t_BSDFSnapshot", Attribs.pBSDFSnapshot, SnapshotMerge, Pass, "BSDF snapshot SRV") &&
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "u_SunPenumbra", RenderTargets.GetSunPenumbraUAV(), PreparePass, Pass, "sun penumbra UAV") &&
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "u_OutputColor", Attribs.pMergeOutputUAV, !ConfidencePass, Pass, "merge output UAV") &&
         SetSRBVariable(pSRB, SHADER_TYPE_COMPUTE, "u_StableRadiance", RenderTargets.GetStableRadianceUAV(), DenoisingLayersRequired, Pass, "stable radiance UAV") &&
@@ -264,6 +290,8 @@ void RTXPTPostProcessPass::Reset()
     m_FrameConstants.Release();
     m_MiniConstants.Release();
     m_HistoryConfidenceCoverage.Release();
+    m_BSDFSnapshot.Release();
+    m_HasSnapshotPasses = false;
     m_Device.Release();
     m_Stats = {};
 }
@@ -348,7 +376,8 @@ bool RTXPTPostProcessPass::Initialize(IRenderDevice* pDevice, IEngineFactory* pE
         }
     }
 
-    m_Stats.Ready = true;
+    m_HasSnapshotPasses = PassSet == RTXPTPostProcessPassSet::AllWithAsyncNrd;
+    m_Stats.Ready       = true;
     return true;
 }
 
@@ -368,6 +397,7 @@ bool RTXPTPostProcessPass::CreatePostProcessPSO(IRenderDevice*          pDevice,
     ShaderMacroHelper Macros;
     Macros.Add("RTXPT_HYBRID_DENOISING_LAYERS", m_HybridDenoisingLayers ? 1 : 0);
     Macros.Add("RTXPT_POST_PROCESS_MODE", GetModeMacro(Pass));
+    Macros.Add("RTXPT_NRD_BSDF_SNAPSHOT", IsSnapshotPass(Pass) ? 1 : 0);
     Macros.Add("RTXPT_HAS_NRD_HEADERS", RTXPT_HAS_NRD && Pass != RTXPTPostProcessPassId::NoDenoiserFinalMerge ? 1 : 0);
 #if RTXPT_HAS_NRD
     Macros.Add("NRD_NORMAL_ENCODING", kRTXPTNrdNormalEncoding);
@@ -426,6 +456,8 @@ bool RTXPTPostProcessPass::CreatePostProcessPSO(IRenderDevice*          pDevice,
         .AddVariable(SHADER_TYPE_COMPUTE, "u_StableRadiance", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_COMPUTE, "u_DenoisingLayersHeader", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_COMPUTE, "u_DenoisingLayersBuffer", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
+        .AddVariable(SHADER_TYPE_COMPUTE, "u_BSDFSnapshot", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
+        .AddVariable(SHADER_TYPE_COMPUTE, "t_BSDFSnapshot", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_COMPUTE, "u_DenoiserViewspaceZ", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_COMPUTE, "u_DenoiserMotionVectors", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
         .AddVariable(SHADER_TYPE_COMPUTE, "u_DenoiserNormalRoughness", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC)
@@ -474,7 +506,9 @@ bool RTXPTPostProcessPass::DispatchPass(IDeviceContext*                        p
     if (PassIndex >= m_Passes.size())
         return false;
 
-    const PassState&          State          = m_Passes[PassIndex];
+    const PassState& State = m_Passes[PassIndex];
+    if (IsSnapshotPass(Pass) && (Attribs.PlaneIndex != 0 || Attribs.SunShadow))
+        return false;
     const RTXPTRenderTargets* pRenderTargets = Attribs.pRenderTargets;
     if (!IsReady() || pContext == nullptr ||
         pRenderTargets == nullptr ||
@@ -527,6 +561,33 @@ bool RTXPTPostProcessPass::RunDenoisingLayersDebugViz(IDeviceContext* pContext, 
     return Executed;
 }
 
+ITexture* RTXPTPostProcessPass::GetOrCreateBSDFSnapshot(const RTXPTRenderTargets& Targets)
+{
+    if (!m_HasSnapshotPasses)
+        return nullptr;
+
+    const Uint32 Width = Targets.GetRenderWidth(), Height = Targets.GetRenderHeight();
+    if (m_BSDFSnapshot && m_BSDFSnapshot->GetDesc().Width == Width && m_BSDFSnapshot->GetDesc().Height == Height)
+        return m_BSDFSnapshot;
+
+    TextureDesc Desc;
+    Desc.Name      = "RTXPT NRD layer 0 packed BSDF";
+    Desc.Type      = RESOURCE_DIM_TEX_2D;
+    Desc.Width     = Width;
+    Desc.Height    = Height;
+    Desc.Format    = TEX_FORMAT_RGBA32_UINT;
+    Desc.BindFlags = BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE;
+    RefCntAutoPtr<ITexture> Snapshot;
+    m_Device->CreateTexture(Desc, nullptr, &Snapshot);
+    if (!Snapshot)
+    {
+        LOG_WARNING_MESSAGE("RTXPT NRD snapshot unavailable, releasing PT inputs after merge");
+        return nullptr;
+    }
+    m_BSDFSnapshot = std::move(Snapshot);
+    return m_BSDFSnapshot;
+}
+
 bool RTXPTPostProcessPass::RunDenoiserPrepare(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs)
 {
     m_Stats.LastDenoiserPrepareExecuted = false;
@@ -561,10 +622,10 @@ bool RTXPTPostProcessPass::RunDenoiserPrepare(IDeviceContext* pContext, const RT
         return false;
     RTXPTRayTracingPass::InsertUAVBarrier(pContext, PrepareAttribs.pHistoryConfidenceCoverageUAV);
 
-    const RTXPTPostProcessPassId Pass =
-        Attribs.Method == RTXPTNrdMethod::RELAX ?
-        RTXPTPostProcessPassId::RelaxDenoiserPrepareInputs :
-        RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs;
+    const bool Relax = Attribs.Method == RTXPTNrdMethod::RELAX;
+    const auto Pass  = Attribs.pBSDFSnapshot ?
+        (Relax ? RTXPTPostProcessPassId::RelaxSnapshotPrepare : RTXPTPostProcessPassId::ReblurSnapshotPrepare) :
+        (Relax ? RTXPTPostProcessPassId::RelaxDenoiserPrepareInputs : RTXPTPostProcessPassId::ReblurDenoiserPrepareInputs);
     bool Executed = DispatchPass(pContext, Pass, PrepareAttribs);
     if (Executed)
     {
@@ -585,10 +646,11 @@ bool RTXPTPostProcessPass::RunDenoiserFinalMerge(IDeviceContext* pContext, const
 {
     m_Stats.LastDenoiserFinalMergeExecuted = false;
 
-    const RTXPTPostProcessPassId Pass =
-        Attribs.Method == RTXPTNrdMethod::RELAX ?
-        RTXPTPostProcessPassId::RelaxDenoiserFinalMerge :
-        RTXPTPostProcessPassId::ReblurDenoiserFinalMerge;
+    // CommitShaderResources transitions the snapshot from prepare UAV to merge SRV.
+    const bool Relax = Attribs.Method == RTXPTNrdMethod::RELAX;
+    const auto Pass  = Attribs.pBSDFSnapshot ?
+        (Relax ? RTXPTPostProcessPassId::RelaxSnapshotMerge : RTXPTPostProcessPassId::ReblurSnapshotMerge) :
+        (Relax ? RTXPTPostProcessPassId::RelaxDenoiserFinalMerge : RTXPTPostProcessPassId::ReblurDenoiserFinalMerge);
     const bool Executed = DispatchPass(pContext, Pass, Attribs);
     if (Executed)
     {

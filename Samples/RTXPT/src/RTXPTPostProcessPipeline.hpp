@@ -78,6 +78,7 @@ struct RTXPTPostProcessPipelineCreateInfo
     IBuffer*       pFrameConstants       = nullptr;
     bool           ComputeSupported      = false;
     bool           HybridDenoisingLayers = false;
+    bool           AsyncNrd              = false;
 };
 
 class RTXPTPostProcessPipeline
@@ -98,7 +99,8 @@ public:
     bool RunNrdDenoiser(IDeviceContext*                     pContext,
                         const RTXPTRenderTargets&           RenderTargets,
                         RTXPTNrdDenoiser&                   Denoiser,
-                        const RTXPTNrdDenoiserFrameAttribs& Attribs);
+                        const RTXPTNrdDenoiserFrameAttribs& Attribs,
+                        RTXPTGpuProfiler*                   Profiler = nullptr);
 
     bool RunNoDenoiserFinalMerge(IDeviceContext*           pContext,
                                  const RTXPTRenderTargets& RenderTargets);
@@ -129,6 +131,9 @@ public:
     // pDevice and pDeviceContext of FrameAttribs are ignored: the pass runs on the device of the pipeline and pContext.
     bool RunTemporalAA(IDeviceContext* pContext, const RTXPTTemporalAAFrameAttribs& FrameAttribs);
 
+    // Convert the PT guides before releasing them to the next frame. RunRealtimeSuperResolution
+    // consumes the prepared textures and the merged HDR color on graphics.
+    bool PrepareRealtimeSuperResolution(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets);
     bool RunRealtimeSuperResolution(IDeviceContext*                      pContext,
                                     const RTXPTRenderTargets&            RenderTargets,
                                     const RTXPTSuperResolutionFrameDesc& FrameDesc,

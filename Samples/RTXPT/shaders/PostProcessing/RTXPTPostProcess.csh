@@ -58,6 +58,10 @@ VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_OutputColor;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_StableRadiance;
 VK_IMAGE_FORMAT("r32ui")  RWTexture2DArray<uint>    u_DenoisingLayersHeader;
 RWStructuredBuffer<DenoisingLayerElement>              u_DenoisingLayersBuffer;
+#if RTXPT_NRD_BSDF_SNAPSHOT
+VK_IMAGE_FORMAT("rgba32ui") RWTexture2D<uint4>        u_BSDFSnapshot;
+Texture2D<uint4>                                      t_BSDFSnapshot;
+#endif
 VK_IMAGE_FORMAT("r32f")   RWTexture2D<float>        u_DenoiserViewspaceZ;
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4>      u_DenoiserMotionVectors;
 VK_IMAGE_FORMAT("rgb10a2") RWTexture2D<float4>     u_DenoiserNormalRoughness;
@@ -173,6 +177,10 @@ void main(uint3 DispatchThreadID : SV_DispatchThreadID)
         if (HitSurface)
         {
             HasSurface = true;
+#    if RTXPT_NRD_BSDF_SNAPSHOT
+            // Sky pixels are skipped by the merge using the same view-Z marker.
+            u_BSDFSnapshot[PixelPos] = uint4(SP.DenoiserPackedBSDFEstimate, 0u);
+#    endif
 
             float3 DiffBSDFEstimate;
             float3 SpecBSDFEstimate;
@@ -252,10 +260,6 @@ void main(uint3 DispatchThreadID : SV_DispatchThreadID)
         return;
 
     const bool HasSurface = t_DenoiserViewspaceZ[PixelPos] != RTXPT_VIEWZ_SKY_MARKER;
-    const uint SPAddress  = GenericTSPixelToAddress(PixelPos,
-                                                    DenoisingLayerIndex,
-                                                    g_Frame.ptConsts.genericTSLineStride,
-                                                    g_Frame.ptConsts.genericTSPlaneStride);
 
     float4 DiffRadiance = 0.0.xxxx;
     float4 SpecRadiance = 0.0.xxxx;
@@ -264,8 +268,15 @@ void main(uint3 DispatchThreadID : SV_DispatchThreadID)
     {
         float3 DiffBSDFEstimate;
         float3 SpecBSDFEstimate;
-        UnpackTwoFp32ToFp16(LoadDenoisingLayerBSDF(u_DenoisingLayersBuffer, SPAddress, g_Frame.ptConsts.genericTSPlaneStride),
-                            DiffBSDFEstimate, SpecBSDFEstimate);
+#    if RTXPT_NRD_BSDF_SNAPSHOT
+        const uint3 PackedBSDF = t_BSDFSnapshot[PixelPos].xyz;
+#    else
+        const uint SPAddress = GenericTSPixelToAddress(PixelPos, DenoisingLayerIndex,
+                                                       g_Frame.ptConsts.genericTSLineStride,
+                                                       g_Frame.ptConsts.genericTSPlaneStride);
+        const uint3 PackedBSDF = LoadDenoisingLayerBSDF(u_DenoisingLayersBuffer, SPAddress, g_Frame.ptConsts.genericTSPlaneStride);
+#    endif
+        UnpackTwoFp32ToFp16(PackedBSDF, DiffBSDFEstimate, SpecBSDFEstimate);
         DiffBSDFEstimate = max(DiffBSDFEstimate, 0.04.xxx);
         SpecBSDFEstimate = max(SpecBSDFEstimate, 0.04.xxx);
 
@@ -274,9 +285,11 @@ void main(uint3 DispatchThreadID : SV_DispatchThreadID)
         RTXPTDenoiserPostDenoiseProcess(DiffBSDFEstimate, SpecBSDFEstimate, DiffRadiance, SpecRadiance);
 
         float3 WorkingRadiance = max(0.0.xxx, DiffRadiance.rgb + SpecRadiance.rgb);
+#    if !RTXPT_NRD_BSDF_SNAPSHOT
         // The diffuse sunlight the layer 0 surface left out of its radiance, shadowed by SIGMA. Specular stays in radiance.
         if (SunShadow)
             WorkingRadiance += t_SunDirectLighting[PixelPos].rgb * RTXPTDenoiserSigmaUnpackShadow(t_SunShadow[PixelPos]);
+#    endif
         const float3 LayerRadiance = RTXPTSceneRadiance(WorkingRadiance);
         u_OutputColor[PixelPos].xyz = min(u_OutputColor[PixelPos].xyz + LayerRadiance, HLF_MAX.xxx);
     }

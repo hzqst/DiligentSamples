@@ -27,6 +27,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <string>
 
 #include "DeviceContext.h"
@@ -56,6 +57,9 @@ struct RTXPTNrdDenoiserFrameAttribs
     // a Prepare with SunShadow. SunDirection points from the surfaces to the sun.
     bool   SunShadow    = false;
     float3 SunDirection = float3{0, 0, 0};
+    // With no SIGMA, keep layer 0's packed BSDF on graphics and release the
+    // path-tracer outputs after prepare, before NRD reads its own guides.
+    std::function<void()> ReleasePathTraceInputs;
 };
 
 // Per-layer standalone NRD shared by the Sample and embedded realtime views: one NRD instance per

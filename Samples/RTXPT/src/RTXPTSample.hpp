@@ -181,6 +181,8 @@ private:
     void                                DrainAsyncPrefix();
     bool                                CanUseAsyncPrefix() const;
     void                                ReleaseRRInputs(IDeviceContext* Context);
+    void                                ReleaseSRInputs(IDeviceContext* Context);
+    void                                FinishAsyncGraphics();
     void                                ReleasePrefixResources(IDeviceContext* Context);
     void                                RunAsyncPrefixValidation();
     void                                InstallAsyncValidationErrorCounter(IEngineFactory* pFactory);
@@ -213,7 +215,7 @@ private:
     void                                BeginRealtimeFrameResetScope();
     void                                InvalidatePreviousFrameConstants();
     bool                                RunReferencePathTraceAndPostProcess();
-    bool                                Denoise();
+    bool                                Denoise(bool ReleaseAfterPrepare);
     bool                                RunRealtimePostProcess();
     bool                                RunRealtimeNoDenoiserFinalMerge();
     bool                                PresentRealtimeFinalOutput();
@@ -235,6 +237,8 @@ private:
     std::vector<ImmediateContextCreateInfo> m_AsyncContextInfo;
     bool                                    m_HybridDenoisingLayers = true;
     bool                                    m_EnableAsyncPrefix     = false;
+    bool                                    m_AsyncNrd              = false;
+    Uint64                                  m_AsyncNrdFrames        = 0;
     bool                                    m_CreateAsyncQueue      = false;
     bool                                    m_AsyncInputsPrepared   = false;
     bool                                    m_AsyncPrefixReady      = false;

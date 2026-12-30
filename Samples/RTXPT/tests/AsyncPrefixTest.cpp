@@ -76,11 +76,14 @@ try
         Require(B != nullptr, "buffer allocation");
         return B;
     };
-    auto Early    = Allocate("prefix scratch", 4);
-    auto Shared   = Allocate("late RR input", 4);
-    auto Output   = Allocate("consumer history", 4 * 128);
-    auto Readback = Allocate("result", 4 * 128, true);
-    auto Common   = [](IDeviceContext* C, IBuffer* B) {
+    auto             Early         = Allocate("prefix scratch", 4);
+    auto             Shared        = Allocate("late RR input", 4);
+    constexpr Uint32 FramesPerPath = 128;
+    constexpr Uint32 FrameCount    = 2 * FramesPerPath;
+    auto             Snapshot      = Allocate("graphics snapshot", 4);
+    auto             Output        = Allocate("consumer history", 4 * FrameCount);
+    auto             Readback      = Allocate("result", 4 * FrameCount, true);
+    auto             Common        = [](IDeviceContext* C, IBuffer* B) {
         StateTransitionDesc Barrier{B, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_COMMON, STATE_TRANSITION_FLAG_UPDATE_STATE};
         C->TransitionResourceStates(1, &Barrier);
     };
@@ -118,33 +121,45 @@ try
     if (Probe) Require(Probe->Release() == 0, "the idle second queue retained a released object");
     // A shared single-slot input must not be overwritten until the previous
     // graphics consumer finishes. No CPU wait occurs inside each 32-frame run.
-    for (Uint32 Frame = 0; Frame < 128; ++Frame)
+    for (Uint32 Frame = 0; Frame < FrameCount; ++Frame)
     {
-        Scheduler.Begin();
+        const bool SR = Frame >= FramesPerPath;
+        Scheduler.Begin(SR ? AsyncPrefix::Mode::SuperResolution : AsyncPrefix::Mode::RayReconstruction);
         Uint32 Value = Frame * 7919 + 17;
         Compute->UpdateBuffer(Early, 0, 4, &Value, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        Scheduler.JoinPreviousGraphics();
+        if (!SR) Scheduler.JoinPreviousGraphics();
         Compute->CopyBuffer(Early, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Shared, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Compute, Shared);
         Scheduler.Submit();
-        Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Require(Scheduler.IsGraphicsPending(), "missing graphics dependency");
+        if (SR)
+            Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Snapshot, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        else
+            Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Graphics, Shared);
         Scheduler.EndGraphics();
+        Require(!Scheduler.IsGraphicsPending(), "graphics release still pending");
+        if (SR)
+        {
+            // As in NRD merge, read only the graphics copy after releasing the PT input.
+            Graphics->CopyBuffer(Snapshot, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            Graphics->Flush();
+        }
         Scheduler.FinishFrame();
         // Exercise switching away from async and back without resetting fences.
         if ((Frame + 1) % 32 == 0) Scheduler.Drain();
     }
-    Graphics->CopyBuffer(Output, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, 0, 4 * 128, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Graphics->CopyBuffer(Output, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, 0, 4 * FrameCount, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     Graphics->Flush();
     Graphics->WaitForIdle();
     void* Data = nullptr;
     Graphics->MapBuffer(Readback, MAP_READ, MAP_FLAG_DO_NOT_WAIT, Data);
     Require(Data != nullptr, "map result");
-    for (Uint32 Frame = 0; Frame < 128; ++Frame)
+    for (Uint32 Frame = 0; Frame < FrameCount; ++Frame)
         Require(Frame * 7919 + 17 == static_cast<Uint32*>(Data)[Frame], "stale or overwritten cross-queue input");
     Graphics->UnmapBuffer(Readback, MAP_READ);
     Require(Errors == 0, "validation errors");
-    std::cout << "PASS: 128 cross-queue frames, four drain/re-entry cycles, idle-queue release\n";
+    std::cout << "PASS: 128 RR and 128 SR frames, eight drain/re-entry cycles, idle-queue release\n";
     return 0;
 }
 catch (const std::exception& E)
