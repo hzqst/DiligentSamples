@@ -92,7 +92,8 @@ constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 // through glass (delta transmission), see the effects in front of the first surface they hit; no other ray sees them.
 // EntityLightOwner, 0 for none, replaces World for the shadow rays of the entity lights whose owner casts no shadows
 // (RTXPTSceneEntityLightDesc::OwnerCastsShadows): the host leaves the instances of that owner out of it. From a view
-// model those rays also include the bits of Camera that World lacks. Without it the lights shadow as the others.
+// model those rays also include the bits of Camera that World lacks, and leave out those of World that Camera lacks.
+// Without it the lights shadow as the others.
 struct RTXPTViewInstanceMasks
 {
     Uint8 Camera           = kRTXPTDefaultInstanceMask;
