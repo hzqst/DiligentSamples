@@ -148,16 +148,12 @@ bool RTXPTNrdDenoiser::Denoise(IDeviceContext* pContext, RTXPTPostProcessPass& P
     bool bInitOutput = true;
     for (Uint32 LayerIndex = Attribs.LayerCount; LayerIndex-- > 0;)
     {
-        const bool bSunShadow = Attribs.SunShadow && LayerIndex == 0;
-        ITexture*  pSnapshot  = LayerIndex == 0 && !bSunShadow && Attribs.ReleasePathTraceInputs ?
-            PostProcess.GetOrCreateBSDFSnapshot(*pRenderTargets) :
-            nullptr;
+        const bool                      bSunShadow     = Attribs.SunShadow && LayerIndex == 0;
         RTXPTDenoiserPostProcessAttribs PrepareAttribs = Attribs.PostProcess;
         PrepareAttribs.Method                          = Method;
         PrepareAttribs.PlaneIndex                      = LayerIndex;
         PrepareAttribs.InitOutput                      = bInitOutput;
         PrepareAttribs.SunShadow                       = bSunShadow;
-        PrepareAttribs.pBSDFSnapshot                   = pSnapshot ? pSnapshot->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS) : nullptr;
         PrepareAttribs.MiniConstants.params.x          = LayerIndex;
         PrepareAttribs.MiniConstants.params.y          = bInitOutput ? 1u : 0u;
         {
@@ -167,8 +163,6 @@ bool RTXPTNrdDenoiser::Denoise(IDeviceContext* pContext, RTXPTPostProcessPass& P
             InsertDenoiserPrepareOutputBarriers(pContext, *pRenderTargets, Attribs.PostProcess.pMergeOutputUAV, LayerIndex);
         }
         bInitOutput = false;
-        if (pSnapshot)
-            Attribs.ReleasePathTraceInputs();
 
         RTXPTNrdFrameAttribs NrdAttribs;
         NrdAttribs.pRenderTargets    = pRenderTargets;
@@ -197,7 +191,6 @@ bool RTXPTNrdDenoiser::Denoise(IDeviceContext* pContext, RTXPTPostProcessPass& P
         MergeAttribs.PlaneIndex                      = LayerIndex;
         MergeAttribs.HasValidation                   = bMergeValidation;
         MergeAttribs.SunShadow                       = bSunShadow;
-        MergeAttribs.pBSDFSnapshot                   = pSnapshot ? pSnapshot->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
         MergeAttribs.MiniConstants.params.x          = LayerIndex;
         MergeAttribs.MiniConstants.params.y          = bMergeValidation ? 1u : 0u;
         {

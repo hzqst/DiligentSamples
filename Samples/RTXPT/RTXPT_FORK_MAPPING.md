@@ -77,19 +77,12 @@ waits for the current prefix and runs native RR and presentation for frame N.
 There is no extra frame of image latency and no concurrent access to the live
 depth/motion/layer data by the graphics tail.
 
-For realtime SR, graphics converts PT depth and motion into the existing SR
-inputs and merges the current frame. Compute waits before BUILD for graphics
-to release the previous frame's PT outputs. With standalone NRD and
-`--async_nrd true` (experimental), layer 0 prepare also writes the three packed
-BSDF words into a graphics-only RGBA32_UINT texture (16 bytes per render pixel,
-allocated on demand). Graphics signals after prepare and confidence resolve.
-Layer 0 NRD dispatch, merge from the snapshot, SR and presentation can then
-overlap the next prefix. The snapshot merge has no layer or direct sunlight
-binding. The shared presets with SIGMA retain their own schedule.
-
-`--async_nrd false` (default) signals once the last merge and SR input
-conversion finish and skips the snapshot. This is also the release point with `--nrd false`.
-The two schedules use the same SR inputs and graphics-owned HDR output.
+For realtime SR, graphics finishes the current frame's merge, including
+all standalone NRD layers when enabled. It converts PT depth and motion
+into the existing SR inputs and signals release of the shared PT outputs.
+Compute waits for this signal before the next BUILD reuses those outputs.
+SR and presentation can overlap the next prefix using the graphics-owned
+HDR color and converted guides. This adds no frame of display latency.
 
 `AsyncPrefix` owns the two general fences and the scheduling boundary. RR
 submits the early prefix before installing the previous-graphics wait.

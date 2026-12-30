@@ -78,7 +78,6 @@ struct RTXPTPostProcessPipelineCreateInfo
     IBuffer*       pFrameConstants       = nullptr;
     bool           ComputeSupported      = false;
     bool           HybridDenoisingLayers = false;
-    bool           AsyncNrd              = false;
 };
 
 class RTXPTPostProcessPipeline

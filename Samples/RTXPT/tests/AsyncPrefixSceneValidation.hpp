@@ -43,14 +43,13 @@ void RTXPTSample::RunAsyncPrefixValidation()
     m_AsyncValidationEngineErrors = EngineErrors;
     if (Frame == FramesPerStage * StageCount)
     {
-        if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_AsyncPrefix.IsAvailable() &&
-            (m_AsyncFrames == 0 || (m_AsyncNrd && ShouldRunStandaloneNrd(m_RealtimeUI) && m_AsyncNrdFrames == 0)))
+        if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_AsyncPrefix.IsAvailable() && m_AsyncFrames == 0)
         {
             ++m_AsyncValidationFailures;
-            LOG_ERROR_MESSAGE("AsyncPrefix validation did not exercise the requested SR release point");
+            LOG_ERROR_MESSAGE("AsyncPrefix validation did not exercise SR scheduling");
         }
         LOG_INFO_MESSAGE("AsyncPrefix scene validation finished: failures=", m_AsyncValidationFailures,
-                         ", engine errors=", EngineErrors, ", async frames=", m_AsyncFrames, ", NRD releases=", m_AsyncNrdFrames);
+                         ", engine errors=", EngineErrors, ", async frames=", m_AsyncFrames);
     }
     if (Frame >= FramesPerStage * StageCount) return;
     const Uint32 Stage = Frame / FramesPerStage;

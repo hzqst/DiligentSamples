@@ -663,7 +663,6 @@ RTXPTSample::CommandLineStatus RTXPTSample::ProcessCommandLine(int argc, const c
     Args.Parse("sr_validation", m_ValidateSuperResolution);
     Args.Parse("rr_embedded_validation", m_ValidateEmbeddedReconstruction);
     Args.Parse("asyncPrefix", m_EnableAsyncPrefix);
-    Args.Parse("async_nrd", m_AsyncNrd);
     Args.Parse("hybrid_layers", m_HybridDenoisingLayers);
     const bool bAsyncQueueOption = Args.Parse("async_queue", m_CreateAsyncQueue);
     Args.Parse("async_validation", m_ValidateAsyncPrefix);
@@ -1151,7 +1150,6 @@ RTXPTSample::~RTXPTSample()
 {
     DrainAsyncPrefix();
     LOG_INFO_MESSAGE("RTXPT AsyncPrefix frames: ", m_AsyncFrames);
-    LOG_INFO_MESSAGE("RTXPT AsyncPrefix NRD releases: ", m_AsyncNrdFrames);
     const auto& RRStats = m_PostProcessPipeline.GetRayReconstructionPass().GetStats();
     LOG_INFO_MESSAGE("DLSS-RR totals: created=", RRStats.CreateCount, ", executed=", RRStats.ExecuteCount, ", resets=", RRStats.ResetCount);
     m_PostProcessPipeline.GetRayReconstructionPass().Reset();
@@ -1526,7 +1524,6 @@ void RTXPTSample::CreateSceneIndependentPasses()
     PostProcessCI.pFrameConstants       = m_FrameConstantsCB;
     PostProcessCI.ComputeSupported      = m_FeatureCaps.ComputeShaders;
     PostProcessCI.HybridDenoisingLayers = m_HybridDenoisingLayers;
-    PostProcessCI.AsyncNrd              = m_AsyncPrefix.IsAvailable() && IsStandaloneNrdAvailable();
     m_PostProcessPipeline.Initialize(m_pDevice, PostProcessCI);
     m_DenoisingGuidesBaker.Initialize(m_pDevice,
                                       m_pEngineFactory,
@@ -2180,7 +2177,7 @@ bool RTXPTSample::PresentRealtimeFinalOutput()
     return true;
 }
 
-bool RTXPTSample::Denoise(bool ReleaseAfterPrepare)
+bool RTXPTSample::Denoise()
 {
     if (!m_RealtimeUI.ActualUseStandaloneDenoiser())
         return true;
@@ -2219,13 +2216,6 @@ bool RTXPTSample::Denoise(bool ReleaseAfterPrepare)
     Attribs.FrameIndex        = m_FrameIndex;
     Attribs.TimeDeltaSeconds  = m_LastElapsedTimeSeconds > 0.0f ? m_LastElapsedTimeSeconds : -1.0f;
     Attribs.HistoryConfidence = true;
-    if (ReleaseAfterPrepare)
-    {
-        Attribs.ReleasePathTraceInputs = [this]() {
-            FinishAsyncGraphics();
-            ++m_AsyncNrdFrames;
-        };
-    }
     Attribs.ResetHistory =
         HasRealtimeResetFlag(m_CurrentFrameRealtimeReset, RTXPT_REALTIME_RESET_NRD_HISTORY) ||
         HasRealtimeResetFlag(m_CurrentFrameRealtimeReset, RTXPT_REALTIME_RESET_REALTIME_CACHES);
@@ -2246,31 +2236,25 @@ bool RTXPTSample::RunRealtimePostProcess()
     if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::DLSSRR)
         return PresentRealtimeFinalOutput();
 
-    const bool SR           = m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_CurrentSuperResolutionFrame.Enabled;
-    const bool Nrd          = ShouldRunStandaloneNrd(m_RealtimeUI);
-    const bool EarlyRelease = Nrd && m_AsyncNrd && m_AsyncPrefix.GetMode() == AsyncPrefix::Mode::SuperResolution;
-    // Only the early NRD release needs the converted depth and motion before denoising.
-    auto PrepareSR = [this]() {
+    if (ShouldRunStandaloneNrd(m_RealtimeUI))
+    {
+        if (!Denoise())
+            return false;
+    }
+    else if (!RunRealtimeNoDenoiserFinalMerge())
+        return false;
+
+    // The last merge reads the layer buffer. Convert depth and motion before
+    // releasing the PT outputs so SR can run on graphics-owned inputs.
+    if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_CurrentSuperResolutionFrame.Enabled)
+    {
         RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::SuperResolutionInputs};
         if (!m_PostProcessPipeline.PrepareRealtimeSuperResolution(m_pImmediateContext, m_RenderTargets))
         {
             RecordRealtimePathTraceStatus("Realtime super-resolution input preparation failed");
             return false;
         }
-        return true;
-    };
-    if (EarlyRelease && !PrepareSR())
-        return false;
-    if (Nrd)
-    {
-        if (!Denoise(EarlyRelease))
-            return false;
     }
-    else if (!RunRealtimeNoDenoiserFinalMerge())
-        return false;
-
-    if (SR && !EarlyRelease && !PrepareSR())
-        return false;
     FinishAsyncGraphics();
     return PresentRealtimeFinalOutput();
 }
@@ -2991,12 +2975,6 @@ void RTXPTSample::UpdateUI()
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip(bAsyncQueue ? "Overlap path tracing with previous-frame DLSS-RR or SR." :
                                                     "No async queue was created. Restart with --async_queue true (D3D12 or Vulkan).");
-                if (bAsyncQueue && m_EnableAsyncPrefix && m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && ShouldRunStandaloneNrd(m_RealtimeUI))
-                {
-                    ImGui::Checkbox("Overlap NRD layer 0 (experimental)", &m_AsyncNrd);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Release PT inputs before NRD dispatch. Uses 16 extra bytes per render pixel and may reduce throughput.");
-                }
                 ImGui::BeginDisabled(m_RealtimeUI.ActualSamplesPerPixel() != 1);
                 ResetRealtimeOnChange(ImGui::Combo("Sub-sampling rate", &m_RealtimeUI.RealtimeSubSamplingMode, "1 spp\0Three quarters\0Half\0Quarter\0"), "Sub-sampling rate changed");
                 ResetRealtimeOnChange(ImGui::Combo("Sub-sampling pattern", &m_RealtimeUI.RealtimeSubSamplingPattern, "Random per block\0Stochastic compacted\0Block stratified\0Sobol block\0"), "Sub-sampling pattern changed");

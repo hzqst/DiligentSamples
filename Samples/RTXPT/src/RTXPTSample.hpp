@@ -215,7 +215,7 @@ private:
     void                                BeginRealtimeFrameResetScope();
     void                                InvalidatePreviousFrameConstants();
     bool                                RunReferencePathTraceAndPostProcess();
-    bool                                Denoise(bool ReleaseAfterPrepare);
+    bool                                Denoise();
     bool                                RunRealtimePostProcess();
     bool                                RunRealtimeNoDenoiserFinalMerge();
     bool                                PresentRealtimeFinalOutput();
@@ -237,8 +237,6 @@ private:
     std::vector<ImmediateContextCreateInfo> m_AsyncContextInfo;
     bool                                    m_HybridDenoisingLayers = true;
     bool                                    m_EnableAsyncPrefix     = false;
-    bool                                    m_AsyncNrd              = false;
-    Uint64                                  m_AsyncNrdFrames        = 0;
     bool                                    m_CreateAsyncQueue      = false;
     bool                                    m_AsyncInputsPrepared   = false;
     bool                                    m_AsyncPrefixReady      = false;

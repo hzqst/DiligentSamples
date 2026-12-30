@@ -77,10 +77,10 @@ try
         return B;
     };
     auto             Early         = Allocate("prefix scratch", 4);
-    auto             Shared        = Allocate("late RR input", 4);
+    auto             Shared        = Allocate("shared PT output", 4);
     constexpr Uint32 FramesPerPath = 128;
     constexpr Uint32 FrameCount    = 2 * FramesPerPath;
-    auto             Snapshot      = Allocate("graphics snapshot", 4);
+    auto             SRInput       = Allocate("prepared SR input", 4);
     auto             Output        = Allocate("consumer history", 4 * FrameCount);
     auto             Readback      = Allocate("result", 4 * FrameCount, true);
     auto             Common        = [](IDeviceContext* C, IBuffer* B) {
@@ -133,7 +133,7 @@ try
         Scheduler.Submit();
         Require(Scheduler.IsGraphicsPending(), "missing graphics dependency");
         if (SR)
-            Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Snapshot, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SRInput, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         else
             Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Graphics, Shared);
@@ -141,8 +141,8 @@ try
         Require(!Scheduler.IsGraphicsPending(), "graphics release still pending");
         if (SR)
         {
-            // As in NRD merge, read only the graphics copy after releasing the PT input.
-            Graphics->CopyBuffer(Snapshot, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            // SR consumes the converted input after the next prefix can reuse the PT output.
+            Graphics->CopyBuffer(SRInput, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             Graphics->Flush();
         }
         Scheduler.FinishFrame();

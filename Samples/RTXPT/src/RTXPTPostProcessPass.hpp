@@ -51,7 +51,6 @@ struct IRenderStateCache;
 enum class RTXPTPostProcessPassSet
 {
     All,
-    AllWithAsyncNrd,
     // The current-frame merge of RealtimeRaw.
     RealtimeRaw,
     // The REBLUR prepare and merge passes of RealtimeNative.
@@ -69,10 +68,6 @@ enum class RTXPTPostProcessPassId : Uint32
     ReblurDenoiserPrepareInputs,
     RelaxDenoiserFinalMerge,
     ReblurDenoiserFinalMerge,
-    RelaxSnapshotPrepare,
-    ReblurSnapshotPrepare,
-    RelaxSnapshotMerge,
-    ReblurSnapshotMerge,
     NoDenoiserFinalMerge,
     DLSSRRDenoiserPrepareInputs,
     NrdConfidenceClear,
@@ -92,8 +87,6 @@ struct RTXPTDenoiserPostProcessAttribs
     // Layer 0 of a frame with the sun shadow denoiser: prepare packs SunHitDistance into the SIGMA penumbra, and the
     // merge adds SunDirectLighting times the denoised SunShadow.
     bool SunShadow = false;
-    // Layer 0 only. Prepare writes the UAV and merge reads the SRV after the queue handoff.
-    ITextureView* pBSDFSnapshot = nullptr;
     // Internal scratch for the clear -> prepare/scatter -> resolve sequence.
     ITextureView* pHistoryConfidenceCoverageUAV = nullptr;
     // RR prepare only: distinct render-size UAVs, owned by the caller.
@@ -121,15 +114,14 @@ struct RTXPTPostProcessPassStats
 class RTXPTPostProcessPass
 {
 public:
-    void      Reset();
-    bool      Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet = RTXPTPostProcessPassSet::All, bool HybridDenoisingLayers = false);
-    bool      RunDenoisingLayersDebugViz(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
-    ITexture* GetOrCreateBSDFSnapshot(const RTXPTRenderTargets& Targets);
-    bool      RunDenoiserPrepare(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
-    bool      RunDenoiserFinalMerge(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
-    bool      RunNoDenoiserFinalMerge(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
-    bool      RunDLSSRRDenoiserPrepareInputs(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
-    bool      RunDLSSRRDenoiserPrepareInputs(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets);
+    void Reset();
+    bool Initialize(IRenderDevice* pDevice, IEngineFactory* pEngineFactory, IRenderStateCache* pStateCache, IBuffer* pFrameConstants, bool ComputeSupported, RTXPTPostProcessPassSet PassSet = RTXPTPostProcessPassSet::All, bool HybridDenoisingLayers = false);
+    bool RunDenoisingLayersDebugViz(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
+    bool RunDenoiserPrepare(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
+    bool RunDenoiserFinalMerge(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
+    bool RunNoDenoiserFinalMerge(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
+    bool RunDLSSRRDenoiserPrepareInputs(IDeviceContext* pContext, const RTXPTDenoiserPostProcessAttribs& Attribs);
+    bool RunDLSSRRDenoiserPrepareInputs(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets);
 
     bool                             IsReady() const { return m_Stats.Ready; }
     const RTXPTPostProcessPassStats& GetStats() const { return m_Stats; }
@@ -154,10 +146,8 @@ private:
     RefCntAutoPtr<IBuffer>                                                         m_MiniConstants;
     RefCntAutoPtr<IRenderDevice>                                                   m_Device;
     RefCntAutoPtr<ITexture>                                                        m_HistoryConfidenceCoverage;
-    RefCntAutoPtr<ITexture>                                                        m_BSDFSnapshot;
     RTXPTPostProcessPassStats                                                      m_Stats;
     bool                                                                           m_HybridDenoisingLayers = false;
-    bool                                                                           m_HasSnapshotPasses     = false;
 };
 
 } // namespace Diligent

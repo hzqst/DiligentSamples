@@ -116,7 +116,7 @@ bool RTXPTPostProcessPipeline::Initialize(IRenderDevice* pDevice, const RTXPTPos
 
     m_Stats.RealtimeMergeStageReady =
         m_PostProcessPass.Initialize(pDevice, CreateInfo.pEngineFactory, CreateInfo.pStateCache, CreateInfo.pFrameConstants,
-                                     CreateInfo.ComputeSupported, CreateInfo.AsyncNrd ? RTXPTPostProcessPassSet::AllWithAsyncNrd : RTXPTPostProcessPassSet::All, CreateInfo.HybridDenoisingLayers);
+                                     CreateInfo.ComputeSupported, RTXPTPostProcessPassSet::All, CreateInfo.HybridDenoisingLayers);
     if (!m_Stats.RealtimeMergeStageReady)
     {
         DEV_ERROR("RTXPT realtime post-process pass failed to initialize");

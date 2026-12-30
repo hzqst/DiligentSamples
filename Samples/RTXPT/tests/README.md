@@ -344,7 +344,7 @@ Build `tests/build_async_prefix_test.bat` in a VS 2022 x64 Native Tools prompt.
 Run `%TEMP%/AsyncPrefixTest/AsyncPrefixTest.exe D3D12|Vk <engine-DLL>`.
 The production scheduler transports 128 independently predicted values per
 path through the RR late wait and the SR wait before BUILD. The SR consumer
-reads a graphics snapshot after signaling release. The test checks readback,
+reads its prepared input after signaling release. The test checks readback,
 eight drain/re-entry cycles and validation errors. Vulkan uses two queues from the same family.
 Before that it keeps the new context 1 idle and releases a buffer used by both
 queues; on D3D12 the native resource must be destroyed after the per-frame
@@ -359,10 +359,10 @@ Reference/realtime switching, animation fallback, quarter-rate compaction and a
 camera cut. A real animated scene is also required; toggling the animation flag
 in the static convergence scene does not validate skinning.
 
-Use `--aa sr --nrd true --async_nrd true --nrd_method reblur` or substitute `--nrd_method relax` in
-place of `--aa rr` to run the same sequence with SR. Check the final failure
-count, engine errors, async frames and NRD releases. Repeat with
-`--async_queue false` for the single-queue fallback (both counts must be zero).
+Replace `--aa rr` with `--aa sr --nrd true --nrd_method reblur` to run the
+same sequence with SR. Repeat with `--nrd_method relax` and with `--nrd false`.
+Check for zero failures and engine errors, and a positive async frame count
+on a supported device. With `--async_queue false` the count must be zero.
 
 For steady-state SR, use `--realtime true --aa sr --async_queue true --vsync false`.
 Keep the scene, render settings and NRD method fixed across these runs.
@@ -370,9 +370,8 @@ Keep the scene, render settings and NRD method fixed across these runs.
 | Flags | Graphics release |
 | --- | --- |
 | `--asyncPrefix false` | Serial control |
-| `--asyncPrefix true --nrd false` | After current-frame merge, without NRD |
-| `--asyncPrefix true --nrd true --async_nrd false` | After NRD merge 0 |
-| `--asyncPrefix true --nrd true --async_nrd true` | After NRD prepare 0 and confidence resolve |
+| `--asyncPrefix true --nrd false` | After final merge and SR guide conversion |
+| `--asyncPrefix true --nrd true` | After NRD merge 0 and SR guide conversion |
 
 For both `--hybrid_layers` settings compare HDR captures before and after
 SR (`--hdr_capture_processed false|true`) against the corresponding serial
@@ -383,10 +382,11 @@ for the serial capture because the validation sequence toggles AsyncPrefix.
 Measure separately without capture or validation. With
 `--gpu_profile true --gpu_profile_csv <path>`, sort complete rows by frame,
 discard warm-up and use successive `Total_end_s` differences for throughput.
-Check `PrefixEarly_queue` is 1 and `NRDDispatch0_queue` and `SR_queue` are 0.
-Intersect the next frame's `PrefixEarly` time interval with the current
-frame's `NRDDispatch0`, `NRDMerge0` and `SR`. The next prefix must start
-after `SRInputs` and `NRDPrepare0`. Allow for timestamp calibration error.
+For async frames check that `PrefixEarly_queue` is 1 and `SRInputs_queue`
+and `SR_queue` are 0. With NRD, `NRDMerge0` must finish on graphics before
+`SRInputs`. The next frame's `PrefixEarly` must start after `SRInputs` and
+may overlap `SR`. Compare consecutive frames and allow for timestamp
+calibration error.
 
 **SR scheduling measurements (2026-12-30)**
 
@@ -396,30 +396,33 @@ render, hybrid layers, 1 spp, three layers, `--subsampling 0 --nee_type 0
 Medians in ms over 321 consecutive intervals after warm-up. All timing
 runs used two contexts, including the serial control.
 
-| Backend and NRD | Serial | After merge | After prepare | Next PT overlap with dispatch 0 after prepare |
-| --- | ---: | ---: | ---: | ---: |
-| D3D12 REBLUR | 9.634 | 9.598 | 10.389 | 1.750 |
-| D3D12 REBLUR repeat | 9.789 | 9.595 | 10.415 | 1.746 |
-| D3D12 RELAX | 10.152 | 10.120 | 10.279 | 2.558 |
-| Vulkan REBLUR | 16.832 | 16.921 | 17.044 | 0.000 |
+| Backend and NRD | Serial interval | Async interval | SR overlap with next prefix |
+| --- | ---: | ---: | ---: |
+| D3D12 REBLUR | 9.737 | 9.623 | 1.321 |
+| D3D12 REBLUR repeat | 9.631 | 9.551 | 1.313 |
+| D3D12 RELAX | 10.155 | 10.112 | 1.311 |
+| D3D12 without NRD | 7.862 | 7.928 | 1.371 |
+| Vulkan REBLUR | 16.793 | 16.975 | 0.000 |
 
-On the first D3D12 REBLUR run, moving release to prepare increased
-the median LightsBaker span from 0.364 to 2.088 ms and SR from 1.376
-to 2.054 ms. The longer concurrent passes outweighed the additional overlap.
-One frame in the repeat had inverted calibrated timestamps even for
-consecutive graphics passes. Treat individual cross-queue gaps with care.
-Vulkan used two queues in one graphics family and showed no overlap here.
-Early NRD release remains experimental and off by default.
+In every measured async interval the next prefix started after SR input
+conversion. On D3D12 it overlapped SR in all 321 samples per run, but SR
+itself took longer. Without NRD the frame interval increased slightly.
+Vulkan used two graphics queues in one family and showed no overlap on this
+device. AsyncPrefix remains opt-in.
 
 Both backends completed the 352-frame SR REBLUR lifecycle at validation
-level 2 with zero reported failures and engine errors, and 252 early
-releases including the trailing frames. D3D12 also exercised RELAX, SR
-without NRD, release after merge, RR, single-queue and animated BrainStem
-fallback at level 1. The fixed-step serial and early-release pre-SR HDR
-captures matched exactly for D3D12 hybrid REBLUR (static and moving),
-D3D12 legacy RELAX (odd size) and Vulkan hybrid RELAX. For D3D12 REBLUR,
-post-SR RGB RMSE reached 0.000405 with camera motion. Two serial captures
-also differed (RMSE 0.000399). Repeat the serial control for DLSS image tests.
+level 2 with zero reported failures and engine errors, and 252 async frames
+including the trailing frames. D3D12 also exercised RELAX, SR without NRD,
+RR and single-queue fallback at level 1. With `--scene programmer-art.scene.json
+--scene_animations true`, D3D12 captured finite HDR and recorded zero async
+frames with a second queue available. A separate `bistro_with_mirrors-rtxdi`
+run failed to allocate OutputColor before any async frame ran.
+
+Fixed-step pre-SR HDR matched the serial controls exactly for D3D12 hybrid
+REBLUR (static and moving), legacy RELAX (odd size), SR without NRD and
+Vulkan hybrid RELAX. D3D12 post-SR frame 20 also matched for both layouts.
+Repeat the serial control for DLSS image tests. Two serial REBLUR captures
+differed by an RGB RMSE of 0.000251.
 
 Current evidence (2026-10-26; **not final acceptance**):
 
