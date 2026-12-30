@@ -56,12 +56,14 @@ namespace PathTracer
         return instanceMask & g_Const.ptConsts.cameraInstanceInclusionMask;
     }
 
-    // The TLAS instance mask of the next ray of path, which leaves the camera or was scattered.
+    // The TLAS instance mask of the next ray of path, which leaves the camera or was scattered. A path only transmitted since
+    // the camera, as into water, does not meet what the view hides from its camera only; one reflected on its way does.
     inline uint GetScatterInstanceMask(const PathState path)
     {
         const uint instanceMask     = GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
         const bool scatteredDiffuse = !path.wasScatterSpecular() && !path.wasScatterDelta();
-        return scatteredDiffuse ? GetAmbientInstanceMask(instanceMask) : instanceMask;
+        const bool seenByCamera     = path.isTransmissionOnlyPath();
+        return (scatteredDiffuse || seenByCamera) ? GetAmbientInstanceMask(instanceMask) : instanceMask;
     }
 
 #if !RTXPT_USE_INLINE_VISIBILITY
@@ -481,6 +483,7 @@ namespace PathTracer
         path.setActive();
         path.setDeltaOnlyPath(true);
         path.setDeltaTransmissionPath(true);
+        path.setTransmissionOnlyPath(true);
         path.setFlag(PathFlags::seesViewModels);
         path.rayCone = RayCone::make(0.0, pixelConeSpreadAngle);
 
@@ -748,6 +751,7 @@ namespace PathTracer
         path.setScatterDelta((lobe & kBSDFLobeDelta) != 0u);
         path.setDeltaOnlyPath(path.isDeltaOnlyPath() && ((lobe & kBSDFLobeDelta) != 0u));
         path.setDeltaTransmissionPath(path.isDeltaTransmissionPath() && ((lobe & kBSDFLobeDeltaTransmission) != 0u));
+        path.setTransmissionOnlyPath(path.isTransmissionOnlyPath() && isTransmission);
 
         if (isTransmission)
             UpdateNestedDielectricsOnScatterTransmission(surfaceData.shadingData, path, workingContext);

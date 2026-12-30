@@ -36,7 +36,10 @@ enum class PathFlags
     // boundaries: its next ray sees the effects (PathTracerEffects.hlsli).
     deltaTransmissionPath           = (1 << 11),
     deltaOnlyPath                   = (1 << 12),
-    deltaTreeExplorer               = (1 << 13),
+    // The path left the camera and has only been transmitted since, through smooth or rough surfaces: what it hits shows in
+    // the view as if seen straight, not in a reflection. deltaTransmissionPath is the part of it through smooth ones alone.
+    // Takes the bit of the delta tree explorer flag of RTXPT, which the fork does not use.
+    transmissionOnlyPath            = (1 << 13),
     denoisingLayerIndexBit0            = (1 << 14),
     denoisingLayerIndexBit1            = (1 << 15),
     denoisingLayerOnPlane              = (1 << 16),
@@ -139,6 +142,7 @@ struct PathState
     bool wasScatterDelta() { return hasFlag(PathFlags::delta); }
     bool isInsideDielectricVolume() { return hasFlag(PathFlags::insideDielectricVolume); }
     bool isDeltaTransmissionPath() { return hasFlag(PathFlags::deltaTransmissionPath); }
+    bool isTransmissionOnlyPath() { return hasFlag(PathFlags::transmissionOnlyPath); }
     bool isDeltaOnlyPath() { return hasFlag(PathFlags::deltaOnlyPath); }
     bool isTerminatingAtNextBounce() { return hasFlag(PathFlags::terminateAtNextBounce); }
 
@@ -160,6 +164,7 @@ struct PathState
     void setScatterDelta(bool value = true) { setFlag(PathFlags::delta, value); }
     void setInsideDielectricVolume(bool value = true) { setFlag(PathFlags::insideDielectricVolume, value); }
     void setDeltaTransmissionPath(bool value = true) { setFlag(PathFlags::deltaTransmissionPath, value); }
+    void setTransmissionOnlyPath(bool value = true) { setFlag(PathFlags::transmissionOnlyPath, value); }
     void setDeltaOnlyPath(bool value = true) { setFlag(PathFlags::deltaOnlyPath, value); }
 
     bool hasFlag(PathFlags flag)
