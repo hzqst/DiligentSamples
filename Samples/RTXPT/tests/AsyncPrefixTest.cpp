@@ -76,14 +76,20 @@ try
         Require(B != nullptr, "buffer allocation");
         return B;
     };
-    auto             Early         = Allocate("prefix scratch", 4);
-    auto             Shared        = Allocate("shared PT output", 4);
-    constexpr Uint32 FramesPerPath = 128;
-    constexpr Uint32 FrameCount    = 2 * FramesPerPath;
-    auto             SRInput       = Allocate("prepared SR input", 4);
-    auto             Output        = Allocate("consumer history", 4 * FrameCount);
-    auto             Readback      = Allocate("result", 4 * FrameCount, true);
-    auto             Common        = [](IDeviceContext* C, IBuffer* B) {
+    constexpr Uint32 FramesPerMode  = 128;
+    constexpr Uint32 FrameCount     = 2 * FramesPerMode;
+    constexpr Uint32 FramesPerDrain = 32;
+    // A distinct value per frame exposes stale and overwritten inputs.
+    const auto ExpectedValue = [](Uint32 Frame) {
+        return Frame * 7919 + 17;
+    };
+
+    auto Early    = Allocate("prefix scratch", 4);
+    auto Shared   = Allocate("shared PT output", 4);
+    auto SRInput  = Allocate("prepared SR input", 4);
+    auto Output   = Allocate("consumer history", 4 * FrameCount);
+    auto Readback = Allocate("result", 4 * FrameCount, true);
+    auto Common   = [](IDeviceContext* C, IBuffer* B) {
         StateTransitionDesc Barrier{B, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_COMMON, STATE_TRANSITION_FLAG_UPDATE_STATE};
         C->TransitionResourceStates(1, &Barrier);
     };
@@ -120,25 +126,25 @@ try
     Device->ReleaseStaleResources();
     if (Probe) Require(Probe->Release() == 0, "the idle second queue retained a released object");
     // A shared single-slot input must not be overwritten until the previous
-    // graphics consumer finishes. No CPU wait occurs inside each 32-frame run.
+    // graphics consumer finishes. No CPU wait occurs between two drains.
     for (Uint32 Frame = 0; Frame < FrameCount; ++Frame)
     {
-        const bool SR = Frame >= FramesPerPath;
+        const bool SR = Frame >= FramesPerMode;
         Scheduler.Begin(SR ? AsyncPrefix::Mode::SuperResolution : AsyncPrefix::Mode::RayReconstruction);
-        Uint32 Value = Frame * 7919 + 17;
+        const Uint32 Value = ExpectedValue(Frame);
         Compute->UpdateBuffer(Early, 0, 4, &Value, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         if (!SR) Scheduler.JoinPreviousGraphics();
         Compute->CopyBuffer(Early, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Shared, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Compute, Shared);
         Scheduler.Submit();
-        Require(Scheduler.IsGraphicsPending(), "missing graphics dependency");
+        Require(Scheduler.IsInputReleasePending(), "missing graphics dependency");
         if (SR)
             Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SRInput, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         else
             Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Graphics, Shared);
-        Scheduler.EndGraphics();
-        Require(!Scheduler.IsGraphicsPending(), "graphics release still pending");
+        Scheduler.SignalInputRelease();
+        Require(!Scheduler.IsInputReleasePending(), "graphics release still pending");
         if (SR)
         {
             // SR consumes the converted input after the next prefix can reuse the PT output.
@@ -147,7 +153,7 @@ try
         }
         Scheduler.FinishFrame();
         // Exercise switching away from async and back without resetting fences.
-        if ((Frame + 1) % 32 == 0) Scheduler.Drain();
+        if ((Frame + 1) % FramesPerDrain == 0) Scheduler.Drain();
     }
     Graphics->CopyBuffer(Output, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Readback, 0, 4 * FrameCount, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     Graphics->Flush();
@@ -156,10 +162,11 @@ try
     Graphics->MapBuffer(Readback, MAP_READ, MAP_FLAG_DO_NOT_WAIT, Data);
     Require(Data != nullptr, "map result");
     for (Uint32 Frame = 0; Frame < FrameCount; ++Frame)
-        Require(Frame * 7919 + 17 == static_cast<Uint32*>(Data)[Frame], "stale or overwritten cross-queue input");
+        Require(ExpectedValue(Frame) == static_cast<Uint32*>(Data)[Frame], "stale or overwritten cross-queue input");
     Graphics->UnmapBuffer(Readback, MAP_READ);
     Require(Errors == 0, "validation errors");
-    std::cout << "PASS: 128 RR and 128 SR frames, eight drain/re-entry cycles, idle-queue release\n";
+    std::cout << "PASS: " << FramesPerMode << " RR and " << FramesPerMode << " SR frames, "
+              << FrameCount / FramesPerDrain << " drain/re-entry cycles, idle-queue release\n";
     return 0;
 }
 catch (const std::exception& E)

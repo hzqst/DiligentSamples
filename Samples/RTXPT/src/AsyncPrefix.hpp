@@ -84,16 +84,16 @@ public:
     bool            IsAvailable() const { return m_Compute && m_GraphicsFence && m_ComputeFence; }
     IDeviceContext* GetContext() const { return m_Compute; }
 
-    void Begin(Mode Path = Mode::RayReconstruction)
+    void Begin(Mode NewMode)
     {
         // A serial frame or a resource rebuild may have populated prefix inputs.
         if (!IsActive())
             SignalGraphics();
         // SR consumes the raw PT outputs on graphics. The previous release is
         // required before BUILD, while RR can defer its wait until RR prepare.
-        if (!IsActive() || Path == Mode::SuperResolution)
+        if (!IsActive() || NewMode == Mode::SuperResolution)
             m_Compute->DeviceWaitForFence(m_GraphicsFence, m_GraphicsValue);
-        m_Mode = Path;
+        m_Mode = NewMode;
         m_Compute->BeginDebugGroup("RTXPT AsyncPrefix early");
     }
 
@@ -112,15 +112,15 @@ public:
         m_Compute->EnqueueSignal(m_ComputeFence, ++m_ComputeValue);
         m_Compute->Flush();
         m_Graphics->DeviceWaitForFence(m_ComputeFence, m_ComputeValue);
-        m_GraphicsPending = true;
+        m_InputReleasePending = true;
     }
 
     // Signal as soon as the last graphics consumer of the shared inputs finishes.
     // Graphics-only work can continue in the next submission.
-    void EndGraphics()
+    void SignalInputRelease()
     {
         SignalGraphics();
-        m_GraphicsPending = false;
+        m_InputReleasePending = false;
     }
 
     // The swap chain finishes only context 0. Call once per frame, also when the
@@ -145,13 +145,13 @@ public:
         m_Graphics->WaitForIdle();
         m_Compute->InvalidateState();
         m_Graphics->InvalidateState();
-        m_Mode            = Mode::Inactive;
-        m_GraphicsPending = false;
+        m_Mode                = Mode::Inactive;
+        m_InputReleasePending = false;
     }
 
     bool IsActive() const { return m_Mode != Mode::Inactive; }
     Mode GetMode() const { return m_Mode; }
-    bool IsGraphicsPending() const { return m_GraphicsPending; }
+    bool IsInputReleasePending() const { return m_InputReleasePending; }
 
 private:
     void SignalGraphics()
@@ -162,8 +162,8 @@ private:
     RefCntAutoPtr<IDeviceContext> m_Graphics, m_Compute;
     RefCntAutoPtr<IFence>         m_GraphicsFence, m_ComputeFence;
     Uint64                        m_GraphicsValue = 0, m_ComputeValue = 0;
-    Mode                          m_Mode            = Mode::Inactive;
-    bool                          m_GraphicsPending = false;
+    Mode                          m_Mode                = Mode::Inactive;
+    bool                          m_InputReleasePending = false;
 };
 
 } // namespace Diligent

@@ -119,8 +119,8 @@ not run, as `Present` does for context 0. Objects are released for both
 queues, and an idle queue that never submits would otherwise hold them, GPU
 descriptors in particular, until an `IdleGPU` (#284).
 Runtime overlap requires realtime DLSS-RR or SR, ready passes,
-no guide debug view and no enabled scene animation. Reference, TAA and NRD
-without SR retain serial execution. `--async_validation true` exercises switching,
+no guide debug view and no enabled scene animation. Reference and all realtime
+modes other than RR and SR retain serial execution. `--async_validation true` exercises switching,
 motion, odd resize, scene reload, Reference and animation fallback.
 
 GPU profiling retains asynchronous query collection and adds context IDs plus

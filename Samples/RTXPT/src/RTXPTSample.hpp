@@ -179,10 +179,10 @@ private:
     RefCntAutoPtr<ITextureView>         m_EmbeddedDisplaySRV;
     RTXPTBlitPass                       m_EmbeddedBlit;
     void                                DrainAsyncPrefix();
-    bool                                CanUseAsyncPrefix() const;
+    AsyncPrefix::Mode                   SelectAsyncPrefixMode() const;
     void                                ReleaseRRInputs(IDeviceContext* Context);
-    void                                ReleaseSRInputs(IDeviceContext* Context);
-    void                                FinishAsyncGraphics();
+    void                                ReleaseSharedPTOutputs(IDeviceContext* Context);
+    void                                ReleaseAsyncInputs();
     void                                ReleasePrefixResources(IDeviceContext* Context);
     void                                RunAsyncPrefixValidation();
     void                                InstallAsyncValidationErrorCounter(IEngineFactory* pFactory);
