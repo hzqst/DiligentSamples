@@ -46,8 +46,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
     if (any(slots != 0u))
     {
-        const float  depth  = t_LocalShadowDepth[pixel];
-        const float3 origin = GetLocalShadowRayOrigin(pixel, GetLocalShadowPosition(pixel, depth), depth);
+        const float  depth        = t_LocalShadowDepth[pixel];
+        const float3 origin       = GetLocalShadowRayOrigin(pixel, GetLocalShadowPosition(pixel, depth), depth);
+        const uint   instanceMask = GetLocalShadowInstanceMask(pixel);
 
         for (uint i = 0; i < LOCAL_SHADOW_SLOTS_PER_PIXEL; ++i)
         {
@@ -58,7 +59,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
                 continue;
 
             const float3 lightPosition = t_LocalShadowLights[slot & LOCAL_SHADOW_LIGHT_INDEX_MASK].position.xyz;
-            const uint   visibility    = IsLocalShadowTargetVisible(origin, lightPosition, kLocalShadowLightRadius) ? LOCAL_SHADOW_VISIBILITY_MAX : 0u;
+            const uint   visibility    = IsLocalShadowTargetVisible(origin, lightPosition, kLocalShadowLightRadius, instanceMask) ? LOCAL_SHADOW_VISIBILITY_MAX : 0u;
 
             traced[component] |= (slot | LOCAL_SHADOW_TRACED | (visibility << LOCAL_SHADOW_VISIBILITY_SHIFT)) << shift;
         }

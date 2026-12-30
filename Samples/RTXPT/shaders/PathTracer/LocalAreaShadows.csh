@@ -66,6 +66,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     {
         const float3 position = GetLocalShadowPosition(pixel, depth);
         const float3 origin   = GetLocalShadowRayOrigin(pixel, position, depth);
+        const uint   mask     = GetLocalShadowInstanceMask(pixel);
 
         for (uint i = 0; i < AREA_SHADOW_SAMPLES_PER_PIXEL; ++i)
         {
@@ -78,7 +79,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
             const float3 target = position + UnpackAreaShadowDirection(packed.x) * f16tof32(packed.y & AREA_SHADOW_HALF_MASK);
 
             total += weight;
-            if (IsLocalShadowTargetVisible(origin, target, kAreaShadowEndOffset))
+            if (IsLocalShadowTargetVisible(origin, target, kAreaShadowEndOffset, mask))
                 lit += weight;
         }
     }

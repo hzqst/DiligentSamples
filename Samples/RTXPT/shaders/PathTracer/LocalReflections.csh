@@ -75,14 +75,14 @@ uint4 PackReflectionHit(ReflectionHit hit, bool sunVisible)
     return packed;
 }
 
-// The closest surface on ray, by acceptReflectedSurface, whose texels a pixel covers viewDepth away and the length of the
+// The closest surface of instanceMask on ray, by acceptReflectedSurface, whose texels a pixel covers viewDepth away and the length of the
 // ray on. False without one.
-bool TraceReflectionRay(RayDesc ray, float viewDepth, out ReflectionHit hit)
+bool TraceReflectionRay(RayDesc ray, uint instanceMask, float viewDepth, out ReflectionHit hit)
 {
     hit = (ReflectionHit)0;
 
     RayQuery<RAY_FLAG_NONE> rayQuery;
-    rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, g_LocalShadow.instanceMask, ray);
+    rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
     while (rayQuery.Proceed())
     {
         if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -166,7 +166,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         ray.TMax    = kReflectionMaxDistance;
 
         ReflectionHit hit;
-        if (TraceReflectionRay(ray, depth, hit))
+        if (TraceReflectionRay(ray, GetLocalShadowInstanceMask(pixel), depth, hit))
             packed = PackReflectionHit(hit, IsReflectionHitSunlit(hit, depth + hit.distance));
         else
             packed = REFLECTION_HIT_MISS;

@@ -26,7 +26,8 @@ struct RTXPTLocalShadowConstants
     Uint32         OcclusionFrame;
     float          OcclusionRadius;
     float          ReflectionMaxRoughness;
-    Uint32         Padding[2];
+    Uint32         FirstPersonInstanceMask;
+    Uint32         Padding;
     float4         ToSun;
 };
 static_assert(sizeof(RTXPTLocalShadowConstants) == 112, "RTXPTLocalShadowConstants must match LocalShadowCommon.hlsli");
@@ -187,7 +188,7 @@ RTXPTErrorCode RTXPTLocalShadowPass::Trace(IRenderDevice* Device, IDeviceContext
         MapHelper<RTXPTLocalShadowConstants> Constants{Context, m_Constants, MAP_WRITE, MAP_FLAG_DISCARD};
         if (!Constants)
             return RTXPTErrorCode::ConstantsUpdateFailed;
-        *Constants = {Surfaces.PixelRays, Surfaces.Width, Surfaces.Height, Surfaces.InstanceMask, Rays.OcclusionFrame, Rays.OcclusionRadius, Rays.ReflectionMaxRoughness, {}, float4{Rays.ToSun, 0}};
+        *Constants = {Surfaces.PixelRays, Surfaces.Width, Surfaces.Height, Surfaces.InstanceMask, Rays.OcclusionFrame, Rays.OcclusionRadius, Rays.ReflectionMaxRoughness, Surfaces.FirstPersonInstanceMask, 0, float4{Rays.ToSun, 0}};
     }
 
     Context->SetPipelineState(Pass.PSO);
