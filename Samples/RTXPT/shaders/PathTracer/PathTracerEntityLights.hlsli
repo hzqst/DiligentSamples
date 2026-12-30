@@ -105,17 +105,21 @@ namespace PathTracer
     }
 
     // The TLAS instance mask of the shadow rays that leave the surface for an entity light whose owner casts no shadows
-    // (kEntityLightFlagOwnerCastsNoShadows): the view's owner mask (RTXPTViewInstanceMasks::EntityLightOwner), with the
-    // bits of the view models from a view model, or instanceMask, the mask of the other shadow rays, when the view has
-    // none. Keep in sync with GetOwnerLightMask (RTXPTEmbeddedRenderer.cpp).
+    // (kEntityLightFlagOwnerCastsNoShadows): the view's owner mask (RTXPTViewInstanceMasks::EntityLightOwner), or
+    // instanceMask, the mask of the other shadow rays, when the view has none. From a view model, the bits only the camera
+    // mask has join the owner mask, and those only the world mask has, of what the camera does not see, leave it. Keep in sync
+    // with GetOwnerLightMask (RTXPTEmbeddedRenderer.cpp).
     uint GetEntityLightOwnerInstanceMask(const bool viewModel, const uint instanceMask)
     {
         const uint ownerMask = g_Const.ptConsts.entityLightOwnerInclusionMask;
         if (ownerMask == 0u)
             return instanceMask;
 
-        const uint viewModelMask = g_Const.ptConsts.cameraInstanceInclusionMask & ~g_Const.ptConsts.worldInstanceInclusionMask;
-        return viewModel ? ownerMask | viewModelMask : ownerMask;
+        const uint cameraMask    = g_Const.ptConsts.cameraInstanceInclusionMask;
+        const uint worldMask     = g_Const.ptConsts.worldInstanceInclusionMask;
+        const uint viewModelMask = cameraMask & ~worldMask;
+        const uint worldOnlyMask = worldMask & ~cameraMask;
+        return viewModel ? (ownerMask & ~worldOnlyMask) | viewModelMask : ownerMask;
     }
 
     // The radiance, in working units and without the path throughput, that the view's entity lights reflect from the

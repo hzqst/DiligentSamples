@@ -384,7 +384,8 @@ struct RTXPTEmbeddedView::Impl
             return ViewModel ? Masks.Camera : Masks.World;
 
         const Uint8 ViewModelMask = static_cast<Uint8>(Masks.Camera & ~Masks.World);
-        return ViewModel ? static_cast<Uint8>(Masks.EntityLightOwner | ViewModelMask) : Masks.EntityLightOwner;
+        const Uint8 WorldOnlyMask = static_cast<Uint8>(Masks.World & ~Masks.Camera);
+        return ViewModel ? static_cast<Uint8>((Masks.EntityLightOwner & ~WorldOnlyMask) | ViewModelMask) : Masks.EntityLightOwner;
     }
 
     //Records what the image of the Reference view shows of the scene, and returns whether it changed since the last frame.
