@@ -118,7 +118,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         ray.TMin      = 0.0;
         ray.TMax      = g_LocalShadow.occlusionRadius;
 
-        distance = max(Bridge::traceHardShadowRayDistance(ray, GetLocalShadowInstanceMask(pixel)) / g_LocalShadow.occlusionRadius, kAmbientOcclusionMinDistance);
+        // Without what the view hides from its camera only: the surfaces under the feet of a first person body show.
+        distance = max(Bridge::traceHardShadowRayDistance(ray, g_LocalShadow.firstPersonInstanceMask) / g_LocalShadow.occlusionRadius, kAmbientOcclusionMinDistance);
     }
 
     u_AmbientOcclusionDistance[pixel] = distance;

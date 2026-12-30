@@ -48,6 +48,22 @@ namespace PathTracer
         return seesViewModels ? g_Const.ptConsts.cameraInstanceInclusionMask : g_Const.ptConsts.worldInstanceInclusionMask;
     }
 
+    // instanceMask without what the view hides from its camera only (RTXPTViewInstanceMasks), such as the body of a first
+    // person view. The surfaces that body covers show, those under its feet nearly black where the ambient light meets it:
+    // it casts the shadows of lights and shows in reflections, but takes no ambient light.
+    inline uint GetAmbientInstanceMask(uint instanceMask)
+    {
+        return instanceMask & g_Const.ptConsts.cameraInstanceInclusionMask;
+    }
+
+    // The TLAS instance mask of the next ray of path, which leaves the camera or was scattered.
+    inline uint GetScatterInstanceMask(const PathState path)
+    {
+        const uint instanceMask     = GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+        const bool scatteredDiffuse = !path.wasScatterSpecular() && !path.wasScatterDelta();
+        return scatteredDiffuse ? GetAmbientInstanceMask(instanceMask) : instanceMask;
+    }
+
 #if !RTXPT_USE_INLINE_VISIBILITY
     inline PathPayload MakeVisibilityPayload(uint2 pixelPos)
     {
@@ -287,7 +303,9 @@ namespace PathTracer
             const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
             // The lights that BSDF rays hit too keep the shadow of the own model, which those rays meet.
             const float ownShadowDistance = picked.sampleableByBSDF ? 0.0 : bsdfData.ownShadowDistance;
-            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, instanceMask);
+            const bool isEnvironment = picked.index < ctrl.EnvmapQuadNodeCount;
+            const uint visibilityMask = isEnvironment ? GetAmbientInstanceMask(instanceMask) : instanceMask;
+            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, visibilityMask);
             if (!visible)
                 continue;
 

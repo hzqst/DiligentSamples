@@ -22,6 +22,14 @@ namespace Bridge
         return backWinding != mirrored;
     }
 
+    // Whether material lets rays through its back faces: rays that find shadows (shadowRay) meet those of double-sided
+    // occluders.
+    bool cullsBackFaces(MaterialPTData material, bool shadowRay)
+    {
+        const bool occludes = shadowRay && (material.flags & kMaterialFlagDoubleSidedOcclusion) != 0u;
+        return (material.flags & kMaterialFlagCullBackFaces) != 0u && !occludes;
+    }
+
     // The share of the surface of subInstance that is there at worldPosition: none nearer to the camera than where it
     // starts to fade in, all of it from where the fade ends. The host forces the instances that fade, and those of an
     // opacity below 1 (getInstanceCoverage), non-opaque, so that their candidates are filtered whatever their materials.
@@ -64,7 +72,7 @@ namespace Bridge
         const MaterialPTData material = getMaterial(subInstance.MaterialID);
         if (visibilityRay && (material.flags & kMaterialFlagExcludeFromNEE) != 0u)
             return false;
-        const bool cull = (material.flags & kMaterialFlagCullBackFaces) != 0u;
+        const bool cull = cullsBackFaces(material, visibilityRay);
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
         const float instanceCoverage = getInstanceCoverage(subInstance, worldPosition);
         if (instanceCoverage <= 0.0)
@@ -99,15 +107,16 @@ namespace Bridge
         return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true);
     }
 
-    // Whether a ray in the direction objectRay meets subInstance, of material, where it is opaque.
-    bool isOpaqueAt(SubInstanceData subInstance, MaterialPTData material, uint triangleIndex, float2 barycentrics, float3 objectRay)
+    // Whether a ray in the direction objectRay, one that finds shadows or not (shadowRay), meets subInstance, of material,
+    // where it is opaque.
+    bool isOpaqueAt(SubInstanceData subInstance, MaterialPTData material, uint triangleIndex, float2 barycentrics, float3 objectRay, bool shadowRay)
     {
         if ((material.flags & kMaterialFlagAlphaBlend) != 0u || subInstance.opacity < 1.0)
             return false;
 
         GeometryVertexData v0, v1, v2;
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
-        if ((material.flags & kMaterialFlagCullBackFaces) != 0u && isBackFacing(subInstance, v0, v1, v2, objectRay))
+        if (cullsBackFaces(material, shadowRay) && isBackFacing(subInstance, v0, v1, v2, objectRay))
             return false;
 
         return getCoverage(material, interpolateTexCoord(v0, v1, v2, barycentrics)) >= 1.0;
@@ -123,7 +132,7 @@ namespace Bridge
         if ((material.flags & kMaterialFlagExcludeFromNEE) != 0u)
             return false;
 
-        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay);
+        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay, true);
     }
 
     // The candidate filter of the rays of reflections without noise: that of acceptOpaqueOccluder, but with the materials that
@@ -136,7 +145,7 @@ namespace Bridge
         if ((material.flags & liquidFlags) == liquidFlags)
             return false;
 
-        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay);
+        return isOpaqueAt(subInstance, material, triangleIndex, barycentrics, objectRay, false);
     }
 
     // Whether no occluder is on ray, by the hard shadows without noise of acceptOpaqueOccluder. With ignoreFaded, surfaces

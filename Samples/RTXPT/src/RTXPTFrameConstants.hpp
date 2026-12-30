@@ -87,7 +87,9 @@ constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 
 // The TLAS inclusion masks of a view's rays: a ray hits an instance only where the instance's mask shares a bit with
 // the ray's. Camera is the mask of the rays leaving the camera or a view model (RTXPTInstanceDesc::ViewModel), and
-// World the mask of the rays leaving any other surface. Neither may be zero. Effects is the mask of the effects the
+// World the mask of the rays leaving any other surface. Neither may be zero. The instances with a bit of World that
+// Camera lacks, but none of Camera, show in reflections and shadow the lights, but take no ambient light: neither that of
+// the environment nor that which diffuse reflections scatter meets them. Effects is the mask of the effects the
 // view sees (RTXPTSceneEffectDesc::Mask), 0 for none: its camera rays, and the rays that continue them straight
 // through glass (delta transmission), see the effects in front of the first surface they hit; no other ray sees them.
 // EntityLightOwner, 0 for none, replaces World for the shadow rays of the entity lights whose owner casts no shadows
