@@ -343,9 +343,10 @@ profiling; uninstrumented stages remain unavailable, not zero-cost measurements.
 Build `tests/build_async_prefix_test.bat` in a VS 2022 x64 Native Tools prompt.
 Run `%TEMP%/AsyncPrefixTest/AsyncPrefixTest.exe D3D12|Vk <engine-DLL>`.
 The production scheduler transports 128 independently predicted values per
-path through the RR late wait and the SR wait before BUILD. The SR consumer
-reads a graphics snapshot after signaling release. The test checks readback,
-eight drain/re-entry cycles and validation errors. Vulkan uses two queues from the same family.
+path through the RR late wait, the SR wait before BUILD and SR with a
+deferred graphics consumer. The SR consumer reads a graphics snapshot after
+signaling release. The test checks readback, twelve drain/re-entry cycles
+and validation errors. Vulkan uses two queues from the same family.
 Before that it keeps the new context 1 idle and releases a buffer used by both
 queues; on D3D12 the native resource must be destroyed after the per-frame
 `AsyncPrefix::FinishFrame` without any context `WaitForIdle` or `IdleGPU`
@@ -420,6 +421,60 @@ captures matched exactly for D3D12 hybrid REBLUR (static and moving),
 D3D12 legacy RELAX (odd size) and Vulkan hybrid RELAX. For D3D12 REBLUR,
 post-SR RGB RMSE reached 0.000405 with camera motion. Two serial captures
 also differed (RMSE 0.000399). Repeat the serial control for DLSS image tests.
+
+**Experimental NRD start times (2026-12-30)**
+
+For standalone SR + NRD with `--asyncPrefix true --async_nrd true`, compare
+`--async_nrd_start immediate` (default P4) with `build`, `lights` and `fill`.
+The latter three defer layer 0 dispatch, merge, SR and presentation by one
+frame. Entry repeats the previous image. Draining drops the pending result,
+including at shutdown. Allow an extra frame after the requested HDR capture.
+For these three runs add `--async_nrd_only true` to keep SR and presentation
+behind the prefix completion wait. Check the deferred evaluation count.
+
+Use the settings above and `--gpu_profile true --gpu_profile_csv <path>`.
+For PT frame N, intersect BUILD, LightsBaker and FILL with NRDDispatch0 and
+SR in **row N** for the delayed schedules, **row N-1** for immediate and
+the controls. The delayed tail in row N belongs to source N-1. Use the
+individual layer timings since the aggregate NRD stage spans two invocations.
+Use consecutive rows only, with N from 81 to 401. Compute each intersection
+as the positive part of the earlier end minus the later start before taking
+the median. Frame intervals use the same Total_end_s differences as above.
+
+D3D12 REBLUR, same setup as above, medians in ms. NRD0 denotes NRDDispatch0.
+
+| Schedule | Interval | LightsBaker | FILL | LightsBaker ∩ NRD0 | LightsBaker ∩ SR | FILL ∩ NRD0 | FILL ∩ SR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Serial | 9.700 | 0.363 | 5.022 | 0 | 0 | 0 | 0 |
+| Release after merge (P2) | 9.614 | 0.362 | 5.040 | 0 | 0 | 0 | 0 |
+| Immediate (P4) | 10.358 | 2.082 | 5.007 | 0 | 1.923 | 0 | 0 |
+| BUILD | 9.942 | 0.887 | 5.866 | 0.119 | 0.648 | 0 | 0.831 |
+| LightsBaker | 9.937 | 0.741 | 7.080 | 0.689 | 0 | 1.020 | 1.872 |
+| FILL | 10.201 | 0.362 | 7.741 | 0 | 0 | 1.895 | 1.875 |
+| BUILD, NRD only | 9.755 | 0.480 | 5.049 | 0.116 | 0 | 0 | 0 |
+| LightsBaker, NRD only | 9.790 | 0.746 | 5.870 | 0.695 | 0 | 0.987 | 0 |
+| FILL, NRD only | 10.044 | 0.362 | 6.514 | 0 | 0 | 1.900 | 0 |
+
+At FILL start all 321 intervals showed NRD0 overlap with FILL and none with
+LightsBaker (10 µs threshold). FILL itself got longer, even when SR waited.
+The earlier REBLUR sweep measured 9.577 / 10.415 / 10.200 ms for P2 / P4 /
+FILL. D3D12 RELAX measured 10.086 / 10.299 / 10.712 ms respectively. With
+RELAX, immediate P4 overlapped LightsBaker with NRD0 for 0.517 ms.
+With adaptive NEE (`--nee_type 2`), D3D12 REBLUR took 10.349 / 11.152 /
+10.925 ms for P2 / P4 / FILL. The P4 LightsBaker overlap with SR was
+1.960 ms and the FILL start increased FILL from 5.776 to 8.424 ms.
+Vulkan REBLUR executed 399 deferred evaluations in the FILL run, but NRD0
+started after Guides on all 321 measured frames. Timestamps alone cannot
+identify which hardware resource caused the slowdown. Keep the delayed
+schedules opt-in.
+
+Both backends completed the 352-frame FILL lifecycle at validation levels
+1 and 2 with zero reported failures or engine errors, 252 early releases
+and 245 deferred evaluations. Pre-SR HDR matched serial for the four cases
+above and for transparent-machines-proc-sky on D3D12 at all three delayed
+start times and FILL with NRD only. Against a fixed serial frame 20 on
+D3D12 REBLUR, repeated post-SR RGB RMSE reached 0.000573 for serial and
+0.000732 for FILL. Some runs in each group matched the control exactly.
 
 Current evidence (2026-10-26; **not final acceptance**):
 

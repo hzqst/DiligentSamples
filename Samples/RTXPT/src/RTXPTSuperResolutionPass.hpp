@@ -53,6 +53,8 @@ struct RTXPTSuperResolutionSettings
     Int32                              ActiveVariantIdx = 0;
     SUPER_RESOLUTION_OPTIMIZATION_TYPE OptimizationType = SUPER_RESOLUTION_OPTIMIZATION_TYPE_BALANCED;
     float                              Sharpness        = 0.0f;
+    // Traced samples that have not advanced the provider's execution counter.
+    Uint32 JitterIndexOffset = 0;
 };
 
 struct RTXPTSuperResolutionFrameDesc

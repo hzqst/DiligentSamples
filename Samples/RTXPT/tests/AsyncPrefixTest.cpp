@@ -79,7 +79,7 @@ try
     auto             Early         = Allocate("prefix scratch", 4);
     auto             Shared        = Allocate("late RR input", 4);
     constexpr Uint32 FramesPerPath = 128;
-    constexpr Uint32 FrameCount    = 2 * FramesPerPath;
+    constexpr Uint32 FrameCount    = 3 * FramesPerPath;
     auto             Snapshot      = Allocate("graphics snapshot", 4);
     auto             Output        = Allocate("consumer history", 4 * FrameCount);
     auto             Readback      = Allocate("result", 4 * FrameCount, true);
@@ -123,14 +123,26 @@ try
     // graphics consumer finishes. No CPU wait occurs inside each 32-frame run.
     for (Uint32 Frame = 0; Frame < FrameCount; ++Frame)
     {
-        const bool SR = Frame >= FramesPerPath;
+        const bool SR       = Frame >= FramesPerPath;
+        const bool Deferred = Frame >= 2 * FramesPerPath;
+        const bool Resume   = Deferred && Frame % 32 != 0;
         Scheduler.Begin(SR ? AsyncPrefix::Mode::SuperResolution : AsyncPrefix::Mode::RayReconstruction);
         Uint32 Value = Frame * 7919 + 17;
         Compute->UpdateBuffer(Early, 0, 4, &Value, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         if (!SR) Scheduler.JoinPreviousGraphics();
+        if (Resume) Scheduler.StartGraphicsTail();
         Compute->CopyBuffer(Early, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Shared, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         Common(Compute, Shared);
-        Scheduler.Submit();
+        if (Resume)
+        {
+            Scheduler.SubmitCompute();
+            Require(!Scheduler.IsGraphicsPending(), "prefix wait installed before the previous tail");
+            Graphics->CopyBuffer(Snapshot, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, (Frame - 1) * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            Graphics->Flush();
+            Scheduler.WaitForPrefix();
+        }
+        else
+            Scheduler.Submit();
         Require(Scheduler.IsGraphicsPending(), "missing graphics dependency");
         if (SR)
             Graphics->CopyBuffer(Shared, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Snapshot, 0, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -139,7 +151,7 @@ try
         Common(Graphics, Shared);
         Scheduler.EndGraphics();
         Require(!Scheduler.IsGraphicsPending(), "graphics release still pending");
-        if (SR)
+        if (SR && (!Deferred || (Frame + 1) % 32 == 0))
         {
             // As in NRD merge, read only the graphics copy after releasing the PT input.
             Graphics->CopyBuffer(Snapshot, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, Output, Frame * 4, 4, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -159,7 +171,7 @@ try
         Require(Frame * 7919 + 17 == static_cast<Uint32*>(Data)[Frame], "stale or overwritten cross-queue input");
     Graphics->UnmapBuffer(Readback, MAP_READ);
     Require(Errors == 0, "validation errors");
-    std::cout << "PASS: 128 RR and 128 SR frames, eight drain/re-entry cycles, idle-queue release\n";
+    std::cout << "PASS: 128 RR, 128 SR and 128 deferred SR frames, twelve drain/re-entry cycles, idle-queue release\n";
     return 0;
 }
 catch (const std::exception& E)

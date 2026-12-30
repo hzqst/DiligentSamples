@@ -43,6 +43,13 @@ class RTXPTGpuProfiler;
 
 struct RTXPTNrdDenoiserFrameAttribs
 {
+    enum class PrimaryLayer
+    {
+        Full,
+        DeferAfterPrepare,
+        ResumeFromSnapshot
+    };
+    PrimaryLayer Primary = PrimaryLayer::Full;
     // Render targets and merge output shared by every layer; the denoiser sets the per-layer fields.
     RTXPTDenoiserPostProcessAttribs PostProcess;
     const SampleConstants*          pFrameConstants  = nullptr;

@@ -106,13 +106,32 @@ public:
         m_Compute->BeginDebugGroup("RTXPT AsyncPrefix late");
     }
 
-    void Submit()
+    // Wait only on already submitted compute work. The remaining prefix can
+    // overlap the previous frame's graphics-only NRD and SR work.
+    void StartGraphicsTail()
     {
         m_Compute->EndDebugGroup();
-        m_Compute->EnqueueSignal(m_ComputeFence, ++m_ComputeValue);
-        m_Compute->Flush();
+        SignalCompute();
+        m_Graphics->DeviceWaitForFence(m_ComputeFence, m_ComputeValue);
+        m_Compute->BeginDebugGroup("RTXPT AsyncPrefix concurrent");
+    }
+
+    void SubmitCompute()
+    {
+        m_Compute->EndDebugGroup();
+        SignalCompute();
+    }
+
+    void WaitForPrefix()
+    {
         m_Graphics->DeviceWaitForFence(m_ComputeFence, m_ComputeValue);
         m_GraphicsPending = true;
+    }
+
+    void Submit()
+    {
+        SubmitCompute();
+        WaitForPrefix();
     }
 
     // Signal as soon as the last graphics consumer of the shared inputs finishes.
@@ -154,6 +173,12 @@ public:
     bool IsGraphicsPending() const { return m_GraphicsPending; }
 
 private:
+    void SignalCompute()
+    {
+        m_Compute->EnqueueSignal(m_ComputeFence, ++m_ComputeValue);
+        m_Compute->Flush();
+    }
+
     void SignalGraphics()
     {
         m_Graphics->EnqueueSignal(m_GraphicsFence, ++m_GraphicsValue);

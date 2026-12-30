@@ -145,30 +145,40 @@ bool RTXPTNrdDenoiser::Denoise(IDeviceContext* pContext, RTXPTPostProcessPass& P
     constexpr std::array<Stage, kRTXPTDenoisingLayerCount> DispatchStages{Stage::NrdDispatch0, Stage::NrdDispatch1, Stage::NrdDispatch2};
     constexpr std::array<Stage, kRTXPTDenoisingLayerCount> MergeStages{Stage::NrdMerge0, Stage::NrdMerge1, Stage::NrdMerge2};
 
-    bool bInitOutput = true;
-    for (Uint32 LayerIndex = Attribs.LayerCount; LayerIndex-- > 0;)
+    const bool Resume      = Attribs.Primary == RTXPTNrdDenoiserFrameAttribs::PrimaryLayer::ResumeFromSnapshot;
+    bool       bInitOutput = true;
+    for (Uint32 LayerIndex = Resume ? 1u : Attribs.LayerCount; LayerIndex-- > 0;)
     {
         const bool bSunShadow = Attribs.SunShadow && LayerIndex == 0;
-        ITexture*  pSnapshot  = LayerIndex == 0 && !bSunShadow && Attribs.ReleasePathTraceInputs ?
+        ITexture*  pSnapshot  = LayerIndex == 0 && !bSunShadow && (Resume || Attribs.ReleasePathTraceInputs) ?
             PostProcess.GetOrCreateBSDFSnapshot(*pRenderTargets) :
             nullptr;
-        RTXPTDenoiserPostProcessAttribs PrepareAttribs = Attribs.PostProcess;
-        PrepareAttribs.Method                          = Method;
-        PrepareAttribs.PlaneIndex                      = LayerIndex;
-        PrepareAttribs.InitOutput                      = bInitOutput;
-        PrepareAttribs.SunShadow                       = bSunShadow;
-        PrepareAttribs.pBSDFSnapshot                   = pSnapshot ? pSnapshot->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS) : nullptr;
-        PrepareAttribs.MiniConstants.params.x          = LayerIndex;
-        PrepareAttribs.MiniConstants.params.y          = bInitOutput ? 1u : 0u;
+        if (Resume && !pSnapshot)
+            return Fail("Cannot resume NRD without a layer 0 snapshot");
+        if (!Resume)
         {
-            RTXPTGpuProfiler::Scope Timing{Profiler, pContext, PrepareStages[LayerIndex]};
-            if (!PostProcess.RunDenoiserPrepare(pContext, PrepareAttribs))
-                return Fail("Denoiser prepare dispatch failed");
-            InsertDenoiserPrepareOutputBarriers(pContext, *pRenderTargets, Attribs.PostProcess.pMergeOutputUAV, LayerIndex);
+            RTXPTDenoiserPostProcessAttribs PrepareAttribs = Attribs.PostProcess;
+            PrepareAttribs.Method                          = Method;
+            PrepareAttribs.PlaneIndex                      = LayerIndex;
+            PrepareAttribs.InitOutput                      = bInitOutput;
+            PrepareAttribs.SunShadow                       = bSunShadow;
+            PrepareAttribs.pBSDFSnapshot                   = pSnapshot ? pSnapshot->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS) : nullptr;
+            PrepareAttribs.MiniConstants.params.x          = LayerIndex;
+            PrepareAttribs.MiniConstants.params.y          = bInitOutput ? 1u : 0u;
+            {
+                RTXPTGpuProfiler::Scope Timing{Profiler, pContext, PrepareStages[LayerIndex]};
+                if (!PostProcess.RunDenoiserPrepare(pContext, PrepareAttribs))
+                    return Fail("Denoiser prepare dispatch failed");
+                InsertDenoiserPrepareOutputBarriers(pContext, *pRenderTargets, Attribs.PostProcess.pMergeOutputUAV, LayerIndex);
+            }
+            bInitOutput = false;
+            if (pSnapshot)
+            {
+                Attribs.ReleasePathTraceInputs();
+                if (Attribs.Primary == RTXPTNrdDenoiserFrameAttribs::PrimaryLayer::DeferAfterPrepare)
+                    return true;
+            }
         }
-        bInitOutput = false;
-        if (pSnapshot)
-            Attribs.ReleasePathTraceInputs();
 
         RTXPTNrdFrameAttribs NrdAttribs;
         NrdAttribs.pRenderTargets    = pRenderTargets;

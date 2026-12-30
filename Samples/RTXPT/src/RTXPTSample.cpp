@@ -664,6 +664,9 @@ RTXPTSample::CommandLineStatus RTXPTSample::ProcessCommandLine(int argc, const c
     Args.Parse("rr_embedded_validation", m_ValidateEmbeddedReconstruction);
     Args.Parse("asyncPrefix", m_EnableAsyncPrefix);
     Args.Parse("async_nrd", m_AsyncNrd);
+    Args.Parse("async_nrd_only", m_AsyncNrdOnly);
+    Args.ParseEnum<NrdStart>("async_nrd_start", 0,
+                             {{"immediate", NrdStart::Immediate}, {"build", NrdStart::Build}, {"lights", NrdStart::Lights}, {"fill", NrdStart::Fill}}, m_NrdStart);
     Args.Parse("hybrid_layers", m_HybridDenoisingLayers);
     const bool bAsyncQueueOption = Args.Parse("async_queue", m_CreateAsyncQueue);
     Args.Parse("async_validation", m_ValidateAsyncPrefix);
@@ -1152,6 +1155,7 @@ RTXPTSample::~RTXPTSample()
     DrainAsyncPrefix();
     LOG_INFO_MESSAGE("RTXPT AsyncPrefix frames: ", m_AsyncFrames);
     LOG_INFO_MESSAGE("RTXPT AsyncPrefix NRD releases: ", m_AsyncNrdFrames);
+    LOG_INFO_MESSAGE("RTXPT AsyncPrefix deferred NRD evaluations: ", m_DeferredNrdFrames);
     const auto& RRStats = m_PostProcessPipeline.GetRayReconstructionPass().GetStats();
     LOG_INFO_MESSAGE("DLSS-RR totals: created=", RRStats.CreateCount, ", executed=", RRStats.ExecuteCount, ", resets=", RRStats.ResetCount);
     m_PostProcessPipeline.GetRayReconstructionPass().Reset();
@@ -1257,10 +1261,12 @@ void RTXPTSample::Initialize(const SampleInitInfo& InitInfo)
 
 void RTXPTSample::UpdateRenderTargetDimensions(float TimeDeltaSeconds)
 {
-    const SwapChainDesc&               SCDesc = m_pSwapChain->GetDesc();
-    const RTXPTRenderTargetFormats     Formats;
-    const RTXPTSuperResolutionSettings SuperResolution =
+    const SwapChainDesc&           SCDesc = m_pSwapChain->GetDesc();
+    const RTXPTRenderTargetFormats Formats;
+    RTXPTSuperResolutionSettings   SuperResolution =
         MakeRealtimeSuperResolutionSettings(m_RealtimeUI, m_PostProcessPipeline.GetSuperResolutionPass());
+    // Draining can drop an unpresented tail. Its PT jitter was already consumed.
+    SuperResolution.JitterIndexOffset = m_SkippedSREvaluations + (m_DeferredNrd.Valid ? 1u : 0u);
 
     m_CurrentSuperResolutionFrame =
         m_PostProcessPipeline.ResolveSuperResolutionFrameDesc(SuperResolution,
@@ -1783,9 +1789,13 @@ bool RTXPTSample::PathTrace()
         return false;
 
     // PathTracePrePass dispatches BuildDenoisingLayers and synchronizes exported realtime state.
+    if (m_DeferredNrd.Valid && m_NrdStart == NrdStart::Build)
+        m_AsyncPrefix.StartGraphicsTail();
     if (UseDenoisingLayers && !DispatchPathTracePrePass(BaseDispatch))
         return false;
 
+    if (m_DeferredNrd.Valid && m_NrdStart == NrdStart::Lights)
+        m_AsyncPrefix.StartGraphicsTail();
     m_GpuProfiler.Begin(m_pImmediateContext, RTXPTGpuProfiler::Stage::LightsBaker);
     m_LightsBaker.UpdateFrame(m_Camera.GetViewMatrix() * m_Camera.GetProjMatrix(), m_Camera.GetPos());
     const bool LightsOk = m_LightsBaker.UpdateEnd(m_pImmediateContext,
@@ -1882,6 +1892,8 @@ bool RTXPTSample::DispatchPathTraceLoop(bool UseDenoisingLayers, const RTXPTRayT
             return false;
         }
     }
+    if (m_DeferredNrd.Valid && m_NrdStart == NrdStart::Fill)
+        m_AsyncPrefix.StartGraphicsTail();
     RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::Fill};
     for (Uint32 SubSampleIndex = 0; SubSampleIndex < SPP; ++SubSampleIndex)
     {
@@ -2108,12 +2120,13 @@ bool RTXPTSample::PresentRealtimeFinalOutput()
             }
 
             RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::SuperResolution};
+            const auto&             Pending = m_DeferredNrd;
             if (!m_PostProcessPipeline.RunRealtimeSuperResolution(m_pImmediateContext,
                                                                   m_RenderTargets,
-                                                                  m_CurrentSuperResolutionFrame,
-                                                                  m_CameraNearPlane,
-                                                                  m_CameraFarPlane,
-                                                                  m_CameraVerticalFov))
+                                                                  Pending.Valid ? Pending.SR : m_CurrentSuperResolutionFrame,
+                                                                  Pending.Valid ? Pending.NearPlane : m_CameraNearPlane,
+                                                                  Pending.Valid ? Pending.FarPlane : m_CameraFarPlane,
+                                                                  Pending.Valid ? Pending.VerticalFov : m_CameraVerticalFov))
             {
                 const auto& SRStats = m_PostProcessPipeline.GetSuperResolutionPass().GetStats();
                 RecordRealtimePathTraceStatus(
@@ -2147,7 +2160,8 @@ bool RTXPTSample::PresentRealtimeFinalOutput()
     }
 
     if (m_HDRCapture.Processed)
-        m_HDRCapture.Capture(m_pDevice, m_pImmediateContext, m_RenderTargets.GetProcessedOutputColorSRV()->GetTexture(), m_FrameIndex);
+        m_HDRCapture.Capture(m_pDevice, m_pImmediateContext, m_RenderTargets.GetProcessedOutputColorSRV()->GetTexture(),
+                             m_DeferredNrd.Valid ? m_DeferredNrd.Attribs.FrameIndex : m_FrameIndex);
 
     RTXPTBloomParameters BloomParams;
     BloomParams.Enabled   = m_ReferenceUI.EnableBloom;
@@ -2221,9 +2235,12 @@ bool RTXPTSample::Denoise(bool ReleaseAfterPrepare)
     Attribs.HistoryConfidence = true;
     if (ReleaseAfterPrepare)
     {
+        if (m_NrdStart != NrdStart::Immediate)
+            Attribs.Primary = RTXPTNrdDenoiserFrameAttribs::PrimaryLayer::DeferAfterPrepare;
         Attribs.ReleasePathTraceInputs = [this]() {
             FinishAsyncGraphics();
             ++m_AsyncNrdFrames;
+            m_DeferredNrd.Valid = m_NrdStart != NrdStart::Immediate;
         };
     }
     Attribs.ResetHistory =
@@ -2236,8 +2253,54 @@ bool RTXPTSample::Denoise(bool ReleaseAfterPrepare)
         return false;
     }
 
+    if (m_DeferredNrd.Valid)
+    {
+        auto& Pending                          = m_DeferredNrd;
+        Pending.Constants                      = m_LastFrameConstants;
+        Pending.Settings                       = m_RealtimeUI;
+        Pending.SR                             = m_CurrentSuperResolutionFrame;
+        Pending.NearPlane                      = m_CameraNearPlane;
+        Pending.FarPlane                       = m_CameraFarPlane;
+        Pending.VerticalFov                    = m_CameraVerticalFov;
+        Pending.Attribs                        = Attribs;
+        Pending.Attribs.ReleasePathTraceInputs = {};
+        Pending.Attribs.pFrameConstants        = &Pending.Constants;
+        Pending.Attribs.pRealtime              = &Pending.Settings;
+        Pending.Attribs.Primary                = RTXPTNrdDenoiserFrameAttribs::PrimaryLayer::ResumeFromSnapshot;
+        RecordRealtimePathTraceStatus("NRD layer 0 deferred to next prefix");
+        return true;
+    }
     m_LastRealtimeFinalMergeReady = true;
     RecordRealtimePathTraceStatus("Realtime PathTrace, NRD denoise, and final merge dispatched");
+    return true;
+}
+
+bool RTXPTSample::FinishDeferredNrd()
+{
+    const auto& Pending = m_DeferredNrd;
+    {
+        MapHelper<SampleConstants> Constants{m_pImmediateContext, m_FrameConstantsCB, MAP_WRITE, MAP_FLAG_DISCARD};
+        *Constants = Pending.Constants;
+    }
+    {
+        RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::Denoise};
+        if (!m_PostProcessPipeline.RunNrdDenoiser(m_pImmediateContext, m_RenderTargets, m_NrdDenoiser, Pending.Attribs, &m_GpuProfiler))
+        {
+            RecordRealtimePathTraceStatus(m_NrdDenoiser.GetLastFailureReason());
+            return false;
+        }
+    }
+    if (m_AsyncNrdOnly)
+    {
+        // Isolate NRD overlap by keeping SR and presentation out of the prefix.
+        m_pImmediateContext->Flush();
+        m_AsyncPrefix.WaitForPrefix();
+    }
+    if (!PresentRealtimeFinalOutput())
+        return false;
+    if (!m_HDRCapture.Processed)
+        m_HDRCapture.Capture(m_pDevice, m_pImmediateContext, m_RenderTargets.GetOutputColorSRV()->GetTexture(), Pending.Attribs.FrameIndex);
+    ++m_DeferredNrdFrames;
     return true;
 }
 
@@ -2265,6 +2328,8 @@ bool RTXPTSample::RunRealtimePostProcess()
     {
         if (!Denoise(EarlyRelease))
             return false;
+        if (m_DeferredNrd.Valid)
+            return true;
     }
     else if (!RunRealtimeNoDenoiserFinalMerge())
         return false;
@@ -2297,7 +2362,8 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
         AsyncPrefix::Mode::SuperResolution :
         AsyncPrefix::Mode::RayReconstruction;
     if (!Async || m_AsyncPrefix.GetMode() != Path) DrainAsyncPrefix();
-    auto Graphics = m_pImmediateContext;
+    const bool HadDeferredNrd = m_DeferredNrd.Valid;
+    auto       Graphics       = m_pImmediateContext;
     if (Async)
     {
         if (!m_AsyncPrefix.IsActive())
@@ -2326,8 +2392,26 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
         }
         else
             ReleaseSRInputs(m_pImmediateContext);
-        m_AsyncPrefix.Submit();
+        m_AsyncPrefix.SubmitCompute();
         m_pImmediateContext = Graphics;
+        if (HadDeferredNrd)
+        {
+            if (PathTraceOk)
+                PathTraceOk = FinishDeferredNrd();
+            if (!PathTraceOk)
+            {
+                ++m_SkippedSREvaluations;
+                RequestRealtimeCachesReset("Deferred evaluation failed");
+            }
+            m_DeferredNrd.Valid = false;
+            // A device wait applies to the whole submission. Submit the previous
+            // tail before installing the wait for this frame's guides.
+            Graphics->Flush();
+            MapHelper<SampleConstants> Constants{Graphics, m_FrameConstantsCB, MAP_WRITE, MAP_FLAG_DISCARD};
+            *Constants = m_LastFrameConstants;
+        }
+        if (!m_AsyncPrefix.IsGraphicsPending())
+            m_AsyncPrefix.WaitForPrefix();
         ++m_AsyncFrames;
     }
     if (!PathTraceOk)
@@ -2352,7 +2436,12 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
         return false;
     }
 
-    if (!m_HDRCapture.Processed)
+    if (m_DeferredNrd.Valid && !HadDeferredNrd)
+    {
+        // Prime the delayed schedule by displaying the last completed image once more.
+        return m_BlitPass.Render(m_pImmediateContext, m_pSwapChain, m_RenderTargets.GetPresentationSRV());
+    }
+    if (!m_DeferredNrd.Valid && !m_HDRCapture.Processed)
         m_HDRCapture.Capture(m_pDevice, m_pImmediateContext, m_RenderTargets.GetOutputColorSRV()->GetTexture(), m_FrameIndex);
 
     FinishAsyncGraphics();
@@ -2451,6 +2540,12 @@ void RTXPTSample::FinishAsyncGraphics()
 
 void RTXPTSample::DrainAsyncPrefix()
 {
+    if (m_DeferredNrd.Valid)
+    {
+        m_DeferredNrd.Valid = false;
+        ++m_SkippedSREvaluations;
+        RequestRealtimeCachesReset("Discarded deferred NRD frame");
+    }
     if (m_AsyncPrefix.IsActive()) ReleasePrefixResources(m_AsyncPrefix.GetContext());
     m_AsyncPrefix.Drain();
     m_AsyncInputsPrepared = false;
@@ -2714,7 +2809,12 @@ void RTXPTSample::Update(double CurrTime, double ElapsedTime, bool DoUpdateUI)
         CurrTime                                = (m_AsyncValidationFrame - 1) * ValidationFrameSeconds;
     }
     SampleBase::Update(CurrTime, ElapsedTime, DoUpdateUI);
-    if (!CanUseAsyncPrefix()) DrainAsyncPrefix();
+    const bool DropDeferredNrd = m_DeferredNrd.Valid &&
+        (!m_AsyncNrd || !ShouldRunStandaloneNrd(m_RealtimeUI) ||
+         m_RealtimeUI.RealtimeAA != RTXPTRealtimeAAMode::SuperResolution ||
+         HasRealtimeResetFlag(m_RealtimeResetPending, RTXPT_REALTIME_RESET_TAA_SR_HISTORY));
+    if (!CanUseAsyncPrefix() || DropDeferredNrd)
+        DrainAsyncPrefix();
 
     if (!m_ReferenceCapture.Enabled())
         m_Camera.Update(m_InputController, static_cast<float>(ElapsedTime));

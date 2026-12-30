@@ -284,7 +284,7 @@ RTXPTSuperResolutionFrameDesc RTXPTSuperResolutionPass::ResolveFrameDesc(const R
         return DirectFrameDesc;
     }
 
-    m_Upscaler->GetJitterOffset(m_Stats.ExecuteCount, FrameDesc.Jitter.x, FrameDesc.Jitter.y);
+    m_Upscaler->GetJitterOffset(m_Stats.ExecuteCount + Settings.JitterIndexOffset, FrameDesc.Jitter.x, FrameDesc.Jitter.y);
     m_Stats.DisabledReason.clear();
     UpdateFrameStats(m_Stats, FrameDesc);
     return FrameDesc;

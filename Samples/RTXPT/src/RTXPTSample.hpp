@@ -216,6 +216,7 @@ private:
     void                                InvalidatePreviousFrameConstants();
     bool                                RunReferencePathTraceAndPostProcess();
     bool                                Denoise(bool ReleaseAfterPrepare);
+    bool                                FinishDeferredNrd();
     bool                                RunRealtimePostProcess();
     bool                                RunRealtimeNoDenoiserFinalMerge();
     bool                                PresentRealtimeFinalOutput();
@@ -238,29 +239,51 @@ private:
     bool                                    m_HybridDenoisingLayers = true;
     bool                                    m_EnableAsyncPrefix     = false;
     bool                                    m_AsyncNrd              = false;
-    Uint64                                  m_AsyncNrdFrames        = 0;
-    bool                                    m_CreateAsyncQueue      = false;
-    bool                                    m_AsyncInputsPrepared   = false;
-    bool                                    m_AsyncPrefixReady      = false;
-    Uint64                                  m_AsyncFrames           = 0;
-    bool                                    m_ValidateAsyncPrefix   = false;
-    Uint32                                  m_AsyncValidationFrame = 0, m_AsyncValidationFailures = 0;
-    Uint32                                  m_AsyncValidationEngineErrors = 0;
-    bool                                    m_EnableGpuProfiling          = false;
-    bool                                    m_EnableInlineVisibility      = true;
-    bool                                    m_EnableHitObject             = true;
-    bool                                    m_EnableThreadReorder         = true;
-    std::string                             m_GpuProfileCSV;
-    std::string                             m_AssetsRoot;
-    std::vector<std::string>                m_AvailableScenes;
-    std::string                             m_CurrentSceneName;
-    std::string                             m_InitialSceneName;
-    RTXPTScene                              m_Scene;
-    RTXPTMaterials                          m_Materials;
-    RTXPTLightsBaker                        m_LightsBaker;
-    RTXPTEnvMapBaker                        m_EnvMapBaker;
-    std::vector<RTXPTEnvMapSource>          m_EnvMapSources;
-    RTXPTEnvMapSettings                     m_EnvMapSettings;
+    enum class NrdStart
+    {
+        Immediate,
+        Build,
+        Lights,
+        Fill
+    };
+    NrdStart m_NrdStart             = NrdStart::Immediate;
+    bool     m_AsyncNrdOnly         = false;
+    Uint32   m_SkippedSREvaluations = 0;
+    // One pending graphics tail. Its inputs, snapshot and merge target remain
+    // on graphics until it finishes, before the following prepare can run.
+    struct DeferredNrdFrame
+    {
+        bool                          Valid = false;
+        SampleConstants               Constants;
+        RTXPTRealtimeSettings         Settings;
+        RTXPTSuperResolutionFrameDesc SR;
+        RTXPTNrdDenoiserFrameAttribs  Attribs;
+        float                         NearPlane = 0, FarPlane = 0, VerticalFov = 0;
+    } m_DeferredNrd;
+    Uint64                         m_DeferredNrdFrames    = 0;
+    Uint64                         m_AsyncNrdFrames       = 0;
+    bool                           m_CreateAsyncQueue     = false;
+    bool                           m_AsyncInputsPrepared  = false;
+    bool                           m_AsyncPrefixReady     = false;
+    Uint64                         m_AsyncFrames          = 0;
+    bool                           m_ValidateAsyncPrefix  = false;
+    Uint32                         m_AsyncValidationFrame = 0, m_AsyncValidationFailures = 0;
+    Uint32                         m_AsyncValidationEngineErrors = 0;
+    bool                           m_EnableGpuProfiling          = false;
+    bool                           m_EnableInlineVisibility      = true;
+    bool                           m_EnableHitObject             = true;
+    bool                           m_EnableThreadReorder         = true;
+    std::string                    m_GpuProfileCSV;
+    std::string                    m_AssetsRoot;
+    std::vector<std::string>       m_AvailableScenes;
+    std::string                    m_CurrentSceneName;
+    std::string                    m_InitialSceneName;
+    RTXPTScene                     m_Scene;
+    RTXPTMaterials                 m_Materials;
+    RTXPTLightsBaker               m_LightsBaker;
+    RTXPTEnvMapBaker               m_EnvMapBaker;
+    std::vector<RTXPTEnvMapSource> m_EnvMapSources;
+    RTXPTEnvMapSettings            m_EnvMapSettings;
     // The scene as runtime instances, and its GPU frames. The light sampling follows the frame revisions below.
     std::unique_ptr<RTXPTSceneRuntime> m_SceneRuntime;
     RTXPTImportedScene                 m_ImportedScene;

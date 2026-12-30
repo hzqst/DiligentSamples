@@ -91,6 +91,20 @@ binding. The shared presets with SIGMA retain their own schedule.
 conversion finish and skips the snapshot. This is also the release point with `--nrd false`.
 The two schedules use the same SR inputs and graphics-owned HDR output.
 
+With experimental standalone NRD release, `--async_nrd_start immediate` is
+the original schedule. The research options `build`, `lights` and `fill`
+keep one prepared layer 0 on graphics until the next prefix reaches the
+selected stage. Compute submits a signal before that stage. Graphics waits
+for the signal, dispatches and merges the saved layer, runs SR and presents
+the previous source frame before waiting for the new guides. With
+`--async_nrd_only true` this last wait moves to immediately after the saved
+merge to measure NRD overlap separately. Each wait targets a submitted signal.
+
+The delayed options add one frame of presentation latency. Entry repeats the
+last completed image. Draining discards the pending image and resets history.
+The pending or discarded source frame still counts towards the SR jitter
+sequence. See `tests/README.md` for the timing convention and measurements.
+
 `AsyncPrefix` owns the two general fences and the scheduling boundary. RR
 submits the early prefix before installing the previous-graphics wait.
 All steady-state waits are device waits. Context 1 is finished explicitly
