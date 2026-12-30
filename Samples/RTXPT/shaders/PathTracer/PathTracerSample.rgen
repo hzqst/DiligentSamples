@@ -51,6 +51,8 @@ float2 FirstHitFromVBuffer(inout PathState path,
     // Build stored the layer with the path as its ray left the origin, and the replay sees what that ray saw.
     const uint seesViewModelsBit = ((uint)PathFlags::seesViewModels) << kVertexIndexBitCount;
     path.setFlag(PathFlags::seesViewModels, (sp.FlagsAndVertexIndex & seesViewModelsBit) != 0u);
+    const uint scatterDeltaBit = ((uint)PathFlags::delta) << kVertexIndexBitCount;
+    path.setScatterDelta((sp.FlagsAndVertexIndex & scatterDeltaBit) != 0u);
     path.setFlag(PathFlags::denoisingLayerOnPlane, true);
     path.setFlag(PathFlags::denoisingLayerOnBranch, true);
     path.setDenoisingLayerIndex(basePlaneIndex);
@@ -102,7 +104,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     ray.TMin    = tMinMax.x;
     ray.TMax    = tMinMax.y;
 
-    const uint instanceMask = PathTracer::GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+    const uint instanceMask = PathTracer::GetScatterInstanceMask(path);
 #if RTXPT_TRACE_EFFECTS
     // The segment's distance to what it hits is how far the hit or miss advances the path.
     const bool   seesEffects       = path.isDeltaTransmissionPath();

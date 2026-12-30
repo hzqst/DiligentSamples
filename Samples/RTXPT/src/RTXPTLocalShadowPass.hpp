@@ -85,7 +85,8 @@ struct RTXPTShadowedSurfaces
     Uint32         Width  = 0;
     Uint32         Height = 0;
     //The TLAS inclusion masks of the rays: those leaving the surfaces with FirstPersonSurfaceFlag, which may lie within instances
-    //the camera does not see, and those leaving any other surface, what the rays met included.
+    //the camera does not see, and those leaving any other surface, what the rays met included. The ambient occlusion of every
+    //surface takes the former: what the camera does not see leaves the surfaces it covers uncovered.
     Uint8 InstanceMask            = 0xFF;
     Uint8 FirstPersonInstanceMask = 0xFF;
 };

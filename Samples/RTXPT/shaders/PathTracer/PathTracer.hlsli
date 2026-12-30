@@ -48,6 +48,22 @@ namespace PathTracer
         return seesViewModels ? g_Const.ptConsts.cameraInstanceInclusionMask : g_Const.ptConsts.worldInstanceInclusionMask;
     }
 
+    // instanceMask without what the view hides from its camera only (RTXPTViewInstanceMasks), such as the body of a first
+    // person view. The surfaces that body covers show, those under its feet nearly black where the ambient light meets it:
+    // it casts the shadows of lights and shows in reflections, but takes no ambient light.
+    inline uint GetAmbientInstanceMask(uint instanceMask)
+    {
+        return instanceMask & g_Const.ptConsts.cameraInstanceInclusionMask;
+    }
+
+    // The TLAS instance mask of the next ray of path, which leaves the camera or was scattered.
+    inline uint GetScatterInstanceMask(const PathState path)
+    {
+        const uint instanceMask     = GetInstanceMask(path.hasFlag(PathFlags::seesViewModels));
+        const bool scatteredDiffuse = !path.wasScatterSpecular() && !path.wasScatterDelta();
+        return scatteredDiffuse ? GetAmbientInstanceMask(instanceMask) : instanceMask;
+    }
+
 #if !RTXPT_USE_INLINE_VISIBILITY
     inline PathPayload MakeVisibilityPayload(uint2 pixelPos)
     {
@@ -224,16 +240,14 @@ namespace PathTracer
         return EvalLightSamplingMIS(1.0, lightPdf, 1.0, bsdfPdf);
     }
 
-    // EvalBSDFValue for the light of a sample: one that BSDF rays can hit too takes the BSDF, any other one
-    // EvalLightBSDFValueComponents.
-    float4 EvalSampledLightBSDFValue(SurfaceBSDFData bsdfData, float3 wo, DirectLightSample sample)
+    // The components of the BSDF for the light of a sample: one that BSDF rays can hit too takes EvalBSDFValueComponents, any
+    // other one EvalLightBSDFValueComponents.
+    void EvalSampledLightBSDFValueComponents(SurfaceBSDFData bsdfData, float3 wo, DirectLightSample sample, out float3 diffuse, out float3 specular)
     {
         if (sample.sampleableByBSDF)
-            return EvalBSDFValue(bsdfData, wo, sample.dir);
-
-        float3 diffuse, specular;
-        EvalLightBSDFValueComponents(bsdfData, wo, sample.dir, diffuse, specular);
-        return float4(diffuse + specular, Average(specular));
+            EvalBSDFValueComponents(bsdfData, wo, sample.dir, diffuse, specular);
+        else
+            EvalLightBSDFValueComponents(bsdfData, wo, sample.dir, diffuse, specular);
     }
 
     DirectLightSample GenerateDirectLightSample(SurfaceBSDFData bsdfData, float3 hitPos, float3 wo,
@@ -287,7 +301,9 @@ namespace PathTracer
             const float3 visibilityOrigin = MakeVisibilityOrigin(hitPos, faceNormal, visibilityNormal, picked.dir, posErrorScale);
             // The lights that BSDF rays hit too keep the shadow of the own model, which those rays meet.
             const float ownShadowDistance = picked.sampleableByBSDF ? 0.0 : bsdfData.ownShadowDistance;
-            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, instanceMask);
+            const bool isEnvironment = picked.index < ctrl.EnvmapQuadNodeCount;
+            const uint visibilityMask = isEnvironment ? GetAmbientInstanceMask(instanceMask) : instanceMask;
+            const bool visible = TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, visibilityMask);
             if (!visible)
                 continue;
 
@@ -301,11 +317,17 @@ namespace PathTracer
             const float bsdfPdf = EvalBSDFPdf(bsdfData, wo, picked.dir);
             const float misWeight  = ComputeLightVsBSDFMISForLightSample(picked, fullSamples, candidateSamples, thisPdf, otherPdf, bsdfPdf);
             const float fadeOut    = ComputeLocalLightNoLFadeout(bsdfData, picked.dir, faceNormal, shadowNoLFadeout, picked.sampleableByBSDF);
-            const float4 bsdfValue = EvalSampledLightBSDFValue(bsdfData, wo, picked);
+            float3 diffuse, specular;
+            EvalSampledLightBSDFValueComponents(bsdfData, wo, picked, diffuse, specular);
+            // Reflections of the environment show what visibilityMask leaves out, as the rays that specular lobes scatter do.
+            const uint reflectedOnlyMask = instanceMask & ~visibilityMask;
+            if (reflectedOnlyMask != 0u && any(specular > 0.0) &&
+                !TraceVisibilityRay(visibilityOrigin, picked.dir, ownShadowDistance, visibilityDistance, reflectedOnlyMask))
+                specular = float3(0.0, 0.0, 0.0);
             // Light records stay in scene units; the radiance of the path is in working units from here on.
             const float3 incidentRadiance = picked.radianceOverPdf * (g_Const.ptConsts.radianceScale * fadeOut * wrsScale * misWeight / float(fullSamples));
-            float3 contribution = bsdfValue.rgb * incidentRadiance;
-            const float specularContribution = bsdfValue.w * Average(incidentRadiance) * Average(pathThroughput);
+            float3 contribution = (diffuse + specular) * incidentRadiance;
+            const float specularContribution = Average(specular) * Average(incidentRadiance) * Average(pathThroughput);
             const float3 feedbackContribution = contribution * Average(pathThroughput);
 
             const float ffThreshold = g_Const.ptConsts.fireflyFilterThreshold;

@@ -511,6 +511,7 @@ static const uint kMaterialFlagUseBaseColorAlpha           = 0x10000u;
 static const uint kMaterialFlagHasCelshadeMaskTexture      = 0x20000u;
 static const uint kMaterialFlagDisplayReferredEmission     = 0x40000u;
 static const uint kMaterialFlagDiffuseReflectionOnly       = 0x80000u;
+static const uint kMaterialFlagDoubleSidedOcclusion        = 0x100000u;
 
 // Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
 // Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.

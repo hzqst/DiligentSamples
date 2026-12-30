@@ -225,8 +225,11 @@ constexpr Uint32 kMaterialFlag_DisplayReferredEmission = 0x40000u;
 // The surface reflects light diffusely alone, without the specular reflection of a dielectric (KHR_materials_specular
 // with a specularFactor of 0). Only for materials without metalness and transmission.
 constexpr Uint32 kMaterialFlag_DiffuseReflectionOnly = 0x80000u;
+// The back faces occlude the rays that find shadows, though kMaterialFlag_CullBackFaces lets all others through them: a ray
+// that starts within a closed mesh, as on the ground a foot sinks into, is in its shadow. No effect without that flag.
+constexpr Uint32 kMaterialFlag_DoubleSidedOcclusion = 0x100000u;
 // The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
-constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE;
+constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE | kMaterialFlag_DoubleSidedOcclusion;
 
 // Flag bits for MaterialPTData::pathDecompositionFlags. Keep in sync with PathTracer/PathTracerShared.h.
 constexpr Uint32 kMaterialPathDecompositionFlag_PSDExclude                          = 0x1u;
