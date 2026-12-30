@@ -56,6 +56,7 @@ namespace PathTracer
         newPath.SetOrigin(shadingData.computeNewRayOrigin(lobe.transmission == 0));
         newPath.setFlag(PathFlags::seesViewModels, surfaceData.viewModel);
         newPath.setDeltaTransmissionPath(oldPath.isDeltaTransmissionPath() && lobe.transmission != 0);
+        newPath.setTransmissionOnlyPath(oldPath.isTransmissionOnlyPath() && lobe.transmission != 0);
         newPath.stableBranchID = DenoisingLayersAdvanceBranchID(oldPath.stableBranchID, deltaLobeIndex);
         newPath.setScatterDelta();
         const bool supportedReflection = oldPath.getVertexIndex() == 1 && lobe.transmission == 0 &&

@@ -53,6 +53,8 @@ float2 FirstHitFromVBuffer(inout PathState path,
     path.setFlag(PathFlags::seesViewModels, (sp.FlagsAndVertexIndex & seesViewModelsBit) != 0u);
     const uint scatterDeltaBit = ((uint)PathFlags::delta) << kVertexIndexBitCount;
     path.setScatterDelta((sp.FlagsAndVertexIndex & scatterDeltaBit) != 0u);
+    const uint transmissionOnlyBit = ((uint)PathFlags::transmissionOnlyPath) << kVertexIndexBitCount;
+    path.setTransmissionOnlyPath((sp.FlagsAndVertexIndex & transmissionOnlyBit) != 0u);
     path.setFlag(PathFlags::denoisingLayerOnPlane, true);
     path.setFlag(PathFlags::denoisingLayerOnBranch, true);
     path.setDenoisingLayerIndex(basePlaneIndex);
