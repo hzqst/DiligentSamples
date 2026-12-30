@@ -15,6 +15,10 @@
 // Keep in sync with kThreadGroupSize in RTXPTLocalShadowPass.cpp.
 #define LOCAL_SHADOW_THREADS_PER_DIM 8
 
+// The flag in w of the normal of a surface only the camera sees. Keep in sync with RTXPTShadowedSurfaces::FirstPersonSurfaceFlag
+// in RTXPTLocalShadowPass.hpp.
+#define LOCAL_SHADOW_FIRST_PERSON_SURFACE 4u
+
 // How far a ray starts from its surface along the normal: an absolute distance (m), against the rounding of the
 // geometry's coordinates, and a fraction of the view depth, against that of the reconstructed position. Hosts that light what
 // the reflections met start from there too.
@@ -35,8 +39,9 @@ struct LocalShadowConstants
     float  occlusionRadius;
     // Of the reflections alone: the roughness of the roughest surfaces with rays, and the unit direction to the sun, zero without one.
     float  reflectionMaxRoughness;
+    // The instance mask of the rays leaving the surfaces with LOCAL_SHADOW_FIRST_PERSON_SURFACE.
+    uint   firstPersonInstanceMask;
     uint   padding0;
-    uint   padding1;
     float4 toSun;
 };
 ConstantBuffer<LocalShadowConstants> g_LocalShadow;
@@ -65,8 +70,16 @@ float3 GetLocalShadowRayOrigin(uint2 pixel, float3 position, float depth)
     return position + t_LocalShadowNormal[pixel].xyz * GetLocalShadowNormalOffset(depth);
 }
 
-// Whether nothing is between origin and target but within endOffset (m) of target.
-bool IsLocalShadowTargetVisible(float3 origin, float3 target, float endOffset)
+// The TLAS instance mask of the rays leaving the surface of pixel. Those leaving what they meet take g_LocalShadow.instanceMask.
+uint GetLocalShadowInstanceMask(uint2 pixel)
+{
+    const bool firstPerson = (uint(t_LocalShadowNormal[pixel].w) & LOCAL_SHADOW_FIRST_PERSON_SURFACE) != 0u;
+
+    return firstPerson ? g_LocalShadow.firstPersonInstanceMask : g_LocalShadow.instanceMask;
+}
+
+// Whether no instance of instanceMask is between origin and target but within endOffset (m) of target.
+bool IsLocalShadowTargetVisible(float3 origin, float3 target, float endOffset, uint instanceMask)
 {
     const float3 toTarget = target - origin;
     const float  distance = length(toTarget);
@@ -81,7 +94,7 @@ bool IsLocalShadowTargetVisible(float3 origin, float3 target, float endOffset)
     ray.TMin      = 0.0;
     ray.TMax      = distance - endOffset;
 
-    return Bridge::traceHardShadowRay(ray, g_LocalShadow.instanceMask, false);
+    return Bridge::traceHardShadowRay(ray, instanceMask, false);
 }
 
 #endif // __LOCAL_SHADOW_COMMON_HLSLI__

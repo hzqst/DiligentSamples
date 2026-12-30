@@ -57,7 +57,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         const float3  target      = position + UnpackReflectionLightDirection(lightRay.x) * lightDistance;
 
         lit.a = lightDistance;
-        if (IsLocalShadowTargetVisible(origin, target, kReflectionShadowEndOffset))
+        if (IsLocalShadowTargetVisible(origin, target, kReflectionShadowEndOffset, g_LocalShadow.instanceMask))
             lit.rgb = t_ReflectionLight[pixel].rgb;
     }
 

@@ -72,16 +72,22 @@ struct RTXPTPixelRays
 
 //The surfaces of a view a host rasterized, whose images have Width x Height pixels at least:
 // - pDepthSRV: the view depth of the surface (RTXPTPixelRays), 0 for a pixel without surface;
-// - pNormalSRV: its unit normal (xyz), facing the camera.
+// - pNormalSRV: its unit normal (xyz), facing the camera, and a sum of flags (w): FirstPersonSurfaceFlag marks a surface only the
+//   camera of the view sees, such as those of its view model.
 struct RTXPTShadowedSurfaces
 {
+    //Keep in sync with LOCAL_SHADOW_FIRST_PERSON_SURFACE in shaders/PathTracer/LocalShadowCommon.hlsli.
+    static constexpr Uint32 FirstPersonSurfaceFlag = 4;
+
     ITextureView*  pDepthSRV  = nullptr;
     ITextureView*  pNormalSRV = nullptr;
     RTXPTPixelRays PixelRays;
     Uint32         Width  = 0;
     Uint32         Height = 0;
-    //The TLAS inclusion mask of the rays.
-    Uint8 InstanceMask = 0xFF;
+    //The TLAS inclusion masks of the rays: those leaving the surfaces with FirstPersonSurfaceFlag, which may lie within instances
+    //the camera does not see, and those leaving any other surface, what the rays met included.
+    Uint8 InstanceMask            = 0xFF;
+    Uint8 FirstPersonInstanceMask = 0xFF;
 };
 
 //pSlotsSRV holds the lights selected for each surface, none for a pixel without one, and pVisibilityUAV receives the traced

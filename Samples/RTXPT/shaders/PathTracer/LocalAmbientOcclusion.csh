@@ -118,7 +118,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         ray.TMin      = 0.0;
         ray.TMax      = g_LocalShadow.occlusionRadius;
 
-        distance = max(Bridge::traceHardShadowRayDistance(ray, g_LocalShadow.instanceMask) / g_LocalShadow.occlusionRadius, kAmbientOcclusionMinDistance);
+        distance = max(Bridge::traceHardShadowRayDistance(ray, GetLocalShadowInstanceMask(pixel)) / g_LocalShadow.occlusionRadius, kAmbientOcclusionMinDistance);
     }
 
     u_AmbientOcclusionDistance[pixel] = distance;
