@@ -80,6 +80,7 @@ struct RTXPTSuperResolutionExecuteAttribs
     float                                CameraNear         = 0.0f;
     float                                CameraFar          = 0.0f;
     float                                CameraFovAngleVert = 0.0f;
+    bool                                 InputsPrepared     = false;
     ITextureView*                        pColorSRV          = nullptr;
     ITextureView*                        pOutputUAV         = nullptr;
 };
@@ -112,6 +113,7 @@ public:
                                                    TEXTURE_FORMAT                      OutputFormat,
                                                    bool                                ResetHistory,
                                                    float                               TimeDeltaSeconds);
+    bool                          PrepareInputs(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets);
     bool                          Execute(IDeviceContext* pContext, const RTXPTSuperResolutionExecuteAttribs& ExecuteAttribs);
 
     const std::vector<SuperResolutionInfo>& GetVariants() const { return m_Variants; }
@@ -121,7 +123,6 @@ public:
 
 private:
     const SuperResolutionInfo* GetActiveVariant(const RTXPTSuperResolutionSettings& Settings) const;
-    bool                       PrepareInputs(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets);
     bool                       EnsureUpscaler(const RTXPTSuperResolutionFrameDesc& FrameDesc);
     SUPER_RESOLUTION_FLAGS     GetFlags(const SuperResolutionInfo& Variant, float Sharpness) const;
 

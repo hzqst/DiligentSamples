@@ -228,12 +228,13 @@ bool RTXPTPostProcessPipeline::RunAccumulation(IDeviceContext*           pContex
 bool RTXPTPostProcessPipeline::RunNrdDenoiser(IDeviceContext*                     pContext,
                                               const RTXPTRenderTargets&           RenderTargets,
                                               RTXPTNrdDenoiser&                   Denoiser,
-                                              const RTXPTNrdDenoiserFrameAttribs& Attribs)
+                                              const RTXPTNrdDenoiserFrameAttribs& Attribs,
+                                              RTXPTGpuProfiler*                   Profiler)
 {
     RTXPTNrdDenoiserFrameAttribs DenoiserAttribs = Attribs;
     DenoiserAttribs.PostProcess                  = MakeRealtimePostProcessAttribs(RenderTargets);
 
-    const bool Executed                 = Denoiser.Denoise(pContext, m_PostProcessPass, DenoiserAttribs);
+    const bool Executed                 = Denoiser.Denoise(pContext, m_PostProcessPass, DenoiserAttribs, Profiler);
     m_Stats.RealtimeMergeStageReady     = m_PostProcessPass.IsReady();
     m_Stats.LastRealtimeFinalMergeReady = Executed;
     return Executed;
@@ -354,6 +355,11 @@ bool RTXPTPostProcessPipeline::RunTemporalAA(IDeviceContext* pContext, const RTX
     return Executed;
 }
 
+bool RTXPTPostProcessPipeline::PrepareRealtimeSuperResolution(IDeviceContext* pContext, const RTXPTRenderTargets& RenderTargets)
+{
+    return m_SuperResolutionPass.PrepareInputs(pContext, RenderTargets);
+}
+
 bool RTXPTPostProcessPipeline::RunRealtimeSuperResolution(IDeviceContext*                      pContext,
                                                           const RTXPTRenderTargets&            RenderTargets,
                                                           const RTXPTSuperResolutionFrameDesc& FrameDesc,
@@ -372,6 +378,7 @@ bool RTXPTPostProcessPipeline::RunRealtimeSuperResolution(IDeviceContext*       
     ExecuteAttribs.CameraFovAngleVert = CameraFovAngleVert;
     ExecuteAttribs.pColorSRV          = RenderTargets.GetOutputColorSRV();
     ExecuteAttribs.pOutputUAV         = RenderTargets.GetProcessedOutputColorUAV();
+    ExecuteAttribs.InputsPrepared     = true;
 
     const bool  Executed              = m_SuperResolutionPass.Execute(pContext, ExecuteAttribs);
     const auto& SRStats               = m_SuperResolutionPass.GetStats();

@@ -42,8 +42,15 @@ void RTXPTSample::RunAsyncPrefixValidation()
     }
     m_AsyncValidationEngineErrors = EngineErrors;
     if (Frame == FramesPerStage * StageCount)
+    {
+        if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_AsyncPrefix.IsAvailable() && m_AsyncFrames == 0)
+        {
+            ++m_AsyncValidationFailures;
+            LOG_ERROR_MESSAGE("AsyncPrefix validation did not exercise SR scheduling");
+        }
         LOG_INFO_MESSAGE("AsyncPrefix scene validation finished: failures=", m_AsyncValidationFailures,
                          ", engine errors=", EngineErrors, ", async frames=", m_AsyncFrames);
+    }
     if (Frame >= FramesPerStage * StageCount) return;
     const Uint32 Stage = Frame / FramesPerStage;
     if (Stage == 2) m_Camera.SetPos(m_Camera.GetPos() + float3{0.0025f, 0, 0});
@@ -53,11 +60,14 @@ void RTXPTSample::RunAsyncPrefixValidation()
     switch (Stage)
     {
         case 0:
-            m_EnableAsyncPrefix                 = true;
-            m_RealtimeUI.RealtimeMode           = true;
-            m_RealtimeUI.StandaloneDenoiser     = false;
-            m_RealtimeUI.RealtimeAA             = RTXPTRealtimeAAMode::DLSSRR;
-            m_RayReconstructionSettings.Quality = RAY_RECONSTRUCTION_QUALITY_NATIVE;
+            m_EnableAsyncPrefix       = true;
+            m_RealtimeUI.RealtimeMode = true;
+            if (m_RealtimeUI.RealtimeAA != RTXPTRealtimeAAMode::SuperResolution)
+            {
+                m_RealtimeUI.StandaloneDenoiser     = false;
+                m_RealtimeUI.RealtimeAA             = RTXPTRealtimeAAMode::DLSSRR;
+                m_RayReconstructionSettings.Quality = RAY_RECONSTRUCTION_QUALITY_NATIVE;
+            }
             break;
         case 1: m_EnableAsyncPrefix = false; break;
         case 2: m_EnableAsyncPrefix = true; break;

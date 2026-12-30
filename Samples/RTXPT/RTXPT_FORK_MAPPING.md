@@ -77,9 +77,16 @@ waits for the current prefix and runs native RR and presentation for frame N.
 There is no extra frame of image latency and no concurrent access to the live
 depth/motion/layer data by the graphics tail.
 
-`AsyncPrefix` owns the two general fences and the scheduling boundary. The
-early prefix is explicitly submitted before installing the previous-graphics
-wait. All steady-state waits are device waits. Context 1 is finished explicitly
+For realtime SR, graphics finishes the current frame's merge, including
+all standalone NRD layers when enabled. It converts PT depth and motion
+into the existing SR inputs and signals release of the shared PT outputs.
+Compute waits for this signal before the next BUILD reuses those outputs.
+SR and presentation can overlap the next prefix using the graphics-owned
+HDR color and converted guides. This adds no frame of display latency.
+
+`AsyncPrefix` owns the two general fences and the scheduling boundary. RR
+submits the early prefix before installing the previous-graphics wait.
+All steady-state waits are device waits. Context 1 is finished explicitly
 each frame because swap-chain presentation only finishes context 0. Serial
 re-entry, scene replacement, target recreation and teardown drain submitted
 work before releasing resources. Resources crossing queue types are released
@@ -105,15 +112,15 @@ The device fixes its immediate contexts at creation, so the extra context is
 created only when `--asyncPrefix true` or `--async_validation true` is given, or
 `--async_queue true` is set explicitly; the UI switch is disabled without it.
 An explicit `--async_queue false` wins over both and gives a complete
-single-queue fallback (AsyncPrefix then uses serial scheduling). Realtime,
-reference capture and `--rr_embedded_validation` runs never create it.
+single-queue fallback (AsyncPrefix then uses serial scheduling). The shared
+realtime presets, reference capture and `--rr_embedded_validation` never create it.
 Every frame flushes and finishes the extra context even when the prefix did
 not run, as `Present` does for context 0. Objects are released for both
 queues, and an idle queue that never submits would otherwise hold them, GPU
 descriptors in particular, until an `IdleGPU` (#284).
-Runtime overlap requires realtime DLSS-RR, ready passes,
-no guide debug view and no enabled scene animation; Reference, NRD and dynamic
-geometry retain serial execution. `--async_validation true` exercises switching,
+Runtime overlap requires realtime DLSS-RR or SR, ready passes,
+no guide debug view and no enabled scene animation. Reference and all realtime
+modes other than RR and SR retain serial execution. `--async_validation true` exercises switching,
 motion, odd resize, scene reload, Reference and animation fallback.
 
 GPU profiling retains asynchronous query collection and adds context IDs plus

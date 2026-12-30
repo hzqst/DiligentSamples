@@ -2104,6 +2104,7 @@ bool RTXPTSample::PresentRealtimeFinalOutput()
                 return false;
             }
 
+            RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::SuperResolution};
             if (!m_PostProcessPipeline.RunRealtimeSuperResolution(m_pImmediateContext,
                                                                   m_RenderTargets,
                                                                   m_CurrentSuperResolutionFrame,
@@ -2218,7 +2219,8 @@ bool RTXPTSample::Denoise()
     Attribs.ResetHistory =
         HasRealtimeResetFlag(m_CurrentFrameRealtimeReset, RTXPT_REALTIME_RESET_NRD_HISTORY) ||
         HasRealtimeResetFlag(m_CurrentFrameRealtimeReset, RTXPT_REALTIME_RESET_REALTIME_CACHES);
-    if (!m_PostProcessPipeline.RunNrdDenoiser(m_pImmediateContext, m_RenderTargets, m_NrdDenoiser, Attribs))
+    RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::Denoise};
+    if (!m_PostProcessPipeline.RunNrdDenoiser(m_pImmediateContext, m_RenderTargets, m_NrdDenoiser, Attribs, &m_GpuProfiler))
     {
         RecordRealtimePathTraceStatus(m_NrdDenoiser.GetLastFailureReason());
         return false;
@@ -2233,16 +2235,23 @@ bool RTXPTSample::RunRealtimePostProcess()
 {
     if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::DLSSRR)
         return PresentRealtimeFinalOutput();
-    if (ShouldRunStandaloneNrd(m_RealtimeUI))
-    {
-        if (!Denoise())
-            return false;
-        return PresentRealtimeFinalOutput();
-    }
 
-    if (!RunRealtimeNoDenoiserFinalMerge())
+    const bool Merged = ShouldRunStandaloneNrd(m_RealtimeUI) ? Denoise() : RunRealtimeNoDenoiserFinalMerge();
+    if (!Merged)
         return false;
 
+    // The last merge reads the layer buffer. Convert depth and motion before
+    // releasing the PT outputs so SR can run on graphics-owned inputs.
+    if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_CurrentSuperResolutionFrame.Enabled)
+    {
+        RTXPTGpuProfiler::Scope Timing{&m_GpuProfiler, m_pImmediateContext, RTXPTGpuProfiler::Stage::SuperResolutionInputs};
+        if (!m_PostProcessPipeline.PrepareRealtimeSuperResolution(m_pImmediateContext, m_RenderTargets))
+        {
+            RecordRealtimePathTraceStatus("Realtime super-resolution input preparation failed");
+            return false;
+        }
+    }
+    ReleaseAsyncInputs();
     return PresentRealtimeFinalOutput();
 }
 
@@ -2262,14 +2271,20 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
         return false;
     }
 
-    m_AsyncInputsPrepared = false;
-    const bool Async      = CanUseAsyncPrefix();
-    if (!Async) DrainAsyncPrefix();
+    m_AsyncInputsPrepared             = false;
+    const AsyncPrefix::Mode AsyncMode = SelectAsyncPrefixMode();
+    const bool              Async     = AsyncMode != AsyncPrefix::Mode::Inactive;
+    if (m_AsyncPrefix.GetMode() != AsyncMode) DrainAsyncPrefix();
     auto Graphics = m_pImmediateContext;
     if (Async)
     {
-        if (!m_AsyncPrefix.IsActive()) ReleasePrefixResources(m_pImmediateContext);
-        m_AsyncPrefix.Begin();
+        if (!m_AsyncPrefix.IsActive())
+        {
+            ReleasePrefixResources(m_pImmediateContext);
+            if (AsyncMode == AsyncPrefix::Mode::RayReconstruction)
+                ReleaseRRInputs(m_pImmediateContext);
+        }
+        m_AsyncPrefix.Begin(AsyncMode);
         m_pImmediateContext = m_AsyncPrefix.GetContext();
         MapHelper<SampleConstants> Constants{m_pImmediateContext, m_FrameConstantsCB, MAP_WRITE, MAP_FLAG_DISCARD};
         *Constants = m_LastFrameConstants;
@@ -2279,18 +2294,23 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
     m_GpuProfiler.End(m_pImmediateContext, RTXPTGpuProfiler::Stage::PrefixEarly);
     if (Async)
     {
-        m_AsyncPrefix.JoinPreviousGraphics();
-        if (PathTraceOk)
-            PathTraceOk = m_PostProcessPipeline.PrepareRayReconstruction(m_pImmediateContext, m_RenderTargets, &m_GpuProfiler);
-        m_AsyncInputsPrepared = PathTraceOk;
-        ReleaseRRInputs(m_pImmediateContext);
+        if (AsyncMode == AsyncPrefix::Mode::RayReconstruction)
+        {
+            m_AsyncPrefix.JoinPreviousGraphics();
+            if (PathTraceOk)
+                PathTraceOk = m_PostProcessPipeline.PrepareRayReconstruction(m_pImmediateContext, m_RenderTargets, &m_GpuProfiler);
+            m_AsyncInputsPrepared = PathTraceOk;
+            ReleaseRRInputs(m_pImmediateContext);
+        }
+        else
+            ReleaseSharedPTOutputs(m_pImmediateContext);
         m_AsyncPrefix.Submit();
         m_pImmediateContext = Graphics;
         ++m_AsyncFrames;
     }
     if (!PathTraceOk)
     {
-        if (Async) m_AsyncPrefix.EndGraphics();
+        ReleaseAsyncInputs();
         m_PostProcessPipeline.GetRayReconstructionPass().InvalidateHistory();
         ClearFallback(float4{0.9f, 0.15f, 0.05f, 1.0f});
         return false;
@@ -2298,17 +2318,14 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
 
     if (PresentRealtimeGuideDebug())
     {
+        ReleaseAsyncInputs();
         m_PostProcessPipeline.GetRayReconstructionPass().InvalidateHistory();
         return true;
     }
 
     if (!RunRealtimePostProcess())
     {
-        if (Async)
-        {
-            ReleaseRRInputs(m_pImmediateContext);
-            m_AsyncPrefix.EndGraphics();
-        }
+        ReleaseAsyncInputs();
         ClearFallback(float4{0.08f, 0.08f, 0.10f, 1.0f});
         return false;
     }
@@ -2316,11 +2333,7 @@ bool RTXPTSample::RunRealtimePathTraceOnly()
     if (!m_HDRCapture.Processed)
         m_HDRCapture.Capture(m_pDevice, m_pImmediateContext, m_RenderTargets.GetOutputColorSRV()->GetTexture(), m_FrameIndex);
 
-    if (Async)
-    {
-        ReleaseRRInputs(m_pImmediateContext);
-        m_AsyncPrefix.EndGraphics();
-    }
+    ReleaseAsyncInputs();
 
     return true;
 }
@@ -2381,14 +2394,20 @@ bool RTXPTSample::RunSharedRealtime()
     return m_BlitPass.Render(m_pImmediateContext, m_pSwapChain, m_RenderTargets.GetPresentationSRV());
 }
 
-bool RTXPTSample::CanUseAsyncPrefix() const
+AsyncPrefix::Mode RTXPTSample::SelectAsyncPrefixMode() const
 {
-    return m_EnableAsyncPrefix && m_AsyncPrefix.IsAvailable() && m_AsyncPrefixReady &&
-        m_RealtimeUI.RealtimeMode && m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::DLSSRR &&
-        m_RayReconstructionFrameReady && !m_EnableSceneAnimations &&
+    const bool CanOverlap = m_EnableAsyncPrefix && m_AsyncPrefix.IsAvailable() && m_AsyncPrefixReady &&
+        m_RealtimeUI.RealtimeMode && !m_EnableSceneAnimations &&
         m_RealtimeUI.DenoisingGuideDebugView == RTXPTDenoisingGuideDebugView::Disabled &&
         !m_EnvMapBakerDirty && !m_EnvMapBakerSettingsDirty && !m_LightsBakerSettingsDirty &&
         !m_RayTracingPassSettingsDirty;
+    if (!CanOverlap)
+        return AsyncPrefix::Mode::Inactive;
+    if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::DLSSRR && m_RayReconstructionFrameReady)
+        return AsyncPrefix::Mode::RayReconstruction;
+    if (m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution && m_CurrentSuperResolutionFrame.Enabled)
+        return AsyncPrefix::Mode::SuperResolution;
+    return AsyncPrefix::Mode::Inactive;
 }
 
 void RTXPTSample::ReleaseRRInputs(IDeviceContext* Context)
@@ -2398,10 +2417,19 @@ void RTXPTSample::ReleaseRRInputs(IDeviceContext* Context)
                        m_RenderTargets.GetRRDepthSRV(), m_RenderTargets.GetRRMotionVectorsSRV(),
                        m_RenderTargets.GetRRSpecMotionVectorsSRV()})
     {
-        if (!View) continue;
-        StateTransitionDesc Barrier{View->GetTexture(), RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_COMMON, STATE_TRANSITION_FLAG_UPDATE_STATE};
-        Context->TransitionResourceStates(1, &Barrier);
+        if (View) ReleasePrefixResource(Context, View->GetTexture());
     }
+}
+
+void RTXPTSample::ReleaseAsyncInputs()
+{
+    if (!m_AsyncPrefix.IsInputReleasePending())
+        return;
+    if (m_AsyncPrefix.GetMode() == AsyncPrefix::Mode::SuperResolution)
+        ReleaseSharedPTOutputs(m_pImmediateContext);
+    else
+        ReleaseRRInputs(m_pImmediateContext);
+    m_AsyncPrefix.SignalInputRelease();
 }
 
 void RTXPTSample::DrainAsyncPrefix()
@@ -2411,14 +2439,21 @@ void RTXPTSample::DrainAsyncPrefix()
     m_AsyncInputsPrepared = false;
 }
 
-void RTXPTSample::ReleasePrefixResources(IDeviceContext* Context)
+void RTXPTSample::ReleaseSharedPTOutputs(IDeviceContext* Context)
 {
     for (auto* View : {m_RenderTargets.GetDepthSRV(), m_RenderTargets.GetScreenMotionVectorsSRV(),
-                       m_RenderTargets.GetThroughputSRV(), m_RenderTargets.GetSpecularHitTSRV(),
-                       m_RenderTargets.GetScratchFloat1SRV(), m_RenderTargets.GetStableRadianceSRV(),
-                       m_RenderTargets.GetDenoisingLayersHeaderSRV(), m_RenderTargets.GetDenoiserAvgLayerRadianceHalfResSRV()})
+                       m_RenderTargets.GetStableRadianceSRV(), m_RenderTargets.GetDenoisingLayersHeaderSRV(),
+                       m_RenderTargets.GetSunDirectLightingSRV(), m_RenderTargets.GetSunHitDistanceSRV()})
         if (View) ReleasePrefixResource(Context, View->GetTexture());
     ReleasePrefixResource(Context, m_RenderTargets.GetDenoisingLayersBuffer());
+}
+
+void RTXPTSample::ReleasePrefixResources(IDeviceContext* Context)
+{
+    ReleaseSharedPTOutputs(Context);
+    for (auto* View : {m_RenderTargets.GetThroughputSRV(), m_RenderTargets.GetSpecularHitTSRV(),
+                       m_RenderTargets.GetScratchFloat1SRV(), m_RenderTargets.GetDenoiserAvgLayerRadianceHalfResSRV()})
+        if (View) ReleasePrefixResource(Context, View->GetTexture());
     m_LightsBaker.ReleaseQueueResources(Context);
 }
 
@@ -2654,8 +2689,15 @@ void RTXPTSample::Update(double CurrTime, double ElapsedTime, bool DoUpdateUI)
     RunRayReconstructionValidation(CurrTime);
     RunSubSamplingValidation();
     RunAsyncPrefixValidation();
+    // Keep the history weights and scene clock identical for SR capture comparisons.
+    if (m_ValidateAsyncPrefix && m_RealtimeUI.RealtimeAA == RTXPTRealtimeAAMode::SuperResolution)
+    {
+        constexpr double ValidationFrameSeconds = 1.0 / 60.0;
+        ElapsedTime                             = ValidationFrameSeconds;
+        CurrTime                                = (m_AsyncValidationFrame - 1) * ValidationFrameSeconds;
+    }
     SampleBase::Update(CurrTime, ElapsedTime, DoUpdateUI);
-    if (!CanUseAsyncPrefix()) DrainAsyncPrefix();
+    if (SelectAsyncPrefixMode() == AsyncPrefix::Mode::Inactive) DrainAsyncPrefix();
 
     if (!m_ReferenceCapture.Enabled())
         m_Camera.Update(m_InputController, static_cast<float>(ElapsedTime));
@@ -2746,7 +2788,7 @@ void RTXPTSample::Update(double CurrTime, double ElapsedTime, bool DoUpdateUI)
             PostQuitMessage(m_LastFrameSucceeded ? 0 : 1);
         }
         else
-            PostQuitMessage(0);
+            PostQuitMessage(m_ValidateAsyncPrefix && m_AsyncValidationFailures != 0 ? 1 : 0);
     }
 #endif
 }
@@ -2930,7 +2972,7 @@ void RTXPTSample::UpdateUI()
                 ResetRealtimeOnChange(ImGui::Checkbox("AsyncPrefix", &m_EnableAsyncPrefix), "AsyncPrefix changed");
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip(bAsyncQueue ? "Overlap path tracing with previous-frame DLSS-RR. Other modes use serial scheduling." :
+                    ImGui::SetTooltip(bAsyncQueue ? "Overlap path tracing with previous-frame DLSS-RR or SR. Other modes use serial scheduling." :
                                                     "No async queue was created. Restart with --async_queue true (D3D12 or Vulkan).");
                 ImGui::BeginDisabled(m_RealtimeUI.ActualSamplesPerPixel() != 1);
                 ResetRealtimeOnChange(ImGui::Combo("Sub-sampling rate", &m_RealtimeUI.RealtimeSubSamplingMode, "1 spp\0Three quarters\0Half\0Quarter\0"), "Sub-sampling rate changed");
