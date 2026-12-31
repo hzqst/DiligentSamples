@@ -242,13 +242,8 @@ bool RTXPTNrdInstance::Fail(const char* Reason)
 
 void RTXPTNrdInstance::Reset()
 {
-    // The state cache may be written once the instance is gone, which takes finished shaders.
-    for (const PipelineState& Pipeline : m_Pipelines)
-    {
-        if (Pipeline.PSO && !Pipeline.SRB)
-            Pipeline.PSO->GetStatus(true);
-    }
-
+    // Do not wait for the pipelines with GetStatus: it would create those whose shaders have finished, for which a host that
+    // shuts down has no threads any more. The state cache waits for its shaders itself when it is written.
     if (m_Instance != nullptr)
     {
         nrd::DestroyInstance(*m_Instance);
