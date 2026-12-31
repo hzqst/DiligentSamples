@@ -49,6 +49,7 @@ endif()
 
 if (DILIGENT_FFX_SUPPORTED)
     copy_ffx_upscaler_dlls(Tutorial27_PostProcessing ${DILIGENT_FFX_BACKENDS})
+    install_ffx_dlls(Tutorial27_PostProcessing)
 endif()
 
 set_source_files_properties(${ALL_SHADERS} PROPERTIES

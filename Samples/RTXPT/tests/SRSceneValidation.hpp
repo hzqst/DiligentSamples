@@ -73,6 +73,7 @@ enum class SRFactoryFault
     Create,
 };
 
+//OnlyProvider exposes only the variants of that provider and of OnlyType.
 class SRTestFactory final : public ObjectBase<ISuperResolutionFactory>
 {
 public:
@@ -589,7 +590,7 @@ void RTXPTSample::RunSuperResolutionValidation()
             View->CommitFrame();
         }
     }
-    LOG_INFO_MESSAGE("SR provider validation: Auto preference and DirectSR temporal execution");
+    LOG_INFO_MESSAGE("SR provider validation: Auto preference, temporal FSR and DirectSR execution");
     {
         RTXPTErrorCode Code = RTXPTErrorCode::Ok;
         auto           Auto = CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, RTXPTUpscaleQuality::Quality, Provider, Code, {}, RTXPTSuperResolutionProvider::Auto);
@@ -618,8 +619,12 @@ void RTXPTSample::RunSuperResolutionValidation()
                 Check(View->GetSuperResolutionInfo().ActualProvider == SUPER_RESOLUTION_PROVIDER_FSR && View->GetSuperResolutionInfo().Variant == TemporalFSR->Name,
                       "FSR must prefer its temporal variant");
                 for (Uint32 Frame = 0; Frame < kSRValidationFrames; ++Frame)
+                {
                     if (Prepare())
                         CheckOk(Render(*View), "temporal FSR frame");
+                    //The FFX runtime supports a limited number of frames in flight.
+                    m_pImmediateContext->WaitForIdle();
+                }
                 Check(View->GetSuperResolutionInfo().Executes == kSRValidationFrames && View->GetSuperResolutionInfo().Resets == 1, "temporal FSR must preserve history");
                 double Mean = 0;
                 Check(MeanLuminance(View->GetOutputInfo(RTXPTViewOutput::UpscaledRadiance).Texture, Mean) && Mean > 0, "temporal FSR must publish finite scene-linear HDR");

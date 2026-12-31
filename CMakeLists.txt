@@ -220,6 +220,18 @@ function(install_directsr_dlls TARGET_NAME)
             DESTINATION "${CMAKE_INSTALL_BINDIR}/${TARGET_REL_PATH}/$<CONFIG>/D3D12")
 endfunction()
 
+function(install_ffx_dlls TARGET_NAME)
+    if(NOT DILIGENT_INSTALL_SAMPLES OR NOT DILIGENT_FFX_SUPPORTED)
+        return()
+    endif()
+
+    get_ffx_upscaler_dlls(FFX_RUNTIME_DLLS ${DILIGENT_FFX_BACKENDS})
+    get_target_property(TARGET_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
+    file(RELATIVE_PATH TARGET_REL_PATH "${CMAKE_SOURCE_DIR}" "${TARGET_SOURCE_DIR}")
+    install(FILES ${FFX_RUNTIME_DLLS}
+            DESTINATION "${CMAKE_INSTALL_BINDIR}/${TARGET_REL_PATH}/$<CONFIG>")
+endfunction()
+
 add_subdirectory(ThirdParty)
 
 if(TARGET Diligent-NativeAppBase AND TARGET Diligent-TextureLoader AND TARGET Diligent-Imgui)

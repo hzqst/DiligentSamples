@@ -80,8 +80,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         {RTXPTSuperResolutionProvider::DirectSR, SUPER_RESOLUTION_PROVIDER_DIRECTSR, SUPER_RESOLUTION_TYPE_TEMPORAL},
         {RTXPTSuperResolutionProvider::FSR, SUPER_RESOLUTION_PROVIDER_FSR, SUPER_RESOLUTION_TYPE_SPATIAL},
     };
-    //The first failure of an explicit provider, reported when none of its variants can be used.
-    auto ExplicitFailure = RTXPTErrorCode::Ok;
+    //The first failure of a found variant. It is only reported for an explicit provider without a usable variant.
+    auto FirstFailure = RTXPTErrorCode::Ok;
     for (const auto& [Requested, Provider, Type] : Candidates)
     {
         if (CreateInfo.Provider != RTXPTSuperResolutionProvider::Auto && CreateInfo.Provider != Requested)
@@ -94,8 +94,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
             continue;
         if (CreateInfo.KeepCoverage && Found->Type == SUPER_RESOLUTION_TYPE_TEMPORAL)
         {
-            if (ExplicitFailure == RTXPTErrorCode::Ok)
-                ExplicitFailure = RTXPTErrorCode::SuperResolutionCoverageUnavailable;
+            if (FirstFailure == RTXPTErrorCode::Ok)
+                FirstFailure = RTXPTErrorCode::SuperResolutionCoverageUnavailable;
             continue;
         }
         SuperResolutionSourceSettingsAttribs Query;
@@ -109,8 +109,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         if (CreateInfo.Factory->GetSourceSettings(Query, Source) != SUPER_RESOLUTION_SOURCE_SETTINGS_STATUS_SUCCESS ||
             !MakeDesc(Query, Source, CreateInfo.DepthFormat, Selected))
         {
-            if (ExplicitFailure == RTXPTErrorCode::Ok)
-                ExplicitFailure = RTXPTErrorCode::SuperResolutionQueryFailed;
+            if (FirstFailure == RTXPTErrorCode::Ok)
+                FirstFailure = RTXPTErrorCode::SuperResolutionQueryFailed;
             continue;
         }
         if (Found->Type != SUPER_RESOLUTION_TYPE_TEMPORAL)
@@ -123,8 +123,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         Desc    = Selected;
         return RTXPTErrorCode::Ok;
     }
-    if (CreateInfo.Provider != RTXPTSuperResolutionProvider::Auto && ExplicitFailure != RTXPTErrorCode::Ok)
-        return ExplicitFailure;
+    if (CreateInfo.Provider != RTXPTSuperResolutionProvider::Auto && FirstFailure != RTXPTErrorCode::Ok)
+        return FirstFailure;
     switch (CreateInfo.Provider)
     {
         case RTXPTSuperResolutionProvider::Auto: return RTXPTErrorCode::SuperResolutionQueryFailed;

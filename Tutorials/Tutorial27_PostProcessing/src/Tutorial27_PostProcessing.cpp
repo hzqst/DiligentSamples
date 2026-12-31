@@ -993,7 +993,7 @@ void Tutorial27_PostProcessing::ComputeTemporalUpscaling()
     SRAttribs.ResetHistory       = m_ResetSRHistory;
     SRAttribs.Sharpness          = m_ShaderSettings->Sharpness;
 
-    ScopedDebugGroup DebugGroup{m_pImmediateContext, "TemporalUpscaling"};
+    // Temporal upscalers may flush the context, which is not allowed inside a debug group.
     SRAttribs.pContext = m_pImmediateContext;
     m_pSRUpscaler->Execute(SRAttribs);
     m_ResetSRHistory = false;

@@ -1750,11 +1750,10 @@ remains the path-tracing camera and guide adapter.
 
 `RTXPTEmbeddedViewCreateInfo::SuperResolutionProvider` selects DLSS, DirectSR,
 FSR, or Auto (DLSS, then temporal FSR, then DirectSR, then spatial FSR, testing the
-requested query).
-FSR prefers its temporal variant (FSR 4 or 3.1, as the AMD FSR SDK selects for the
-device) and uses spatial FSR 1 when the temporal one is unavailable or cannot keep
-the coverage.
-Its default remains DLSS for existing embedded callers; the shared upscaler itself
+requested query). FSR prefers its temporal variant (FSR 4 or 3.1, as the AMD FSR SDK
+selects for the device) and uses spatial FSR 1 when the temporal one is unavailable or
+cannot keep the coverage. The setting's default remains DLSS for existing embedded
+callers; the shared upscaler itself
 defaults to Auto. Explicit providers never substitute another provider, and neither
 Auto nor explicit choices substitute another quality. DirectSR selects its first
 enumerated temporal variant. Selection uses Core's public provider identity, so a
