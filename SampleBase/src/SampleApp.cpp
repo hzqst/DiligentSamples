@@ -508,6 +508,9 @@ void SampleApp::InitializeDiligentEngine(const NativeWindow* pWindow)
     for (size_t i = 0; i < ppContexts.size(); ++i)
         m_pDeviceContexts[i].Attach(ppContexts[i]);
 
+    if (!m_pSwapChain && pWindow != nullptr)
+        LOG_ERROR_AND_THROW("Failed to create the swap chain in ", GetRenderDeviceTypeString(m_DeviceType), " mode");
+
     if (m_ScreenCaptureInfo.AllowCapture)
     {
         if (m_GoldenImgMode != GoldenImageMode::None)
