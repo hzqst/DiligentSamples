@@ -10,6 +10,41 @@ using ActiveRayPayload = PathPayload;
 
 namespace PathTracer
 {
+    // The least share of the light behind a layered surface at which the denoiser follows what lies there.
+    static const float kLeastFollowedTransmission = 0.5;
+
+    // The weights of a layered surface (SeesLayeredSurface) and of what lies behind it. They add up
+    // to more than 1 where the surface is additive: the BSDF gives the light from behind the share GetTransmission of its
+    // whole, the surface the rest, and the throughput of the path takes GetGain.
+    struct LayeredSurface
+    {
+        float surface;
+        float background;
+
+        float GetGain()
+        {
+            return surface + background;
+        }
+
+        float GetTransmission()
+        {
+            return background / GetGain();
+        }
+
+        // A surface of alpha, that of its material, shows on the front faces alone: light leaving closed glass passes its
+        // back faces as they are. Only the camera's rays and those that follow them through delta lobes see an additive one.
+        static LayeredSurface make(SubInstanceData subInstance, float alpha, bool frontFacing, PathState path)
+        {
+            const bool additive = IsAdditiveSubInstance(subInstance);
+            const bool shows    = frontFacing && (!additive || path.isDeltaOnlyPath());
+
+            LayeredSurface ret;
+            ret.surface    = shows ? subInstance.opacity * alpha : 0.0;
+            ret.background = additive ? 1.0 : 1.0 - ret.surface;
+            return ret;
+        }
+    };
+
     inline float3 MakeFallbackTangent(float3 normal)
     {
         const float3 axis = abs(normal.x) > 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
@@ -49,7 +84,7 @@ namespace PathTracer
         surfaceEmission                         = float3(0.0, 0.0, 0.0);
 
         const SubInstanceData subInstance = Bridge::getSubInstanceData();
-        const MaterialPTData  material    = Bridge::getMaterial(subInstance.MaterialID);
+        const MaterialPTData  material    = Bridge::getInstanceMaterial(subInstance);
         materialID                        = subInstance.MaterialID;
 
         GeometryVertexData V0;
@@ -194,6 +229,27 @@ namespace PathTracer
         }
         ior                             = Bridge::loadIoR(materialID);
         materialFlags                   = material.flags;
+
+        const bool layered   = SeesLayeredSurface(subInstance, material, path.isDeltaOnlyPath());
+        float      layerGain = 1.0;
+        if (layered)
+        {
+            const float          alpha  = BlendsMaterialAlpha(subInstance, material) ? saturate(baseColorWithAlpha.a) : 1.0;
+            const LayeredSurface layers = LayeredSurface::make(subInstance, alpha, frontFacing, path);
+            surfaceEmission *= layers.surface;
+            layerGain                 = layers.GetGain();
+            metallic                  = 0.0;
+            transmissionFactor        = layers.GetTransmission();
+            diffuseTransmissionFactor = 0.0;
+            // What lets no light through is a diffuse surface; the light passes any other without scattering.
+            roughness = transmissionFactor > 0.0 ? 0.0 : 1.0;
+            // Without glass under it, nothing bends or reflects the light, which enters no medium.
+            if ((materialFlags & kMaterialFlagHasTransmission) == 0u)
+            {
+                ior = 1.0;
+                materialFlags |= kMaterialFlagThinSurface;
+            }
+        }
         // Match RTXPT-fork PathTracerBridgeDonut::loadSurface: stored nested priority is
         // 1 + authored, clamped to kMaxNestedPriority. Authored priorities therefore map to
         // the [1, kMaxNestedPriority] range because InteriorList reserves 0 for empty slots
@@ -206,11 +262,14 @@ namespace PathTracer
         psdExclude                      = Bridge::isPSDExclude(material) ? 1u : 0u;
         psdBlockMotionVectorsAtSurface  = Bridge::isPSDBlockMotionVectorsAtSurface(material) ? 1u : 0u;
         psdDominantDeltaLobeP1          = Bridge::getPSDDominantDeltaLobeP1(material);
+        // The denoiser follows what lies behind a layered surface while that weighs the most.
+        if (layered)
+            psdDominantDeltaLobeP1 = transmissionFactor >= kLeastFollowedTransmission ? kDeltaLobeTransmissionP1 : 0u;
 
         worldNormal = normalize(worldNormal);
         tangent     = normalize(tangent);
 
-        const bool diffuseOnly = celshaded || (materialFlags & kMaterialFlagDiffuseReflectionOnly) != 0u;
+        const bool diffuseOnly = layered ? transmissionFactor <= 0.0 : celshaded || (materialFlags & kMaterialFlagDiffuseReflectionOnly) != 0u;
 
         DenoisingLayerMaterialState mtl;
         mtl.flags                          = materialFlags;
@@ -270,6 +329,8 @@ namespace PathTracer
                                                  mtl.isPSDExclude(),
                                                  mtl.isPSDBlockMotionVectorsAtSurface(),
                                                  mtl.getPSDDominantDeltaLobeP1());
+        if (layered)
+            bsdf.standardData.SetLayered();
         bsdf.standardData.celshadeEdge   = celshadeSurface.edge;
         bsdf.standardData.celshadeNormal = celshadeNormal;
         if (celshaded)
@@ -313,7 +374,8 @@ namespace PathTracer
                                  0xFFFFFFFFu,
                                  emissiveLightPdf,
                                  IsViewModelSubInstance(subInstance),
-                                 celshadeSurface.gain);
+                                 celshadeSurface.gain,
+                                 layerGain);
     }
 
     inline void HandleHit(inout PathState path,
@@ -374,7 +436,7 @@ namespace PathTracer
                                    ShouldCollectGISecondaryRadiance(path));
         }
 
-        UpdatePathThroughput(path, surfaceData.celshadeGain.xxx);
+        UpdatePathThroughput(path, surfaceData.GetThroughputGain().xxx);
 
 #if RTXPT_TRACE_EFFECTS
         // The entity lights light the surfaces the camera path reaches through delta lobes alone, beside NEE

@@ -328,6 +328,21 @@ struct RTXPTInstanceNearFade
     bool operator==(const RTXPTInstanceNearFade& Other) const { return Start == Other.Start && End == Other.End; }
 };
 
+// How the surfaces of an instance show over what lies behind them, beside its opacity (RTXPTInstanceDesc::Opacity).
+// Additive: the surface adds its light, times the opacity, to all of the light from behind it, instead of taking its
+// place. The camera rays of a view and the rays that follow them through delta lobes alone see it; every other ray passes
+// through. It casts no shadow, and its emission does not light the scene.
+// HasColor: Color, linear and of full alpha, takes the place of the base color, alpha and emission of the materials. Those
+// that let no light through reflect it diffusely alone.
+struct RTXPTInstanceBlend
+{
+    bool   Additive = false;
+    bool   HasColor = false;
+    float3 Color    = float3{0, 0, 0};
+
+    bool operator==(const RTXPTInstanceBlend& Other) const { return Additive == Other.Additive && HasColor == Other.HasColor && Color == Other.Color; }
+};
+
 // One mesh under one transform with all material slots bound. Supply a palette for joint-based skinning or
 // Vertices for external deformation. UserKey identifies the instance in light sampling history and diagnostics.
 // Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the ray's
@@ -341,7 +356,10 @@ struct RTXPTInstanceNearFade
 // Opacity, from 0 to 1, is the share of the instance's surface that rays hit, at random per sample as with blended
 // materials; the hard shadows without noise pass through an instance below 1, as they do through blended materials. Below
 // 1, the alpha of alpha tested materials blends too. It leaves out the transmissive materials, which let light through
-// themselves. As with NearFade, the light sampling does not know of it: emissive area lights light the scene in full.
+// themselves, but for those with kMaterialFlag_SurfaceOverTransmission. These, and the surfaces of an additive instance or
+// a translucent one of a solid color (Blend), are layered: the rays that see them so all hit them, without noise, and weigh
+// their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade, the light sampling does not know of
+// the opacity: emissive area lights light the scene in full.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
@@ -360,6 +378,7 @@ struct RTXPTInstanceDesc
     bool                       MirroredVertices = false;
     RTXPTInstanceNearFade      NearFade;
     float                      Opacity    = 1;
+    RTXPTInstanceBlend         Blend;
     const RTXPTCelshadeData*   pCelshades = nullptr;
     // Native runtime handles are stable; hosts with ambiguous identity must explicitly opt out.
     RTXPTInstanceContinuity Continuity = RTXPTInstanceContinuity::Continuous;
@@ -415,6 +434,8 @@ struct RTXPTMaterialAsset
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
     bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
     bool HasTransmission() const { return (Data.flags & kMaterialFlag_HasTransmission) != 0u; }
+    bool IgnoresInstanceBlend() const { return (Data.flags & kMaterialFlag_IgnoreInstanceBlend) != 0u; }
+    bool HasSurfaceOverTransmission() const { return HasTransmission() && (Data.flags & kMaterialFlag_SurfaceOverTransmission) != 0u; }
 };
 
 // The number of view bits of an effect mask (RTXPTSceneEffectDesc::Mask).
@@ -565,6 +586,7 @@ struct RTXPTSceneInstanceState
     bool                                                   MirroredVertices = false;
     RTXPTInstanceNearFade                                  NearFade;
     float                                                  Opacity = 1;
+    RTXPTInstanceBlend                                     Blend;
     // One record per material slot, null for an instance without cel shading (RTXPTInstanceDesc::pCelshades).
     std::shared_ptr<const std::vector<RTXPTCelshadeData>> Celshades;
     // Changes when the instance changes in any way that RTXPTSceneSnapshot::ContentRevision follows: a view that this
@@ -589,15 +611,45 @@ struct RTXPTSceneInstanceState
         const std::vector<RTXPTGeometryPrimitiveDesc>& Primitives = Geometry->Meshes[MeshIndex].Primitives;
 
         return std::any_of(Primitives.begin(), Primitives.end(), [this](const RTXPTGeometryPrimitiveDesc& Primitive) {
-            return Materials[Primitive.MaterialSlot]->IsEmissiveAreaLight();
+            return IsEmissiveAreaLight(Primitive.MaterialSlot);
         });
     }
 
-    // The opacity of the surfaces of the material slot at index Slot: 1 for a transmissive material, which lets light
-    // through itself.
+    // Whether the surfaces of the material slot at index Slot light the scene: a solid color hides the emission, and that
+    // of an additive surface is for the viewer alone. IsEmissiveAreaLight of the shaders must agree.
+    bool IsEmissiveAreaLight(size_t Slot) const
+    {
+        const RTXPTInstanceBlend SlotBlend = GetBlend(Slot);
+        return Materials[Slot]->IsEmissiveAreaLight() && !SlotBlend.HasColor && !SlotBlend.Additive;
+    }
+
+    // Whether the opacity and blend of the instance apply to the material slot at index Slot: not to a material that is
+    // transmissive alone, which lets light through itself, nor to one with kMaterialFlag_IgnoreInstanceBlend.
+    bool IsBlended(size_t Slot) const
+    {
+        const bool bOnlyTransmits = Materials[Slot]->HasTransmission() && !Materials[Slot]->HasSurfaceOverTransmission();
+        return !bOnlyTransmits && !Materials[Slot]->IgnoresInstanceBlend();
+    }
+
+    // Whether the surfaces of the material slot at index Slot are layered: the camera's rays, those that follow them through
+    // delta lobes alone and, for glass, all others but those that find shadows hit them and weigh them by their opacity.
+    bool IsLayered(size_t Slot) const
+    {
+        // A solid color has no alpha of its own to take at random.
+        const bool bTranslucentColor = Blend.HasColor && Opacity < 1;
+        return IsBlended(Slot) && (Blend.Additive || bTranslucentColor || Materials[Slot]->HasTransmission());
+    }
+
+    // The opacity of the surfaces of the material slot at index Slot, 1 for one that is not blended.
     float GetOpacity(size_t Slot) const
     {
-        return Materials[Slot]->HasTransmission() ? 1.0f : Opacity;
+        return IsBlended(Slot) ? Opacity : 1.0f;
+    }
+
+    // The blend of the surfaces of the material slot at index Slot, none for one that is not blended.
+    RTXPTInstanceBlend GetBlend(size_t Slot) const
+    {
+        return IsBlended(Slot) ? Blend : RTXPTInstanceBlend{};
     }
 };
 
@@ -665,9 +717,11 @@ public:
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
     // Changes where the instance fades in near the cameras. It is a content change.
     RTXPTSceneResult SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade);
-    // Changes the opacity of the instance (see RTXPTInstanceDesc::Opacity). It is a content change, unless all materials of
-    // its mesh are transmissive.
+    // Changes the opacity of the instance (see RTXPTInstanceDesc::Opacity). It is a content change, unless it applies to no
+    // material of its mesh.
     RTXPTSceneResult SetInstanceOpacity(RTXPTInstanceHandle Handle, float Opacity);
+    // Changes how the instance blends (see RTXPTInstanceBlend). It is a content change as another opacity is.
+    RTXPTSceneResult SetInstanceBlend(RTXPTInstanceHandle Handle, const RTXPTInstanceBlend& Blend);
     // Changes how the instance is cel shaded (see RTXPTInstanceDesc::pCelshades): Count is the number of its material
     // slots, or 0 to end its cel shading. It is a content change.
     RTXPTSceneResult SetInstanceCelshades(RTXPTInstanceHandle Handle, const RTXPTCelshadeData* pCelshades, Uint32 Count);

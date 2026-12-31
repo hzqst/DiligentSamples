@@ -888,6 +888,28 @@ namespace PathTracer
         }
     }
 
+    // Adds the light sampled at a surface to path, which has scattered from there since (preScatterPath: before that). Where
+    // the scatter moved the path on to another denoising layer, the light stays with the layer of the surface, whose
+    // albedo it is divided by for the denoiser.
+    inline void AccumulateNEERadianceAfterScatter(const WorkingContext workingContext,
+                                                  inout PathState path,
+                                                  const PathState preScatterPath,
+                                                  const NEEResult neeResult)
+    {
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS
+        if (path.getDenoisingLayerIndex() != preScatterPath.getDenoisingLayerIndex())
+        {
+            // The scatter has committed what the path gathered before.
+            PathState surfacePath = preScatterPath;
+            surfacePath.SetL(float4(0.0, 0.0, 0.0, 0.0));
+            AccumulateNEERadiance(workingContext, surfacePath, preScatterPath, neeResult);
+            workingContext.DenoisingLayers.CommitDenoiserRadiance(surfacePath);
+            return;
+        }
+#endif
+        AccumulateNEERadiance(workingContext, path, preScatterPath, neeResult);
+    }
+
     inline void CommitPixel(const PathState path, const WorkingContext workingContext)
     {
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS

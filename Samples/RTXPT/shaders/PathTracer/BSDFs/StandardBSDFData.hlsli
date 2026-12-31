@@ -24,6 +24,15 @@ struct StandardBSDFData
     {
         _diffuse_roughness = (_diffuse_roughness & 0x00ffffffu) | (uint(saturate(float(value)) * 255.0 + 0.5) << 24);
     }
+    // Makes the material that of a surface that shows over what it lets through (kSubInstanceFlagLayeredSurface): the light
+    // passes without the tint of its base color, and the surface itself reflects diffusely alone, without a second
+    // specular reflection beside that of the transmission. The alpha of _transmission, 0 for other materials, marks it.
+    void SetLayered()
+    {
+        _specular_metallic = 0u;
+        _transmission      = Pack_SRGB8_A8(lpfloat3(1.0, 1.0, 1.0), 1.0);
+    }
+    bool IsLayered() { return Unpack_A8(_transmission) > 0.0; }
 
     static StandardBSDFData make(lpfloat3 diffuse, lpfloat3 specular, lpfloat roughness, lpfloat metallic,
                                  lpfloat3 transmission, lpfloat diffuseTransmission, lpfloat specularTransmission)

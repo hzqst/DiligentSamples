@@ -702,13 +702,20 @@ static bool IsValidInstanceOpacity(float Opacity)
     return Opacity >= 0 && Opacity <= 1;
 }
 
-// Whether the opacity of Instance shows on a surface of its mesh (see RTXPTSceneInstanceState::GetOpacity).
-static bool HasSurfaceOfInstanceOpacity(const RTXPTSceneInstanceState& Instance)
+// Whether the color of Blend, if it has one, is one of a surface.
+static bool IsValidInstanceBlend(const RTXPTInstanceBlend& Blend)
+{
+    const bool bValidColor = IsFinite(Blend.Color) && Blend.Color.x >= 0 && Blend.Color.y >= 0 && Blend.Color.z >= 0;
+    return !Blend.HasColor || bValidColor;
+}
+
+// Whether the opacity and blend of Instance show on a surface of its mesh (see RTXPTSceneInstanceState::IsBlended).
+static bool HasBlendedSurface(const RTXPTSceneInstanceState& Instance)
 {
     const auto& Primitives = Instance.Geometry->Meshes[Instance.MeshIndex].Primitives;
 
     return std::any_of(Primitives.begin(), Primitives.end(), [&Instance](const RTXPTGeometryPrimitiveDesc& Primitive) {
-        return !Instance.Materials[Primitive.MaterialSlot]->HasTransmission();
+        return Instance.IsBlended(Primitive.MaterialSlot);
     });
 }
 
@@ -747,7 +754,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MeshIndex >= Geometry.Meshes.size() || !IsValidRTXPTInstanceTransform(Desc.Transform) ||
         Desc.Continuity > RTXPTInstanceContinuity::Reset || !IsValidInstanceNearFade(Desc.NearFade) ||
-        !IsValidInstanceOpacity(Desc.Opacity))
+        !IsValidInstanceOpacity(Desc.Opacity) || !IsValidInstanceBlend(Desc.Blend))
         return RTXPTSceneResult::InvalidArgument;
     if (Desc.MaterialCount != Geometry.MaterialSlotCount || Desc.pMaterials == nullptr)
         return RTXPTSceneResult::InvalidArgument;
@@ -784,6 +791,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
         pState->MirroredVertices = Desc.MirroredVertices;
         pState->NearFade         = Desc.NearFade;
         pState->Opacity          = Desc.Opacity;
+        pState->Blend            = Desc.Blend;
         if (CelshadeCount != 0)
             pState->Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(Desc.pCelshades, Desc.pCelshades + CelshadeCount);
 
@@ -1011,7 +1019,30 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceOpacity(RTXPTInstanceHandle Handl
     return Impl::Guard([&]() {
         auto pState     = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Opacity = Opacity;
-        if (pCurrent->Enabled && HasSurfaceOfInstanceOpacity(*pCurrent))
+        if (pCurrent->Enabled && HasBlendedSurface(*pCurrent))
+            I.MarkContentChanged(*pState);
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceBlend(RTXPTInstanceHandle Handle, const RTXPTInstanceBlend& Blend)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const std::shared_ptr<const RTXPTSceneInstanceState> pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (!IsValidInstanceBlend(Blend))
+        return RTXPTSceneResult::InvalidArgument;
+    if (pCurrent->Blend == Blend)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState   = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->Blend = Blend;
+        if (pCurrent->Enabled && HasBlendedSurface(*pCurrent))
             I.MarkContentChanged(*pState);
         I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;

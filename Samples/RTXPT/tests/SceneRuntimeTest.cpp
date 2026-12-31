@@ -458,6 +458,38 @@ static void TestInstanceLifecycle()
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, 1), "opacity of transmissive A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(OtherGlass), "commit opacity of transmissive");
     Require(OtherGlass->ContentRevision == Glass->ContentRevision, "the opacity of a transmissive instance keeps the content revision");
+
+    // The opacity and blend apply to a surface over a transmissive material, which every ray hits, as an additive one.
+    RTXPTInstanceBlend Additive, InvalidColor;
+    Additive.Additive     = true;
+    InvalidColor.HasColor = true;
+    InvalidColor.Color.x  = -1;
+    RTXPTMaterialDesc SurfaceDesc;
+    SurfaceDesc.Name       = "surface over transmission";
+    SurfaceDesc.Data.flags = kMaterialFlag_HasTransmission | kMaterialFlag_SurfaceOverTransmission;
+    RTXPTMaterialHandle   Surface;
+    RTXPTSceneSnapshotPtr GlassSurface, AdditiveSnapshot;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin blend of transmissive");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceBlend(A, InvalidColor), "negative color");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBlend(A, Additive), "blend of transmissive A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(OtherGlass), "commit blend of transmissive");
+    Require(OtherGlass->ContentRevision == Glass->ContentRevision && !OtherGlass->Instances[0]->IsLayered(0), "the blend of a transmissive instance keeps the content revision");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin surface over transmission");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.RegisterMaterial(SurfaceDesc, Surface), "register surface over transmission");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMaterial(A, 0, Surface), "give A a surface over its transmission");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBlend(A, {}), "end the blend of A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, kOpacity), "opacity of the surface");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(GlassSurface), "commit surface over transmission");
+    Require(GlassSurface->Instances[0]->GetOpacity(0) == kOpacity && GlassSurface->Instances[0]->IsLayered(0), "a surface over a transmissive material has the opacity of its instance");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin additive");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBlend(A, Additive), "additive A");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(AdditiveSnapshot), "commit additive");
+    Require(AdditiveSnapshot->ContentRevision != GlassSurface->ContentRevision && AdditiveSnapshot->Instances[0]->GetBlend(0) == Additive, "a new blend changes the content revision");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the end of the blend");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBlend(A, {}), "end the additive blend");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceOpacity(A, 1), "restore the opacity");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMaterial(A, 0, Transmissive), "restore the transmissive material");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(OtherGlass), "commit the restored instance");
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin restore material");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceMaterial(A, 0, Material), "restore the material of A");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(SameMaterial), "commit restore material");
@@ -661,6 +693,26 @@ static void TestPreparedRigidHistory()
     auto Translucent    = *Runtime.GetSnapshot()->Instances[0];
     Translucent.Opacity = 0.4f;
     Require(!History.FindPreviousRigid(Translucent), "another opacity rejects surface history");
+    auto AdditiveState   = *Runtime.GetSnapshot()->Instances[0];
+    AdditiveState.Blend.Additive = true;
+    Require(!History.FindPreviousRigid(AdditiveState), "another blend rejects surface history");
+
+    // The surfaces of an emissive material light the scene, unless a blend hides the emission or keeps it to the viewer.
+    // A material that ignores the blend, as one that hides its surfaces does, stays as it is.
+    const auto Emissive      = std::make_shared<RTXPTMaterialAsset>(*AdditiveState.Materials[0]);
+    Emissive->Data.flags     = kMaterialFlag_EmissiveAreaLight;
+    auto Emitter             = AdditiveState;
+    Emitter.Materials[0]     = Emissive;
+    Emitter.Blend            = {};
+    Require(Emitter.IsEmissiveAreaLight(0), "an emissive surface lights the scene");
+    Emitter.Blend.Additive = true;
+    Require(!Emitter.IsEmissiveAreaLight(0) && Emitter.IsLayered(0), "an additive surface does not light the scene");
+    Emitter.Blend          = {};
+    Emitter.Blend.HasColor = true;
+    Require(!Emitter.IsEmissiveAreaLight(0), "a surface of a solid color does not light the scene");
+    Emissive->Data.flags |= kMaterialFlag_IgnoreInstanceBlend;
+    Emitter.Opacity = 0.4f;
+    Require(Emitter.IsEmissiveAreaLight(0) && !Emitter.IsLayered(0) && !Emitter.GetBlend(0).HasColor && Emitter.GetOpacity(0) == 1, "a material that ignores the blend of its instance keeps its looks");
     auto TranslucentSnapshot = std::make_shared<RTXPTSceneSnapshot>();
     TranslucentSnapshot->Instances.push_back(std::make_shared<RTXPTSceneInstanceState>(Translucent));
     RTXPTSceneHistory TranslucentHistory;

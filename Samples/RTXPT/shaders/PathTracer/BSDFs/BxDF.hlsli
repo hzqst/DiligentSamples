@@ -116,6 +116,13 @@ struct SurfaceBSDFData
         eta = lpfloat(value);
     }
 
+    void SetLayered()
+    {
+        material.SetLayered();
+    }
+
+    bool IsLayered() { return material.IsLayered(); }
+
     void SetRoughness(float value)
     {
         material.SetRoughness(lpfloat(value));
@@ -832,7 +839,12 @@ struct FalcorBSDF
         const float dielectricBSDF = (1.0 - dataMetallic) * (1.0 - specTrans);
         const float specularBSDF  = specTrans;
         const float diffuseWeight = luminance(data.Diffuse());
-        const float specularWeight = luminance(evalFresnelSchlick(data.Specular(), float3(1.0, 1.0, 1.0), saturate(dot(V, N))));
+        // A layered surface (SetLayered) has no specular reflection, not even at grazing angles. The roughness of the material
+        // is that of the light passing through it, so its diffuse reflection takes the full one.
+        const bool layered = data.IsLayered();
+        if (layered)
+            diffuseReflection.roughness = 1.0;
+        const float specularWeight = layered ? 0.0 : luminance(evalFresnelSchlick(data.Specular(), float3(1.0, 1.0, 1.0), saturate(dot(V, N))));
 
         pDiffuseReflection = (activeLobes & kLobeTypeDiffuseReflection) != 0u ? diffuseWeight * dielectricBSDF * (1.0 - diffTrans) : 0.0;
         pDiffuseTransmission = (activeLobes & kLobeTypeDiffuseTransmission) != 0u ? diffuseWeight * dielectricBSDF * diffTrans : 0.0;
@@ -900,10 +912,11 @@ struct FalcorBSDF
         deltaReflection.transmission    = 0u;
         deltaReflection.dir             = float3(-wi.x, -wi.y, wi.z);
 
-        if (specularReflection.alpha == 0.0 && specularReflection.hasLobe(kLobeTypeDeltaReflection))
+        // The probabilities choose a lobe by its brightness; the throughput is the weight of the lobe in the BSDF.
+        if (pSpecularReflection > 0.0 && specularReflection.alpha == 0.0 && specularReflection.hasLobe(kLobeTypeDeltaReflection))
         {
             deltaReflection.probability = pSpecularReflection;
-            deltaReflection.thp = (1.0 - pSpecularReflectionTransmission) *
+            deltaReflection.thp = (1.0 - specTrans) *
                 evalFresnelSchlick(specularReflection.albedo, float3(1.0, 1.0, 1.0), wi.z);
         }
 
@@ -919,7 +932,7 @@ struct FalcorBSDF
                 if (hasReflection)
                 {
                     const float localProbability = pSpecularReflectionTransmission * F;
-                    deltaReflection.thp += float3(localProbability, localProbability, localProbability);
+                    deltaReflection.thp += (specTrans * F).xxx;
                     deltaReflection.probability += localProbability;
                 }
 
@@ -928,13 +941,14 @@ struct FalcorBSDF
                     float actualEta = specularReflectionTransmission.eta;
                     if (specularReflectionTransmission.isThinSurface)
                     {
+                        // The light goes straight on, but the share that enters the surface, F, stays that of its eta.
                         actualEta = 1.0;
-                        F         = evalFresnelDielectric(actualEta, wi.z, cosThetaT);
+                        evalFresnelDielectric(actualEta, wi.z, cosThetaT);
                     }
 
                     const float localProbability = pSpecularReflectionTransmission * (1.0 - F);
                     deltaTransmission.dir         = float3(-wi.x * actualEta, -wi.y * actualEta, -cosThetaT);
-                    deltaTransmission.thp         = specularReflectionTransmission.transmissionAlbedo * localProbability;
+                    deltaTransmission.thp         = specularReflectionTransmission.transmissionAlbedo * (specTrans * (1.0 - F));
                     deltaTransmission.probability = localProbability;
                 }
             }

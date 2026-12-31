@@ -1582,6 +1582,16 @@ struct RTXPTSceneFrameBuilder::Impl
                 Row.NearFadeStart = pState->NearFade.Start;
                 Row.NearFadeEnd   = pState->NearFade.End;
                 Row.Opacity       = pState->GetOpacity(Primitive.MaterialSlot);
+                if (pState->IsLayered(Primitive.MaterialSlot))
+                    Row.Flags |= kSubInstanceFlag_LayeredSurface;
+                const RTXPTInstanceBlend Blend = pState->GetBlend(Primitive.MaterialSlot);
+                if (Blend.Additive)
+                    Row.Flags |= kSubInstanceFlag_Additive;
+                if (Blend.HasColor)
+                {
+                    Row.Flags |= kSubInstanceFlag_SolidColor;
+                    Row.SolidColor = Blend.Color;
+                }
                 Row.CelshadeIndex = AddCelshadeRecord(pState->GetCelshade(Primitive.MaterialSlot), CelshadeRows);
                 if (Previous)
                 {
@@ -1611,7 +1621,7 @@ struct RTXPTSceneFrameBuilder::Impl
                     Row.IndexCount  = Primitive.IndexCount;
                 }
                 Row.EmissiveTriangleOffset = EmissiveTriangles;
-                if (Material.IsEmissiveAreaLight())
+                if (pState->IsEmissiveAreaLight(Primitive.MaterialSlot))
                 {
                     const Uint32 SideCount     = Material.HasTwoSidedEmission() ? 2u : 1u;
                     const Uint32 TriangleCount = (Primitive.IndexCount > 0 ? Primitive.IndexCount : Primitive.VertexCount) / 3u * SideCount;
@@ -1632,8 +1642,8 @@ struct RTXPTSceneFrameBuilder::Impl
             Instance.Transform = ToInstanceMatrix(pState->Transform);
             Instance.CustomId  = SubInstanceBase;
             // An instance that fades in or is not opaque filters the candidates of its opaque materials too
-            // (Bridge::getInstanceCoverage).
-            const bool bFiltered = pState->NearFade.IsEnabled() || pState->Opacity < 1;
+            // (Bridge::getInstanceCoverage), as does an additive one, which casts no shadow.
+            const bool bFiltered = pState->NearFade.IsEnabled() || pState->Opacity < 1 || pState->Blend.Additive;
 
             Instance.Flags = bFiltered ? RAYTRACING_INSTANCE_FORCE_NO_OPAQUE : RAYTRACING_INSTANCE_NONE;
             Instance.Mask  = pState->Mask;
