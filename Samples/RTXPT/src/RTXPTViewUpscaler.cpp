@@ -50,8 +50,9 @@ RTXPTErrorCode RTXPTViewUpscaler::Query(const RTXPTViewUpscalerCreateInfo& Creat
     return Select(CreateInfo, Variant, Desc);
 }
 
-//Auto takes the first of DLSS, DirectSR and FSR whose exact query succeeds, and that keeps the coverage when asked to;
-//an explicit provider is never substituted.
+//Auto takes the first of DLSS, temporal FSR (FSR 4 or 3.1, depending on the device), DirectSR and spatial FSR (FSR 1)
+//whose exact query succeeds, and that keeps the coverage when asked to; an explicit provider is never substituted.
+//Explicit FSR uses the spatial variant when the temporal one is unavailable, fails its query or cannot keep the coverage.
 RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& CreateInfo, SuperResolutionInfo& Variant, SuperResolutionDesc& Desc)
 {
     if (!CreateInfo.Factory)
@@ -67,26 +68,35 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
     if (Count)
         CreateInfo.Factory->EnumerateVariants(Count, Variants.data());
     Variants.resize(Count);
-    const std::pair<RTXPTSuperResolutionProvider, SUPER_RESOLUTION_PROVIDER> Providers[] = {
-        {RTXPTSuperResolutionProvider::DLSS, SUPER_RESOLUTION_PROVIDER_DLSS},
-        {RTXPTSuperResolutionProvider::DirectSR, SUPER_RESOLUTION_PROVIDER_DIRECTSR},
-        {RTXPTSuperResolutionProvider::FSR, SUPER_RESOLUTION_PROVIDER_FSR},
+    struct Candidate
+    {
+        RTXPTSuperResolutionProvider Requested;
+        SUPER_RESOLUTION_PROVIDER    Provider;
+        SUPER_RESOLUTION_TYPE        Type;
     };
-    for (const auto& [Requested, Provider] : Providers)
+    constexpr Candidate Candidates[] = {
+        {RTXPTSuperResolutionProvider::DLSS, SUPER_RESOLUTION_PROVIDER_DLSS, SUPER_RESOLUTION_TYPE_TEMPORAL},
+        {RTXPTSuperResolutionProvider::FSR, SUPER_RESOLUTION_PROVIDER_FSR, SUPER_RESOLUTION_TYPE_TEMPORAL},
+        {RTXPTSuperResolutionProvider::DirectSR, SUPER_RESOLUTION_PROVIDER_DIRECTSR, SUPER_RESOLUTION_TYPE_TEMPORAL},
+        {RTXPTSuperResolutionProvider::FSR, SUPER_RESOLUTION_PROVIDER_FSR, SUPER_RESOLUTION_TYPE_SPATIAL},
+    };
+    //The first failure of an explicit provider, reported when none of its variants can be used.
+    auto ExplicitFailure = RTXPTErrorCode::Ok;
+    for (const auto& [Requested, Provider, Type] : Candidates)
     {
         if (CreateInfo.Provider != RTXPTSuperResolutionProvider::Auto && CreateInfo.Provider != Requested)
             continue;
         //DirectSR can enumerate several variants. The first temporal one is the initial policy, even if its query fails.
-        const auto Found = std::find_if(Variants.begin(), Variants.end(), [Provider](const auto& Variant) {
-            return Variant.Provider == Provider && Variant.Type == (Provider == SUPER_RESOLUTION_PROVIDER_FSR ? SUPER_RESOLUTION_TYPE_SPATIAL : SUPER_RESOLUTION_TYPE_TEMPORAL);
+        const auto Found = std::find_if(Variants.begin(), Variants.end(), [Provider = Provider, Type = Type](const auto& Variant) {
+            return Variant.Provider == Provider && Variant.Type == Type;
         });
         if (Found == Variants.end())
             continue;
         if (CreateInfo.KeepCoverage && Found->Type == SUPER_RESOLUTION_TYPE_TEMPORAL)
         {
-            if (CreateInfo.Provider == RTXPTSuperResolutionProvider::Auto)
-                continue;
-            return RTXPTErrorCode::SuperResolutionCoverageUnavailable;
+            if (ExplicitFailure == RTXPTErrorCode::Ok)
+                ExplicitFailure = RTXPTErrorCode::SuperResolutionCoverageUnavailable;
+            continue;
         }
         SuperResolutionSourceSettingsAttribs Query;
         Query.VariantId        = Found->VariantId;
@@ -99,9 +109,9 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         if (CreateInfo.Factory->GetSourceSettings(Query, Source) != SUPER_RESOLUTION_SOURCE_SETTINGS_STATUS_SUCCESS ||
             !MakeDesc(Query, Source, CreateInfo.DepthFormat, Selected))
         {
-            if (CreateInfo.Provider == RTXPTSuperResolutionProvider::Auto)
-                continue;
-            return RTXPTErrorCode::SuperResolutionQueryFailed;
+            if (ExplicitFailure == RTXPTErrorCode::Ok)
+                ExplicitFailure = RTXPTErrorCode::SuperResolutionQueryFailed;
+            continue;
         }
         if (Found->Type != SUPER_RESOLUTION_TYPE_TEMPORAL)
         {
@@ -113,6 +123,8 @@ RTXPTErrorCode RTXPTViewUpscaler::Select(const RTXPTViewUpscalerCreateInfo& Crea
         Desc    = Selected;
         return RTXPTErrorCode::Ok;
     }
+    if (CreateInfo.Provider != RTXPTSuperResolutionProvider::Auto && ExplicitFailure != RTXPTErrorCode::Ok)
+        return ExplicitFailure;
     switch (CreateInfo.Provider)
     {
         case RTXPTSuperResolutionProvider::Auto: return RTXPTErrorCode::SuperResolutionQueryFailed;
@@ -210,8 +222,9 @@ RTXPTErrorCode RTXPTViewUpscaler::Execute(const ExecuteSuperResolutionAttribs& A
     {
         ++m_Info.Failures;
         InvalidateFrame();
-        //DLSS creates the native feature on its first Execute.
-        return !m_Info.Executes && m_Info.ActualProvider == SUPER_RESOLUTION_PROVIDER_DLSS ? RTXPTErrorCode::SuperResolutionCreateFailed : RTXPTErrorCode::SuperResolutionExecuteFailed;
+        //DLSS and temporal FSR create the native feature on their first Execute.
+        const bool CreatesOnExecute = m_Info.ActualProvider == SUPER_RESOLUTION_PROVIDER_DLSS || (m_Info.ActualProvider == SUPER_RESOLUTION_PROVIDER_FSR && IsTemporal());
+        return !m_Info.Executes && CreatesOnExecute ? RTXPTErrorCode::SuperResolutionCreateFailed : RTXPTErrorCode::SuperResolutionExecuteFailed;
     }
     ++m_Info.Executes;
     m_Info.Resets += Execute.ResetHistory ? 1u : 0u;

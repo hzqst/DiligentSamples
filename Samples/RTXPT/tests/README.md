@@ -1749,7 +1749,11 @@ and requires reset without advancing that sequence. `RTXPTSuperResolutionInputs`
 remains the path-tracing camera and guide adapter.
 
 `RTXPTEmbeddedViewCreateInfo::SuperResolutionProvider` selects DLSS, DirectSR,
-spatial FSR 1, or Auto (DLSS, then DirectSR, then FSR, testing the requested query).
+FSR, or Auto (DLSS, then temporal FSR, then DirectSR, then spatial FSR, testing the
+requested query).
+FSR prefers its temporal variant (FSR 4 or 3.1, as the AMD FSR SDK selects for the
+device) and uses spatial FSR 1 when the temporal one is unavailable or cannot keep
+the coverage.
 Its default remains DLSS for existing embedded callers; the shared upscaler itself
 defaults to Auto. Explicit providers never substitute another provider, and neither
 Auto nor explicit choices substitute another quality. DirectSR selects its first
@@ -1764,8 +1768,9 @@ linear HDR before shared display processing; FSR 1 provides upscaling without
 temporal anti-aliasing, and does not support Native quality. Temporal variants
 receive the ignore-history mask only if their capability flags allow it.
 
-The validation also tests Auto preference, Auto with only FSR available, explicit
-provider isolation, unsupported Native queries and spatial execution. DirectSR
+The validation also tests Auto preference, Auto with only spatial FSR available, explicit
+provider isolation, unsupported Native queries and spatial execution. Temporal FSR
+executes in Quality and Native when present. DirectSR
 executes when present and otherwise checks its specific unavailable error. Every
 run writes `sr-validation.log` with the variants exercised, render/display sizes,
 failures and whether DirectSR took the positive or unavailable path. A zero exit

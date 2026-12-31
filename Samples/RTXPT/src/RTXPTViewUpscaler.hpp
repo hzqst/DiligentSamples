@@ -55,8 +55,8 @@ struct RTXPTViewSuperResolutionInfo
 
 //KeepCoverage selects only a variant whose output alpha the host can rebuild from the coverage alpha of its render-size
 //color (RTXPTCoverageAlphaPass): a spatial one, since the temporal ones resolve their color over jittered frames. Auto
-//then skips the temporal variants; an explicit provider whose variant is temporal fails with
-//SuperResolutionCoverageUnavailable.
+//then skips the temporal variants, and FSR uses its spatial one; an explicit provider with only temporal variants fails
+//with SuperResolutionCoverageUnavailable.
 struct RTXPTViewUpscalerCreateInfo
 {
     ISuperResolutionFactory*     Factory = nullptr;
