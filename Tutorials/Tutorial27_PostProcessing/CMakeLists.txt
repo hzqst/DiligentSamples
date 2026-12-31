@@ -45,6 +45,7 @@ endif()
 
 if (DILIGENT_DLSS_SUPPORTED)
     copy_dlss_dlls(Tutorial27_PostProcessing)
+    install_dlss_dlls(Tutorial27_PostProcessing)
 endif()
 
 if (DILIGENT_FFX_SUPPORTED)

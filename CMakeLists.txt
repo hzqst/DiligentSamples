@@ -169,8 +169,9 @@ function(add_sample_app APP_NAME)
         endif()
 
         if(PLATFORM_WIN32)
-            get_supported_backends(BACKEND_LIBRARIES)
-            install(TARGETS  ${BACKEND_LIBRARIES}
+            # Install the same engine dlls that copy_engine_dlls() copies next to the executable
+            get_engine_dlls(ENGINE_DLLS)
+            install(TARGETS  ${ENGINE_DLLS}
                     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/${TUTORIAL_REL_PATH}/$<CONFIG>"
                     LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/${TUTORIAL_REL_PATH}/$<CONFIG>"
                     ARCHIVE DESTINATION "${CMAKE_INSTALL_BINDIR}/${TUTORIAL_REL_PATH}/$<CONFIG>")
@@ -197,6 +198,13 @@ function(add_sample_app APP_NAME)
 
 endfunction()
 
+# Returns the directory where add_sample_app() installs the executable of the target
+function(get_sample_install_dir TARGET_NAME _INSTALL_DIR)
+    get_target_property(TARGET_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
+    file(RELATIVE_PATH TARGET_REL_PATH "${CMAKE_SOURCE_DIR}" "${TARGET_SOURCE_DIR}")
+    set(${_INSTALL_DIR} "${CMAKE_INSTALL_BINDIR}/${TARGET_REL_PATH}/$<CONFIG>" PARENT_SCOPE)
+endfunction()
+
 function(install_directsr_dlls TARGET_NAME)
     if(NOT DILIGENT_INSTALL_SAMPLES OR NOT PLATFORM_WIN32)
         return()
@@ -214,10 +222,9 @@ function(install_directsr_dlls TARGET_NAME)
         return()
     endif()
 
-    get_target_property(TARGET_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
-    file(RELATIVE_PATH TARGET_REL_PATH "${CMAKE_SOURCE_DIR}" "${TARGET_SOURCE_DIR}")
+    get_sample_install_dir(${TARGET_NAME} SAMPLE_INSTALL_DIR)
     install(FILES "${DIRECTSR_D3D12CORE_DLL}" "${DIRECTSR_RUNTIME_DLL}"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}/${TARGET_REL_PATH}/$<CONFIG>/D3D12")
+            DESTINATION "${SAMPLE_INSTALL_DIR}/D3D12")
 endfunction()
 
 function(install_ffx_dlls TARGET_NAME)
@@ -226,10 +233,33 @@ function(install_ffx_dlls TARGET_NAME)
     endif()
 
     get_ffx_upscaler_dlls(FFX_RUNTIME_DLLS ${DILIGENT_FFX_BACKENDS})
-    get_target_property(TARGET_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
-    file(RELATIVE_PATH TARGET_REL_PATH "${CMAKE_SOURCE_DIR}" "${TARGET_SOURCE_DIR}")
+    get_sample_install_dir(${TARGET_NAME} SAMPLE_INSTALL_DIR)
     install(FILES ${FFX_RUNTIME_DLLS}
-            DESTINATION "${CMAKE_INSTALL_BINDIR}/${TARGET_REL_PATH}/$<CONFIG>")
+            DESTINATION "${SAMPLE_INSTALL_DIR}")
+endfunction()
+
+# Installs the DLSS Super Resolution runtime and, with the RAY_RECONSTRUCTION option, the Ray Reconstruction one.
+# On Linux, the runtimes are installed by DiligentCore together with the engine libraries.
+function(install_dlss_dlls TARGET_NAME)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "RAY_RECONSTRUCTION" "" "")
+    if(NOT DILIGENT_INSTALL_SAMPLES OR NOT PLATFORM_WIN32)
+        return()
+    endif()
+
+    set(DLSS_RUNTIME_DLLS)
+    if(DILIGENT_DLSS_SUPPORTED)
+        list(APPEND DLSS_RUNTIME_DLLS "${DLSS_BIN_DIR}/${_DLSS_SR_RUNTIME_NAME}")
+    endif()
+    if(arg_RAY_RECONSTRUCTION AND RAY_RECONSTRUCTION_SUPPORTED)
+        list(APPEND DLSS_RUNTIME_DLLS "${DLSS_BIN_DIR}/${_DLSS_RR_RUNTIME_NAME}")
+    endif()
+    if(NOT DLSS_RUNTIME_DLLS)
+        return()
+    endif()
+
+    get_sample_install_dir(${TARGET_NAME} SAMPLE_INSTALL_DIR)
+    install(FILES ${DLSS_RUNTIME_DLLS}
+            DESTINATION "${SAMPLE_INSTALL_DIR}")
 endfunction()
 
 add_subdirectory(ThirdParty)
