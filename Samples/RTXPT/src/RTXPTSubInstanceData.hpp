@@ -66,7 +66,7 @@ constexpr Uint32 kSubInstanceFlag_Directions       = 0x40u;
 constexpr Uint32 kSubInstanceFlag_ViewModel = 0x80u;
 // The vertices are mirrored (RTXPTInstanceDesc::MirroredVertices).
 constexpr Uint32 kSubInstanceFlag_MirroredVertices = 0x100u;
-// Every ray, but those that find shadows, hits the surface, which shows over what lies behind it by its weight (RTXPTSceneInstanceState::IsLayered).
+// The surface shows over what lies behind it by its weight, for the rays that see it so (RTXPTSceneInstanceState::IsLayered).
 constexpr Uint32 kSubInstanceFlag_LayeredSurface = 0x200u;
 // The surface adds its light to all of that behind it (RTXPTInstanceBlend::Additive).
 constexpr Uint32 kSubInstanceFlag_Additive = 0x400u;

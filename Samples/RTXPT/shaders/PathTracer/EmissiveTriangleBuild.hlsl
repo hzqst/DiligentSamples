@@ -140,7 +140,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint           subInstanceIndex = min(dispatchThreadId.x, max(1u, subInstanceCount) - 1u);
     const SubInstanceData subInstance     = t_SubInstanceData[subInstanceIndex];
     const MaterialPTData  material        = t_PTMaterialData[subInstance.MaterialID];
-    if ((material.flags & kMaterialFlagEmissiveAreaLight) == 0u)
+    if (!IsEmissiveAreaLight(subInstance, material.flags))
         return;
 
     const uint triangleCount = ((subInstance.Flags & kSubInstanceFlagIndexed) != 0u ? subInstance.IndexCount : subInstance.VertexCount) / 3u;

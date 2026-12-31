@@ -121,6 +121,8 @@ struct SurfaceBSDFData
         material.SetLayered();
     }
 
+    bool IsLayered() { return material.IsLayered(); }
+
     void SetRoughness(float value)
     {
         material.SetRoughness(lpfloat(value));
@@ -837,9 +839,9 @@ struct FalcorBSDF
         const float dielectricBSDF = (1.0 - dataMetallic) * (1.0 - specTrans);
         const float specularBSDF  = specTrans;
         const float diffuseWeight = luminance(data.Diffuse());
-        // The surface over what a layered material lets through (SetLayered) reflects nothing specularly, not even at grazing
-        // angles, and is as rough as it is without anything showing through; the roughness is that of the transmission.
-        const bool layered = specTrans > 0.0 && all(dataSpecular <= 0.0);
+        // A layered surface (SetLayered) has no specular reflection, not even at grazing angles. The roughness of the material
+        // is that of the light passing through it, so its diffuse reflection takes the full one.
+        const bool layered = data.IsLayered();
         if (layered)
             diffuseReflection.roughness = 1.0;
         const float specularWeight = layered ? 0.0 : luminance(evalFresnelSchlick(data.Specular(), float3(1.0, 1.0, 1.0), saturate(dot(V, N))));
@@ -939,8 +941,9 @@ struct FalcorBSDF
                     float actualEta = specularReflectionTransmission.eta;
                     if (specularReflectionTransmission.isThinSurface)
                     {
+                        // The light goes straight on, but the share that enters the surface, F, stays that of its eta.
                         actualEta = 1.0;
-                        F         = evalFresnelDielectric(actualEta, wi.z, cosThetaT);
+                        evalFresnelDielectric(actualEta, wi.z, cosThetaT);
                     }
 
                     const float localProbability = pSpecularReflectionTransmission * (1.0 - F);

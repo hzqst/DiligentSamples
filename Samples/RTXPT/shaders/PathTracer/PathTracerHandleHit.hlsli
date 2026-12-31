@@ -99,7 +99,7 @@ namespace PathTracer
         }
 #if PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // Build stores the layer without the gains, and Fill applies them here to what it adds to the layer.
-        UpdatePathThroughput(path, (surfaceData.celshadeGain * surfaceData.layerGain).xxx);
+        UpdatePathThroughput(path, surfaceData.GetThroughputGain().xxx);
 #endif
         const bool pathStopping = path.isTerminatingAtNextBounce();
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE && !RTXPT_SHARC_TRAIN
@@ -121,7 +121,7 @@ namespace PathTracer
         // The base of a layer is the end of a camera path through delta lobes alone (PathTracerEntityLights.hlsli).
         if (layerBase)
         {
-            const float3 entityLightRadiance = surfaceThp * surfaceData.celshadeGain * surfaceData.layerGain * EvalEntityLights(surfaceData);
+            const float3 entityLightRadiance = surfaceThp * surfaceData.GetThroughputGain() * EvalEntityLights(surfaceData);
             if (any(entityLightRadiance > 0.0))
                 AddEffectRadiance(path.GetPixelPos(), entityLightRadiance);
         }

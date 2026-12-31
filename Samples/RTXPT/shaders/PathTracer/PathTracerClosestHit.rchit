@@ -10,7 +10,10 @@ using ActiveRayPayload = PathPayload;
 
 namespace PathTracer
 {
-    // The weights of a surface that every ray hits (kSubInstanceFlagLayeredSurface) and of what lies behind it. They add up
+    // The least share of the light behind a layered surface at which the denoiser follows what lies there.
+    static const float kLeastFollowedTransmission = 0.5;
+
+    // The weights of a layered surface (SeesLayeredSurface) and of what lies behind it. They add up
     // to more than 1 where the surface is additive: the BSDF gives the light from behind the share GetTransmission of its
     // whole, the surface the rest, and the throughput of the path takes GetGain.
     struct LayeredSurface
@@ -28,15 +31,15 @@ namespace PathTracer
             return background / GetGain();
         }
 
-        // A surface shows on the front faces alone: light leaving a closed brush passes its back faces as they are. Only
-        // the camera's rays and those that follow them through delta lobes see an additive one.
-        static LayeredSurface make(SubInstanceData subInstance, bool frontFacing, PathState path)
+        // A surface of alpha, that of its material, shows on the front faces alone: light leaving a closed brush passes its
+        // back faces as they are. Only the camera's rays and those that follow them through delta lobes see an additive one.
+        static LayeredSurface make(SubInstanceData subInstance, float alpha, bool frontFacing, PathState path)
         {
             const bool additive = IsAdditiveSubInstance(subInstance);
             const bool shows    = frontFacing && (!additive || path.isDeltaOnlyPath());
 
             LayeredSurface ret;
-            ret.surface    = shows ? subInstance.opacity : 0.0;
+            ret.surface    = shows ? subInstance.opacity * alpha : 0.0;
             ret.background = additive ? 1.0 : 1.0 - ret.surface;
             return ret;
         }
@@ -227,11 +230,12 @@ namespace PathTracer
         ior                             = Bridge::loadIoR(materialID);
         materialFlags                   = material.flags;
 
-        const bool layered   = IsLayeredSubInstance(subInstance);
+        const bool layered   = SeesLayeredSurface(subInstance, material, path.isDeltaOnlyPath());
         float      layerGain = 1.0;
         if (layered)
         {
-            const LayeredSurface layers = LayeredSurface::make(subInstance, frontFacing, path);
+            const float          alpha  = BlendsMaterialAlpha(subInstance, material) ? saturate(baseColorWithAlpha.a) : 1.0;
+            const LayeredSurface layers = LayeredSurface::make(subInstance, alpha, frontFacing, path);
             surfaceEmission *= layers.surface;
             layerGain                 = layers.GetGain();
             metallic                  = 0.0;
@@ -239,9 +243,12 @@ namespace PathTracer
             diffuseTransmissionFactor = 0.0;
             // What lets no light through is a diffuse surface; the light passes any other without scattering.
             roughness = transmissionFactor > 0.0 ? 0.0 : 1.0;
-            // Without glass under it, nothing bends or reflects the light.
+            // Without glass under it, nothing bends or reflects the light, which enters no medium.
             if ((materialFlags & kMaterialFlagHasTransmission) == 0u)
+            {
                 ior = 1.0;
+                materialFlags |= kMaterialFlagThinSurface;
+            }
         }
         // Match RTXPT-fork PathTracerBridgeDonut::loadSurface: stored nested priority is
         // 1 + authored, clamped to kMaxNestedPriority. Authored priorities therefore map to
@@ -257,7 +264,7 @@ namespace PathTracer
         psdDominantDeltaLobeP1          = Bridge::getPSDDominantDeltaLobeP1(material);
         // The denoiser follows what lies behind a layered surface while that weighs the most.
         if (layered)
-            psdDominantDeltaLobeP1 = transmissionFactor >= 0.5 ? kDeltaLobeTransmissionP1 : 0u;
+            psdDominantDeltaLobeP1 = transmissionFactor >= kLeastFollowedTransmission ? kDeltaLobeTransmissionP1 : 0u;
 
         worldNormal = normalize(worldNormal);
         tangent     = normalize(tangent);
@@ -429,7 +436,7 @@ namespace PathTracer
                                    ShouldCollectGISecondaryRadiance(path));
         }
 
-        UpdatePathThroughput(path, (surfaceData.celshadeGain * surfaceData.layerGain).xxx);
+        UpdatePathThroughput(path, surfaceData.GetThroughputGain().xxx);
 
 #if RTXPT_TRACE_EFFECTS
         // The entity lights light the surfaces the camera path reaches through delta lobes alone, beside NEE

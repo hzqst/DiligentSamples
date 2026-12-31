@@ -94,7 +94,7 @@ bool TraceReflectionRay(RayDesc ray, uint instanceMask, float viewDepth, out Ref
         return false;
 
     const SubInstanceData subInstance   = t_SubInstanceData[rayQuery.CommittedInstanceID() + rayQuery.CommittedGeometryIndex()];
-    const MaterialPTData  material      = Bridge::getMaterial(subInstance.MaterialID);
+    const MaterialPTData  material      = Bridge::getInstanceMaterial(subInstance);
     const float2          barycentrics  = rayQuery.CommittedTriangleBarycentrics();
     const float3          weights       = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
     const float3x4        objectToWorld = rayQuery.CommittedObjectToWorld3x4();

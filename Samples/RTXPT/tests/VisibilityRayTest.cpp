@@ -368,7 +368,7 @@ RWStructuredBuffer<uint4> u_Hits;
         if (identity.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
             Bridge::acceptPrimaryCandidate(identity.CandidateInstanceID() + identity.CandidateGeometryIndex(), identity.CandidatePrimitiveIndex(),
                                            identity.CandidateTriangleBarycentrics(), identity.CandidateObjectRayDirection(),
-                                           ray.Origin + ray.Direction * identity.CandidateTriangleRayT()))
+                                           ray.Origin + ray.Direction * identity.CandidateTriangleRayT(), false))
             identity.CommitNonOpaqueTriangleHit();
     u_Hits[n] = uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
     if (identity.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -377,7 +377,7 @@ RWStructuredBuffer<uint4> u_Hits;
             asuint(identity.CommittedRayT()));
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> query;
-    Bridge::traceScatterRay(ray, g_Const.ptConsts.cameraInstanceInclusionMask, query);
+    Bridge::traceScatterRay(ray, g_Const.ptConsts.cameraInstanceInclusionMask, false, query);
     uint scatterMiss = 1;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {

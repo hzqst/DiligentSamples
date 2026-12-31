@@ -116,7 +116,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> rayQuery;
-    Bridge::traceScatterRay(ray, instanceMask, rayQuery);
+    Bridge::traceScatterRay(ray, instanceMask, path.isDeltaOnlyPath(), rayQuery);
     if (rayQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     {
 #if RTXPT_TRACE_EFFECTS

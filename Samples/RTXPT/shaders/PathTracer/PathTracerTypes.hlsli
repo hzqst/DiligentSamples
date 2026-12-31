@@ -154,6 +154,9 @@ namespace PathTracer
         // whose lobes share a whole, is scaled; 1 for another surface.
         float   layerGain;
 
+        // The factor of the throughput of a path at the surface, beyond its BSDF.
+        float GetThroughputGain() { return celshadeGain * layerGain; }
+
         static SurfaceData make(ShadingData shadingData,
                                 ActiveBSDF bsdf,
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS

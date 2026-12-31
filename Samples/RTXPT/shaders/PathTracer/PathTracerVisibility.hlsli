@@ -50,34 +50,34 @@ namespace Bridge
     // and opacity.
     float getInstanceCoverage(SubInstanceData subInstance, float3 worldPosition)
     {
-        return getNearFadeCoverage(subInstance, worldPosition) * GetHitOpacity(subInstance);
+        return getNearFadeCoverage(subInstance, worldPosition) * subInstance.opacity;
     }
 
     // The share of the surface of subInstance that its material has at uv. The alpha of an alpha tested material blends,
     // without its cutoff, where the opacity of the instance is below 1.
     float getMaterialCoverage(SubInstanceData subInstance, MaterialPTData material, float2 uv)
     {
-        const bool blendsTestedAlpha = GetHitOpacity(subInstance) < 1.0 && (material.flags & kMaterialFlagAlphaTested) != 0u;
-        if (blendsTestedAlpha)
+        if (BlendsMaterialAlpha(subInstance, material))
             material.flags |= kMaterialFlagAlphaBlend;
         return getCoverage(material, uv);
     }
 
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
-    // Visibility rays also pass through materials excluded from NEE and additive surfaces.
-    bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition, bool visibilityRay)
+    // Visibility rays also pass through materials excluded from NEE. deltaOnlyPath tells whether another ray is the
+    // camera's or follows it through delta lobes alone (SeesLayeredSurface).
+    bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition, bool visibilityRay, bool deltaOnlyPath)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
         const MaterialPTData material = getInstanceMaterial(subInstance);
-        const bool castsNoShadow = (material.flags & kMaterialFlagExcludeFromNEE) != 0u || IsAdditiveSubInstance(subInstance);
-        if (visibilityRay && castsNoShadow)
+        const bool layered = !visibilityRay && SeesLayeredSurface(subInstance, material, deltaOnlyPath);
+        if (visibilityRay && (material.flags & kMaterialFlagExcludeFromNEE) != 0u)
+            return false;
+        if (IsAdditiveSubInstance(subInstance) && !layered)
             return false;
         const bool cull = cullsBackFaces(material, visibilityRay);
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
-        // A layered surface shadows the light by its opacity, as another surface of that opacity does.
-        const float instanceOpacity = visibilityRay ? subInstance.opacity : GetHitOpacity(subInstance);
-        const float instanceCoverage = getNearFadeCoverage(subInstance, worldPosition) * instanceOpacity;
+        const float instanceCoverage = layered ? getNearFadeCoverage(subInstance, worldPosition) : getInstanceCoverage(subInstance, worldPosition);
         if (instanceCoverage <= 0.0)
             return false;
         if (!alpha && !cull && instanceCoverage >= 1.0)
@@ -88,8 +88,11 @@ namespace Bridge
         if (cull && isBackFacing(subInstance, v0, v1, v2, objectRay))
             return false;
 
-        const float materialCoverage = alpha ? getMaterialCoverage(subInstance, material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
-        const float coverage         = materialCoverage * instanceCoverage;
+        float materialCoverage = alpha ? getMaterialCoverage(subInstance, material, interpolateTexCoord(v0, v1, v2, barycentrics)) : 1.0;
+        // The hit shader weighs a layered surface by its alpha (LayeredSurface), so it is there wherever it shows at all.
+        if (layered && materialCoverage > 0.0)
+            materialCoverage = 1.0;
+        const float coverage = materialCoverage * instanceCoverage;
         if (coverage <= 0.0 || coverage >= 1.0)
             return coverage >= 1.0;
         uint seed = Hash32Combine(getSampleIndex(), subInstanceIndex);
@@ -99,15 +102,16 @@ namespace Bridge
         return Hash32ToFloat(Hash32(seed)) < coverage;
     }
 
-    // The candidate filter of the primary hit group, which primary and scatter rays use.
-    bool acceptPrimaryCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
+    // The candidate filter of the primary hit group, which primary and scatter rays use. deltaOnlyPath is that of the path
+    // of the ray (PathFlags::deltaOnlyPath).
+    bool acceptPrimaryCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition, bool deltaOnlyPath)
     {
-        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, false);
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, false, deltaOnlyPath);
     }
 
     bool acceptVisibilityCandidate(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition)
     {
-        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true);
+        return acceptCandidateImpl(subInstanceIndex, triangleIndex, barycentrics, objectRay, worldPosition, true, false);
     }
 
     // Whether a ray in the direction objectRay, one that finds shadows or not (shadowRay), meets subInstance, of material,
@@ -189,7 +193,7 @@ namespace Bridge
     }
 
 #if USE_DX_HIT_OBJECT_EXTENSION
-    void traceScatterRay(RayDesc ray, uint instanceMask, inout RayQuery<RAY_FLAG_NONE> rayQuery)
+    void traceScatterRay(RayDesc ray, uint instanceMask, bool deltaOnlyPath, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
         rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
@@ -197,7 +201,7 @@ namespace Bridge
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
                 acceptPrimaryCandidate(rayQuery.CandidateInstanceID() + rayQuery.CandidateGeometryIndex(), rayQuery.CandidatePrimitiveIndex(),
                                        rayQuery.CandidateTriangleBarycentrics(), rayQuery.CandidateObjectRayDirection(),
-                                       ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT()))
+                                       ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT(), deltaOnlyPath))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
     }

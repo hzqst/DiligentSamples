@@ -25,18 +25,27 @@ namespace Bridge
     }
 
     // The material of the surface of subInstance: with a solid color (kSubInstanceFlagSolidColor), that color takes the
-    // place of its base color, alpha and emission.
+    // place of its base color, alpha and emission, and what is not glass reflects diffusely alone.
     MaterialPTData getInstanceMaterial(SubInstanceData subInstance)
     {
         MaterialPTData material = getMaterial(subInstance.MaterialID);
         if ((subInstance.Flags & kSubInstanceFlagSolidColor) != 0u)
         {
-            const uint textured = kMaterialFlagHasBaseColorTexture | kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend |
-                kMaterialFlagHasEmissiveTexture | kMaterialFlagEmissiveAreaLight;
-            material.flags &= ~textured;
+            const uint replacedByColor = kMaterialFlagHasBaseColorTexture | kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend | kMaterialFlagHasEmissiveTexture;
+            material.flags &= ~replacedByColor;
             material.baseColorFactor = float4(subInstance.solidColorR, subInstance.solidColorG, subInstance.solidColorB, 1.0);
             material.emissiveFactor  = float3(0.0, 0.0, 0.0);
+
+            if ((material.flags & kMaterialFlagHasTransmission) == 0u)
+            {
+                material.flags &= ~(kMaterialFlagHasMetallicRoughnessTexture | kMaterialFlagHasNormalTexture);
+                material.flags |= kMaterialFlagDiffuseReflectionOnly;
+                material.metallicFactor  = 0.0;
+                material.roughnessFactor = 1.0;
+            }
         }
+        if (!IsEmissiveAreaLight(subInstance, material.flags))
+            material.flags &= ~kMaterialFlagEmissiveAreaLight;
         return material;
     }
 

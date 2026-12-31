@@ -331,8 +331,9 @@ struct RTXPTInstanceNearFade
 // How the surfaces of an instance show over what lies behind them, beside its opacity (RTXPTInstanceDesc::Opacity).
 // Additive: the surface adds its light, times the opacity, to all of the light from behind it, instead of taking its
 // place. The camera rays of a view and the rays that follow them through delta lobes alone see it; every other ray passes
-// through, and it casts no shadow.
-// HasColor: Color, linear, takes the place of the base color of the materials with its alpha, and of their emission.
+// through. It casts no shadow, and its emission does not light the scene.
+// HasColor: Color, linear and of full alpha, takes the place of the base color, alpha and emission of the materials. Those
+// that let no light through reflect it diffusely alone.
 struct RTXPTInstanceBlend
 {
     bool   Additive = false;
@@ -355,9 +356,10 @@ struct RTXPTInstanceBlend
 // Opacity, from 0 to 1, is the share of the instance's surface that rays hit, at random per sample as with blended
 // materials; the hard shadows without noise pass through an instance below 1, as they do through blended materials. Below
 // 1, the alpha of alpha tested materials blends too. It leaves out the transmissive materials, which let light through
-// themselves, but for those with kMaterialFlag_SurfaceOverTransmission: these, and the surfaces of an additive instance
-// or one of a solid color (Blend), are hit by every ray but those that find shadows and weigh their surface by the
-// opacity, without noise. As with NearFade, the light sampling does not know of it: emissive area lights light the scene in full.
+// themselves, but for those with kMaterialFlag_SurfaceOverTransmission. These, and the surfaces of an additive instance or
+// a translucent one of a solid color (Blend), are layered: the rays that see them so all hit them, without noise, and weigh
+// their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade, the light sampling does not know of
+// the opacity: emissive area lights light the scene in full.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
@@ -432,6 +434,7 @@ struct RTXPTMaterialAsset
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
     bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
     bool HasTransmission() const { return (Data.flags & kMaterialFlag_HasTransmission) != 0u; }
+    bool IgnoresInstanceBlend() const { return (Data.flags & kMaterialFlag_IgnoreInstanceBlend) != 0u; }
     bool HasSurfaceOverTransmission() const { return HasTransmission() && (Data.flags & kMaterialFlag_SurfaceOverTransmission) != 0u; }
 };
 
@@ -612,21 +615,24 @@ struct RTXPTSceneInstanceState
         });
     }
 
-    // Whether the surfaces of the material slot at index Slot light the scene: a solid color hides the emission.
+    // Whether the surfaces of the material slot at index Slot light the scene: a solid color hides the emission, and that
+    // of an additive surface is for the viewer alone. IsEmissiveAreaLight of the shaders must agree.
     bool IsEmissiveAreaLight(size_t Slot) const
     {
-        return Materials[Slot]->IsEmissiveAreaLight() && !Blend.HasColor;
+        const RTXPTInstanceBlend SlotBlend = GetBlend(Slot);
+        return Materials[Slot]->IsEmissiveAreaLight() && !SlotBlend.HasColor && !SlotBlend.Additive;
     }
 
     // Whether the opacity and blend of the instance apply to the material slot at index Slot: not to a material that is
-    // transmissive alone, which lets light through itself.
+    // transmissive alone, which lets light through itself, nor to one with kMaterialFlag_IgnoreInstanceBlend.
     bool IsBlended(size_t Slot) const
     {
-        return !Materials[Slot]->HasTransmission() || Materials[Slot]->HasSurfaceOverTransmission();
+        const bool bOnlyTransmits = Materials[Slot]->HasTransmission() && !Materials[Slot]->HasSurfaceOverTransmission();
+        return !bOnlyTransmits && !Materials[Slot]->IgnoresInstanceBlend();
     }
 
-    // Whether every ray, but those that find shadows, hits the surfaces of the material slot at index Slot, whose weight is
-    // then their opacity.
+    // Whether the surfaces of the material slot at index Slot are layered: the camera's rays, those that follow them through
+    // delta lobes alone and, for glass, all others but those that find shadows hit them and weigh them by their opacity.
     bool IsLayered(size_t Slot) const
     {
         // A solid color has no alpha of its own to take at random.

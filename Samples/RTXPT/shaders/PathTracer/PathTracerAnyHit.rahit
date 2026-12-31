@@ -2,6 +2,7 @@
 
 #define ENABLE_HIT_BRIDGE 1
 #include "PathTracerVisibility.hlsli"
+#include "PathState.hlsli"
 #include "PathPayload.hlsli"
 
 using ActiveRayPayload = PathPayload;
@@ -12,7 +13,7 @@ using ActiveRayPayload = PathPayload;
 [shader("anyhit")] void main(inout ActiveRayPayload                  Payload,
                              in BuiltInTriangleIntersectionAttributes Attributes) {
     if (!Bridge::acceptPrimaryCandidate(InstanceID() + GeometryIndex(), PrimitiveIndex(), Attributes.barycentrics, ObjectRayDirection(),
-                                        WorldRayOrigin() + WorldRayDirection() * RayTCurrent()))
+                                        WorldRayOrigin() + WorldRayDirection() * RayTCurrent(), PathPayload::unpack(Payload).isDeltaOnlyPath()))
         IgnoreHit();
 }
 #else
