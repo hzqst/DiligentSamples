@@ -500,6 +500,10 @@ target_compile_definitions(RTXPT
 PRIVATE
     RTXPT_SHARC_SHADER_DIR="${RTXPT_SHARC_ROOT}/include"
 )
+if(PLATFORM_WIN32)
+    # The loaders of the shared engine modules include Windows.h.
+    target_compile_definitions(RTXPT PRIVATE NOMINMAX)
+endif()
 
 if(RTXPT_HAS_NRD)
     # Run from the source directory, the Sample finds NRD's shaders in its source tree; staged and
