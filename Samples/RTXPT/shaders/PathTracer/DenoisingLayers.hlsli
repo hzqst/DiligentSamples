@@ -476,12 +476,14 @@ struct DenoisingLayersContext
         return -1;
     }
 
-    void GetAvailableEmptyPlanes(const uint2 pixelPos, inout int availableCount, inout int availablePlanes[cDenoisingLayerCount])
+    // availablePlanes is a list of packed indices (AppendPackedIndex).
+    void GetAvailableEmptyPlanes(const uint2 pixelPos, out int availableCount, out uint availablePlanes)
     {
-        availableCount = 0;
+        availableCount  = 0;
+        availablePlanes = 0u;
         for (int i = 1; i < min(PTConstants.GetActiveDenoisingLayerCount(), cDenoisingLayerCount); i++)
             if (GetBranchID(pixelPos, i) == cDenoisingLayerInvalidBranchID)
-                availablePlanes[availableCount++] = i;
+                AppendPackedIndex(availablePlanes, availableCount, uint(i));
     }
 #endif
 

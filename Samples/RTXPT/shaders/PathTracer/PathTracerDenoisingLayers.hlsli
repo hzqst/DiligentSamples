@@ -159,18 +159,15 @@ namespace PathTracer
             bool hasNonDeltaLobes               = nonDeltaPart > nonDeltaIgnoreThreshold;
             passthroughOverride                 = saturate(1.0 - nonDeltaPart * 10.0);
 
-            int nonZeroDeltaLobes[cMaxDeltaLobes];
-            for (int i = 0; i < cMaxDeltaLobes; i++)
-                nonZeroDeltaLobes[i] = 0;
-            int nonZeroDeltaLobeCount = 0;
+            uint nonZeroDeltaLobes     = 0u; // packed indices (AppendPackedIndex)
+            int  nonZeroDeltaLobeCount = 0;
             for (int k = 0; k < deltaLobeCount; k++)
             {
                 DeltaLobe lobe = deltaLobes[k];
                 const float thp = Average(lobe.thp);
                 if (thp > deltaIgnoreThreshold)
                 {
-                    nonZeroDeltaLobes[nonZeroDeltaLobeCount] = k;
-                    nonZeroDeltaLobeCount++;
+                    AppendPackedIndex(nonZeroDeltaLobes, nonZeroDeltaLobeCount, uint(k));
                     potentiallyVolumeTransmission |= lobe.transmission != 0;
                 }
             }
@@ -187,8 +184,8 @@ namespace PathTracer
                 canReuseExisting |= allowPSR;
                 canReuseExisting &= !hasNonDeltaLobes;
 
-                int availablePlaneCount = 0;
-                int availablePlanes[cDenoisingLayerCount];
+                int  availablePlaneCount;
+                uint availablePlanes;
                 workingContext.DenoisingLayers.GetAvailableEmptyPlanes(pixelPos, availablePlaneCount, availablePlanes);
 
                 canReuseExisting &= (currentSPIndex == 0) ||
@@ -198,26 +195,27 @@ namespace PathTracer
                 int lobeForReuse = -1;
                 if (canReuseExisting)
                 {
-                    lobeForReuse = nonZeroDeltaLobes[nonZeroDeltaLobeCount - 1];
+                    lobeForReuse = int(GetPackedIndex(nonZeroDeltaLobes, nonZeroDeltaLobeCount - 1));
                     nonZeroDeltaLobeCount--;
                 }
 
                 for (int i = 0; i < nonZeroDeltaLobeCount; i++)
                 {
-                    const int lobeToExplore = nonZeroDeltaLobes[i];
+                    const int  lobeToExplore = int(GetPackedIndex(nonZeroDeltaLobes, i));
+                    const uint planeIndex    = GetPackedIndex(availablePlanes, i);
                     PathState splitPath = PathTracer::SplitDeltaPath(
-                        path, rayDir, surfaceData, deltaLobes[lobeToExplore], lobeToExplore, true, workingContext);
-                    splitPath.setDenoisingLayerIndex(availablePlanes[i]);
+                        path, rayDir, surfaceData, GetDeltaLobe(deltaLobes, lobeToExplore), lobeToExplore, true, workingContext);
+                    splitPath.setDenoisingLayerIndex(planeIndex);
                     PathPayload splitPayload = PathPayload::pack(splitPath);
                     workingContext.DenoisingLayers.StoreExplorationStart(
-                        pixelPos, availablePlanes[i], splitPayload.packed);
+                        pixelPos, planeIndex, splitPayload.packed);
                 }
 
                 if (lobeForReuse != -1)
                 {
                     setAsBase = false;
                     path = PathTracer::SplitDeltaPath(
-                        path, rayDir, surfaceData, deltaLobes[lobeForReuse], lobeForReuse, nonZeroDeltaLobeCount > 0, workingContext);
+                        path, rayDir, surfaceData, GetDeltaLobe(deltaLobes, lobeForReuse), lobeForReuse, nonZeroDeltaLobeCount > 0, workingContext);
                 }
             }
         }

@@ -42,6 +42,18 @@ struct BSDFSample
     bool isLobe(uint testLobe) { return (lobe & testLobe) != 0u; }
 };
 
+// Selects a lobe with constant indices alone, for the reason given at AppendPackedIndex.
+DeltaLobe GetDeltaLobe(const DeltaLobe deltaLobes[cMaxDeltaLobes], uint index)
+{
+    DeltaLobe lobe = deltaLobes[0];
+    [unroll] for (uint i = 1u; i < cMaxDeltaLobes; ++i)
+    {
+        if (i == index)
+            lobe = deltaLobes[i];
+    }
+    return lobe;
+}
+
 namespace PathTracer
 {
 

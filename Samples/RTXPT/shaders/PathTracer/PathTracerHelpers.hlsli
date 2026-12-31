@@ -459,6 +459,23 @@ uint GenericTSPixelToAddress(const uint2 pixelPos, const uint planeIndex, const 
     return tileBaseX * tileSize + tileBaseY * lineStride + tilePixelIndex + planeIndex * planeStride;
 }
 
+// A list of up to 16 indices below 4, packed into a uint. It stands in for a local array: in the closest hit shader of
+// Build, the AMD Vulkan driver (26.12.1, RX 6800) reads zeros from local arrays that are accessed with an index computed
+// at run time (HLND2T/HLND2T-DiligentGraphics#3015).
+static const uint kPackedIndexBitCount = 2u;
+static const uint kPackedIndexBitMask  = (1u << kPackedIndexBitCount) - 1u;
+
+void AppendPackedIndex(inout uint list, inout int count, uint index)
+{
+    list |= (index & kPackedIndexBitMask) << (uint(count) * kPackedIndexBitCount);
+    ++count;
+}
+
+uint GetPackedIndex(uint list, int position)
+{
+    return (list >> (uint(position) * kPackedIndexBitCount)) & kPackedIndexBitMask;
+}
+
 float3 ReinhardMax(float3 color)
 {
     const float luminance = max(1e-7, max(max(color.x, color.y), color.z));
