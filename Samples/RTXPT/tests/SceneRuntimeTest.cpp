@@ -693,6 +693,21 @@ static void TestPreparedRigidHistory()
     auto Translucent    = *Runtime.GetSnapshot()->Instances[0];
     Translucent.Opacity = 0.4f;
     Require(!History.FindPreviousRigid(Translucent), "another opacity rejects surface history");
+    // Rays hit a translucent surface at random, unless it reflects diffusely alone and without cel shading.
+    auto DiffuseMaterial = std::make_shared<RTXPTMaterialAsset>(*Translucent.Materials[0]);
+    DiffuseMaterial->Data.flags &= ~kMaterialFlag_DiffuseReflectionOnly;
+    Translucent.Materials[0] = DiffuseMaterial;
+    Require(!Translucent.IsLayered(0), "a translucent surface with specular reflections is not layered");
+    DiffuseMaterial->Data.flags |= kMaterialFlag_DiffuseReflectionOnly;
+    Require(Translucent.IsLayered(0), "a translucent diffuse surface is layered");
+    auto TranslucentCelshaded = Translucent;
+    std::vector<RTXPTCelshadeData> TranslucentCelshades(Translucent.Materials.size());
+    TranslucentCelshades[0].Flags  = kRTXPTCelshadeFlag_Enabled;
+    TranslucentCelshaded.Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(TranslucentCelshades);
+    Require(!TranslucentCelshaded.IsLayered(0), "a translucent cel shaded surface is not layered");
+    auto OpaqueDiffuse    = Translucent;
+    OpaqueDiffuse.Opacity = 1;
+    Require(!OpaqueDiffuse.IsLayered(0), "an opaque surface is not layered");
     auto AdditiveState   = *Runtime.GetSnapshot()->Instances[0];
     AdditiveState.Blend.Additive = true;
     Require(!History.FindPreviousRigid(AdditiveState), "another blend rejects surface history");

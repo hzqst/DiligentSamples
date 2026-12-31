@@ -356,10 +356,10 @@ struct RTXPTInstanceBlend
 // Opacity, from 0 to 1, is the share of the instance's surface that rays hit, at random per sample as with blended
 // materials; the hard shadows without noise pass through an instance below 1, as they do through blended materials. Below
 // 1, the alpha of alpha tested materials blends too. It leaves out the transmissive materials, which let light through
-// themselves, but for those with kMaterialFlag_SurfaceOverTransmission. These, and the surfaces of an additive instance or
-// a translucent one of a solid color (Blend), are layered: the rays that see them so all hit them, without noise, and weigh
-// their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade, the light sampling does not know of
-// the opacity: emissive area lights light the scene in full.
+// themselves, but for those with kMaterialFlag_SurfaceOverTransmission. These, the surfaces of an additive instance (Blend),
+// and those of a translucent one that reflect diffusely alone, without cel shading, are layered: the rays that see them so
+// all hit them, without noise, and weigh their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade,
+// the light sampling does not know of the opacity: emissive area lights light the scene in full.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
 struct RTXPTInstanceDesc
@@ -434,6 +434,7 @@ struct RTXPTMaterialAsset
     bool IsEmissiveAreaLight() const { return (Data.flags & kMaterialFlag_EmissiveAreaLight) != 0u; }
     bool HasTwoSidedEmission() const { return (Data.flags & kMaterialFlag_TwoSidedEmission) != 0u; }
     bool HasTransmission() const { return (Data.flags & kMaterialFlag_HasTransmission) != 0u; }
+    bool ReflectsDiffuselyAlone() const { return (Data.flags & kMaterialFlag_DiffuseReflectionOnly) != 0u; }
     bool IgnoresInstanceBlend() const { return (Data.flags & kMaterialFlag_IgnoreInstanceBlend) != 0u; }
     bool HasSurfaceOverTransmission() const { return HasTransmission() && (Data.flags & kMaterialFlag_SurfaceOverTransmission) != 0u; }
 };
@@ -635,9 +636,10 @@ struct RTXPTSceneInstanceState
     // delta lobes alone and, for glass, all others but those that find shadows hit them and weigh them by their opacity.
     bool IsLayered(size_t Slot) const
     {
-        // A solid color has no alpha of its own to take at random.
-        const bool bTranslucentColor = Blend.HasColor && Opacity < 1;
-        return IsBlended(Slot) && (Blend.Additive || bTranslucentColor || Materials[Slot]->HasTransmission());
+        // A layered surface reflects diffusely alone and without cel shading, so the others keep their looks.
+        const bool bDiffuse     = Blend.HasColor || (Materials[Slot]->ReflectsDiffuselyAlone() && GetCelshade(Slot) == nullptr);
+        const bool bTranslucent = Opacity < 1 && bDiffuse;
+        return IsBlended(Slot) && (Blend.Additive || bTranslucent || Materials[Slot]->HasTransmission());
     }
 
     // The opacity of the surfaces of the material slot at index Slot, 1 for one that is not blended.
