@@ -52,7 +52,7 @@ namespace PathTracer
         const ShadingData shadingData = surfaceData.shadingData;
         PathState newPath                       = oldPath;
         newPath.SetDir(lobe.dir);
-        newPath.SetThp(newPath.GetThp() * lobe.thp);
+        newPath.SetThp(newPath.GetThp() * lobe.thp * surfaceData.layerGain);
         newPath.SetOrigin(shadingData.computeNewRayOrigin(lobe.transmission == 0));
         newPath.setFlag(PathFlags::seesViewModels, surfaceData.viewModel);
         newPath.setDeltaTransmissionPath(oldPath.isDeltaTransmissionPath() && lobe.transmission != 0);

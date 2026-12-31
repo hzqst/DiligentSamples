@@ -150,6 +150,9 @@ namespace PathTracer
         // The factor of the light a cel shaded surface reflects, beyond the albedo of its BSDF (see CelshadeSurface); 1
         // for another surface.
         float   celshadeGain;
+        // The sum of the weights of a layered surface and of what lies behind it (see LayeredSurface), by which its BSDF,
+        // whose lobes share a whole, is scaled; 1 for another surface.
+        float   layerGain;
 
         static SurfaceData make(ShadingData shadingData,
                                 ActiveBSDF bsdf,
@@ -164,7 +167,8 @@ namespace PathTracer
                                 uint neeAnalyticLightIndex,
                                 float emissiveLightPdf,
                                 bool viewModel,
-                                float celshadeGain)
+                                float celshadeGain,
+                                float layerGain)
         {
             SurfaceData ret;
             ret.shadingData           = shadingData;
@@ -181,6 +185,7 @@ namespace PathTracer
             ret.emissiveLightPdf      = emissiveLightPdf;
             ret.viewModel             = viewModel;
             ret.celshadeGain          = celshadeGain;
+            ret.layerGain             = layerGain;
             return ret;
         }
     };

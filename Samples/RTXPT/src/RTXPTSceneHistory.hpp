@@ -86,6 +86,9 @@ public:
             // So does another opacity, which a material that turns transmissive or no longer is changes as well.
             if (Previous.GetOpacity(I) != Current.GetOpacity(I))
                 return nullptr;
+            // And another blend, or the turn of a surface to or from one that every ray hits.
+            if (!(Previous.GetBlend(I) == Current.GetBlend(I)) || Previous.IsLayered(I) != Current.IsLayered(I))
+                return nullptr;
 
             const auto& pBefore = Previous.Materials[I];
             const auto& pAfter  = Current.Materials[I];

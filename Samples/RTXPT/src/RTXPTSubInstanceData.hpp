@@ -33,12 +33,12 @@ struct SubInstanceData
     float NearFadeEnd   = 0;
     // The record of RTXPTSceneFrame::pCelshadeBuffer that cel shades the surface, kRTXPTNoCelshadeIndex for none.
     Uint32 CelshadeIndex = 0;
-    // RTXPTInstanceDesc::Opacity; 1 for a transmissive material.
+    // RTXPTSceneInstanceState::GetOpacity: the share of the surface that rays hit, or with
+    // kSubInstanceFlag_LayeredSurface the weight of the surface over what lies behind it.
     float Opacity = 1;
-    // Up to the 16 byte alignment of PreviousTransform, to which Vulkan rounds the stride.
-    Uint32 Padding0 = 0;
-    Uint32 Padding1 = 0;
-    Uint32 Padding2 = 0;
+    // RTXPTInstanceBlend::Color, with kSubInstanceFlag_SolidColor. It fills the row up to the 16 byte alignment of
+    // PreviousTransform, to which Vulkan rounds the stride.
+    float3 SolidColor = float3{0, 0, 0};
 };
 static_assert(sizeof(SubInstanceData) == 128, "SubInstanceData layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, PreviousVertexOffset) == 96, "PreviousVertexOffset must match the shader");
@@ -46,6 +46,7 @@ static_assert(offsetof(SubInstanceData, NearFadeStart) == 100, "NearFadeStart mu
 static_assert(offsetof(SubInstanceData, NearFadeEnd) == 104, "NearFadeEnd must match the shader");
 static_assert(offsetof(SubInstanceData, CelshadeIndex) == 108, "CelshadeIndex must match the shader");
 static_assert(offsetof(SubInstanceData, Opacity) == 112, "Opacity must match the shader");
+static_assert(offsetof(SubInstanceData, SolidColor) == 116, "SolidColor must match the shader");
 static_assert(offsetof(SubInstanceData, PreviousTransform) == 32, "PreviousTransform offset must match the shader");
 static_assert(offsetof(SubInstanceData, IndexOffset) == 8, "SubInstanceData IndexOffset offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SubInstanceData, VertexOffset) == 16, "SubInstanceData VertexOffset offset must match PathTracer/PathTracerShared.h");
@@ -65,5 +66,11 @@ constexpr Uint32 kSubInstanceFlag_Directions       = 0x40u;
 constexpr Uint32 kSubInstanceFlag_ViewModel = 0x80u;
 // The vertices are mirrored (RTXPTInstanceDesc::MirroredVertices).
 constexpr Uint32 kSubInstanceFlag_MirroredVertices = 0x100u;
+// Every ray, but those that find shadows, hits the surface, which shows over what lies behind it by its weight (RTXPTSceneInstanceState::IsLayered).
+constexpr Uint32 kSubInstanceFlag_LayeredSurface = 0x200u;
+// The surface adds its light to all of that behind it (RTXPTInstanceBlend::Additive).
+constexpr Uint32 kSubInstanceFlag_Additive = 0x400u;
+// The surface has the color of its instance instead of its material's (RTXPTInstanceBlend::HasColor).
+constexpr Uint32 kSubInstanceFlag_SolidColor = 0x800u;
 
 } // namespace Diligent

@@ -50,14 +50,14 @@ namespace Bridge
     // and opacity.
     float getInstanceCoverage(SubInstanceData subInstance, float3 worldPosition)
     {
-        return getNearFadeCoverage(subInstance, worldPosition) * subInstance.opacity;
+        return getNearFadeCoverage(subInstance, worldPosition) * GetHitOpacity(subInstance);
     }
 
     // The share of the surface of subInstance that its material has at uv. The alpha of an alpha tested material blends,
     // without its cutoff, where the opacity of the instance is below 1.
     float getMaterialCoverage(SubInstanceData subInstance, MaterialPTData material, float2 uv)
     {
-        const bool blendsTestedAlpha = subInstance.opacity < 1.0 && (material.flags & kMaterialFlagAlphaTested) != 0u;
+        const bool blendsTestedAlpha = GetHitOpacity(subInstance) < 1.0 && (material.flags & kMaterialFlagAlphaTested) != 0u;
         if (blendsTestedAlpha)
             material.flags |= kMaterialFlagAlphaBlend;
         return getCoverage(material, uv);
@@ -65,16 +65,19 @@ namespace Bridge
 
     // Independent coverage per layer and sample. Repeated visits to the same candidate
     // must agree, regardless of traversal order or whether the ray uses inline queries.
-    // Visibility rays also pass through materials excluded from NEE.
+    // Visibility rays also pass through materials excluded from NEE and additive surfaces.
     bool acceptCandidateImpl(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay, float3 worldPosition, bool visibilityRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
-        const MaterialPTData material = getMaterial(subInstance.MaterialID);
-        if (visibilityRay && (material.flags & kMaterialFlagExcludeFromNEE) != 0u)
+        const MaterialPTData material = getInstanceMaterial(subInstance);
+        const bool castsNoShadow = (material.flags & kMaterialFlagExcludeFromNEE) != 0u || IsAdditiveSubInstance(subInstance);
+        if (visibilityRay && castsNoShadow)
             return false;
         const bool cull = cullsBackFaces(material, visibilityRay);
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
-        const float instanceCoverage = getInstanceCoverage(subInstance, worldPosition);
+        // A layered surface shadows the light by its opacity, as another surface of that opacity does.
+        const float instanceOpacity = visibilityRay ? subInstance.opacity : GetHitOpacity(subInstance);
+        const float instanceCoverage = getNearFadeCoverage(subInstance, worldPosition) * instanceOpacity;
         if (instanceCoverage <= 0.0)
             return false;
         if (!alpha && !cull && instanceCoverage >= 1.0)
@@ -111,7 +114,7 @@ namespace Bridge
     // where it is opaque.
     bool isOpaqueAt(SubInstanceData subInstance, MaterialPTData material, uint triangleIndex, float2 barycentrics, float3 objectRay, bool shadowRay)
     {
-        if ((material.flags & kMaterialFlagAlphaBlend) != 0u || subInstance.opacity < 1.0)
+        if ((material.flags & kMaterialFlagAlphaBlend) != 0u || subInstance.opacity < 1.0 || IsAdditiveSubInstance(subInstance))
             return false;
 
         GeometryVertexData v0, v1, v2;
@@ -128,7 +131,7 @@ namespace Bridge
     bool acceptOpaqueOccluder(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
-        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
+        const MaterialPTData  material    = getInstanceMaterial(subInstance);
         if ((material.flags & kMaterialFlagExcludeFromNEE) != 0u)
             return false;
 
@@ -140,7 +143,7 @@ namespace Bridge
     bool acceptReflectedSurface(uint subInstanceIndex, uint triangleIndex, float2 barycentrics, float3 objectRay)
     {
         const SubInstanceData subInstance = t_SubInstanceData[subInstanceIndex];
-        const MaterialPTData  material    = getMaterial(subInstance.MaterialID);
+        const MaterialPTData  material    = getInstanceMaterial(subInstance);
         const uint            liquidFlags = kMaterialFlagExcludeFromNEE | kMaterialFlagHasTransmission;
         if ((material.flags & liquidFlags) == liquidFlags)
             return false;
@@ -265,7 +268,7 @@ namespace Bridge
         if (getInstanceCoverage(subInstance, worldPosition) <= 0.0)
             return false;
 
-        const MaterialPTData material = getMaterial(subInstance.MaterialID);
+        const MaterialPTData material = getInstanceMaterial(subInstance);
         GeometryVertexData   v0, v1, v2;
         getTriangleVertices(subInstance, triangleIndex, v0, v1, v2);
         if ((material.flags & kMaterialFlagCullBackFaces) != 0u && isBackFacing(subInstance, v0, v1, v2, objectRay))

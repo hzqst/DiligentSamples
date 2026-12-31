@@ -18,6 +18,12 @@ static const uint kSubInstanceFlagViewModel = 0x80u;
 // The vertices mirror the geometry their materials were authored for, which reverses their winding: front faces wind
 // clockwise in object space.
 static const uint kSubInstanceFlagMirroredVertices = 0x100u;
+// Every ray, but those that find shadows, hits the surface, whose opacity is its weight over what lies behind it.
+static const uint kSubInstanceFlagLayeredSurface = 0x200u;
+// The surface adds its light, by its opacity, to all of that behind it.
+static const uint kSubInstanceFlagAdditive = 0x400u;
+// The surface has the solid color of its instance instead of its material's.
+static const uint kSubInstanceFlagSolidColor = 0x800u;
 
 // Maximum area-light solid-angle pdf (G4). Mirrors RTXPT-fork PolymorphicLight.hlsli:25 MAX_SOLID_ANGLE_PDF;
 // clamps the area->solid-angle conversion for near-grazing / very close emissive-triangle samples.
@@ -288,11 +294,12 @@ struct SubInstanceData
     float nearFadeEnd;
     // The entry of t_CelshadeData that cel shades the surface, kNoCelshadeIndex for one that is not.
     uint celshadeIndex;
-    // The share of the surface that rays hit, 1 for a transmissive material.
+    // The share of the surface that rays hit, or the weight of a layered surface (kSubInstanceFlagLayeredSurface).
     float opacity;
-    uint  _padding0;
-    uint  _padding1;
-    uint  _padding2;
+    // The solid color of the surface (kSubInstanceFlagSolidColor), in scalars, as Vulkan aligns a vector to 16 bytes.
+    float solidColorR;
+    float solidColorG;
+    float solidColorB;
 };
 
 // Mirrors Diligent::RTXPTEffectData in RTXPTEffectData.hpp. One entry per effect of the frame (RTXPTSceneEffect), at
@@ -375,6 +382,24 @@ bool HasMirroredVertices(SubInstanceData subInstance)
 bool IsViewModelSubInstance(SubInstanceData subInstance)
 {
     return (subInstance.Flags & kSubInstanceFlagViewModel) != 0u;
+}
+
+// Whether every ray, but those that find shadows, hits subInstance, which shows over what lies behind it by its weight.
+bool IsLayeredSubInstance(SubInstanceData subInstance)
+{
+    return (subInstance.Flags & kSubInstanceFlagLayeredSurface) != 0u;
+}
+
+// Whether subInstance adds its light to all of that behind it.
+bool IsAdditiveSubInstance(SubInstanceData subInstance)
+{
+    return (subInstance.Flags & kSubInstanceFlagAdditive) != 0u;
+}
+
+// The share of the surface of subInstance that rays hit, but for those that find shadows, which its opacity lets through.
+float GetHitOpacity(SubInstanceData subInstance)
+{
+    return IsLayeredSubInstance(subInstance) ? 1.0 : subInstance.opacity;
 }
 
 struct MaterialUVTransform
@@ -512,6 +537,7 @@ static const uint kMaterialFlagHasCelshadeMaskTexture      = 0x20000u;
 static const uint kMaterialFlagDisplayReferredEmission     = 0x40000u;
 static const uint kMaterialFlagDiffuseReflectionOnly       = 0x80000u;
 static const uint kMaterialFlagDoubleSidedOcclusion        = 0x100000u;
+static const uint kMaterialFlagSurfaceOverTransmission      = 0x200000u;
 
 // Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
 // Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.
@@ -566,6 +592,8 @@ static const uint kMaterialPathDecompositionFlagPSDBlockMotionVectorsAtSurfaceSh
 static const uint kMaterialPathDecompositionFlagIgnoreMeshTangentSpace              = 0x8u;
 static const uint kMaterialPathDecompositionFlagPSDDominantDeltaLobeP1Mask          = 0xF0u;
 static const uint kMaterialPathDecompositionFlagPSDDominantDeltaLobeP1Shift         = 4u;
+// The dominant delta lobe of a surface seen through, plus 1. Mirrors kDeltaLobe_Transmission in RTXPTMaterialData.hpp.
+static const uint kDeltaLobeTransmissionP1 = 1u;
 
 // Decoded analytic parameters; GPU storage uses Lighting/PolymorphicLight.h.
 struct AnalyticLightData

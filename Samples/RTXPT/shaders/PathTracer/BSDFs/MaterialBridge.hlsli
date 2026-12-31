@@ -24,6 +24,22 @@ namespace Bridge
         return t_PTMaterialData[materialID];
     }
 
+    // The material of the surface of subInstance: with a solid color (kSubInstanceFlagSolidColor), that color takes the
+    // place of its base color, alpha and emission.
+    MaterialPTData getInstanceMaterial(SubInstanceData subInstance)
+    {
+        MaterialPTData material = getMaterial(subInstance.MaterialID);
+        if ((subInstance.Flags & kSubInstanceFlagSolidColor) != 0u)
+        {
+            const uint textured = kMaterialFlagHasBaseColorTexture | kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend |
+                kMaterialFlagHasEmissiveTexture | kMaterialFlagEmissiveAreaLight;
+            material.flags &= ~textured;
+            material.baseColorFactor = float4(subInstance.solidColorR, subInstance.solidColorG, subInstance.solidColorB, 1.0);
+            material.emissiveFactor  = float3(0.0, 0.0, 0.0);
+        }
+        return material;
+    }
+
     float4 sampleMaterialTexture(uint textureIndex, uint samplerIndex, float slice, float2 uv, MaterialTextureFootprint footprint)
     {
         const float2 safeUV = all(isfinite(uv)) ? uv : float2(0.0, 0.0);
