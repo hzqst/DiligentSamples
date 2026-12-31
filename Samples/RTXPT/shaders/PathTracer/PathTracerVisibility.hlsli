@@ -75,7 +75,10 @@ namespace Bridge
             return false;
         if (IsAdditiveSubInstance(subInstance) && !layered)
             return false;
-        const bool cull = cullsBackFaces(material, visibilityRay);
+        // Layered surfaces show on their front faces alone. Glass bends the light at its back faces, but the others are not
+        // there at theirs: a ray that started again behind one would miss a wall that touches it.
+        const bool frontFacesAlone = layered && (material.flags & kMaterialFlagHasTransmission) == 0u;
+        const bool cull = frontFacesAlone || cullsBackFaces(material, visibilityRay);
         const bool alpha = (material.flags & (kMaterialFlagAlphaTested | kMaterialFlagAlphaBlend)) != 0u;
         const float instanceCoverage = layered ? getNearFadeCoverage(subInstance, worldPosition) : getInstanceCoverage(subInstance, worldPosition);
         if (instanceCoverage <= 0.0)

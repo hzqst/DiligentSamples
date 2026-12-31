@@ -31,7 +31,7 @@ namespace PathTracer
             return background / GetGain();
         }
 
-        // A surface of alpha, that of its material, shows on the front faces alone: light leaving a closed brush passes its
+        // A surface of alpha, that of its material, shows on the front faces alone: light leaving closed glass passes its
         // back faces as they are. Only the camera's rays and those that follow them through delta lobes see an additive one.
         static LayeredSurface make(SubInstanceData subInstance, float alpha, bool frontFacing, PathState path)
         {
