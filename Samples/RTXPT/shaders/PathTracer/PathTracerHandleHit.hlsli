@@ -169,7 +169,7 @@ namespace PathTracer
                                                                  kSampleEffect_NEELightSampler);
         NEEResult neeResult = HandleNEE(preScatterPath, surfaceData, sgDirect, workingContext);
         path.SetPackedMISInfo_ThpRuRuCorrection(neeResult.BSDFMISInfo.Pack16bit(), path.GetThpRuRuCorrection());
-        AccumulateNEERadiance(workingContext, path, preScatterPath, neeResult);
+        AccumulateNEERadianceAfterScatter(workingContext, path, preScatterPath, neeResult);
 
 #if RTXPT_SHARC_TRAIN
         SharcState sharcState = SharcLoadState();
