@@ -108,7 +108,7 @@ public:
     nrd::Instance& Get() const { return *m_Instance; }
     bool           IsReady() const { return m_State == State::Ready; }
     bool           HasFailed() const { return m_State == State::Failed; }
-    // Whether pipelines still compile, for which Reset and the destructor would wait. A failed instance may have some too.
+    // Whether pipelines still compile, for which Reset and the destructor may wait. A failed instance may have some too.
     bool               IsCompiling() const;
     Uint64             GetPoolTextureBytes() const { return m_PoolTextureBytes; }
     const std::string& GetFailureReason() const { return m_FailureReason; }

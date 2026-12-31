@@ -42,13 +42,6 @@
 namespace Diligent
 {
 
-RTXPTNrdComputePass::~RTXPTNrdComputePass()
-{
-    // The state cache may be written once the denoiser is gone, which takes finished shaders.
-    if (m_PSO && !m_SRB)
-        m_PSO->GetStatus(true);
-}
-
 bool RTXPTNrdComputePass::Initialize(IRenderDevice* pDevice, IRenderStateCache* pStateCache, const char* Name, const char* FilePath)
 {
     std::string SearchDirs = "shaders;shaders/PostProcessing";
