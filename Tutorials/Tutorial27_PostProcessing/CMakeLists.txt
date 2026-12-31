@@ -47,6 +47,11 @@ if (DILIGENT_DLSS_SUPPORTED)
     copy_dlss_dlls(Tutorial27_PostProcessing)
 endif()
 
+if (DILIGENT_FFX_SUPPORTED)
+    copy_ffx_upscaler_dlls(Tutorial27_PostProcessing ${DILIGENT_FFX_BACKENDS})
+    install_ffx_dlls(Tutorial27_PostProcessing)
+endif()
+
 set_source_files_properties(${ALL_SHADERS} PROPERTIES
     VS_DEPLOYMENT_LOCATION "shaders"
     MACOSX_PACKAGE_LOCATION Resources/shaders

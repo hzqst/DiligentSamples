@@ -73,12 +73,13 @@ enum class SRFactoryFault
     Create,
 };
 
+//OnlyProvider exposes only the variants of that provider and of OnlyType.
 class SRTestFactory final : public ObjectBase<ISuperResolutionFactory>
 {
 public:
     using TBase = ObjectBase<ISuperResolutionFactory>;
-    SRTestFactory(IReferenceCounters* pRefCounters, ISuperResolutionFactory* pInner, SRFactoryFault Fault, SUPER_RESOLUTION_PROVIDER OnlyProvider = SUPER_RESOLUTION_PROVIDER_UNKNOWN) :
-        TBase{pRefCounters}, m_Inner{pInner}, m_Fault{Fault}, m_OnlyProvider{OnlyProvider} {}
+    SRTestFactory(IReferenceCounters* pRefCounters, ISuperResolutionFactory* pInner, SRFactoryFault Fault, SUPER_RESOLUTION_PROVIDER OnlyProvider = SUPER_RESOLUTION_PROVIDER_UNKNOWN, SUPER_RESOLUTION_TYPE OnlyType = SUPER_RESOLUTION_TYPE_TEMPORAL) :
+        TBase{pRefCounters}, m_Inner{pInner}, m_Fault{Fault}, m_OnlyProvider{OnlyProvider}, m_OnlyType{OnlyType} {}
     IMPLEMENT_QUERY_INTERFACE_IN_PLACE(IID_SuperResolutionFactory, TBase)
 
     void DILIGENT_CALL_TYPE EnumerateVariants(Uint32& NumVariants, SuperResolutionInfo* Variants) override final
@@ -94,7 +95,7 @@ public:
             std::vector<SuperResolutionInfo> Filtered(Count);
             m_Inner->EnumerateVariants(Count, Filtered.data());
             Filtered.resize(Count);
-            Filtered.erase(std::remove_if(Filtered.begin(), Filtered.end(), [&](const auto& Info) { return Info.Provider != m_OnlyProvider; }), Filtered.end());
+            Filtered.erase(std::remove_if(Filtered.begin(), Filtered.end(), [&](const auto& Info) { return Info.Provider != m_OnlyProvider || Info.Type != m_OnlyType; }), Filtered.end());
             const auto Available = static_cast<Uint32>(Filtered.size());
             if (Variants)
                 std::copy_n(Filtered.begin(), std::min(NumVariants, Available), Variants);
@@ -140,6 +141,7 @@ private:
     RefCntAutoPtr<ISuperResolutionFactory> m_Inner;
     SRFactoryFault                         m_Fault;
     SUPER_RESOLUTION_PROVIDER              m_OnlyProvider;
+    SUPER_RESOLUTION_TYPE                  m_OnlyType;
 };
 
 //The display sizes the views are validated at: the M4.0 query size and an odd one (S04).
@@ -588,7 +590,7 @@ void RTXPTSample::RunSuperResolutionValidation()
             View->CommitFrame();
         }
     }
-    LOG_INFO_MESSAGE("SR provider validation: Auto preference and DirectSR temporal execution");
+    LOG_INFO_MESSAGE("SR provider validation: Auto preference, temporal FSR and DirectSR execution");
     {
         RTXPTErrorCode Code = RTXPTErrorCode::Ok;
         auto           Auto = CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, RTXPTUpscaleQuality::Quality, Provider, Code, {}, RTXPTSuperResolutionProvider::Auto);
@@ -599,6 +601,35 @@ void RTXPTSample::RunSuperResolutionValidation()
         std::vector<SuperResolutionInfo> Variants(Count);
         Provider->EnumerateVariants(Count, Variants.data());
         Variants.resize(Count);
+        const auto TemporalFSR = std::find_if(Variants.begin(), Variants.end(), [](const auto& Variant) {
+            return Variant.Provider == SUPER_RESOLUTION_PROVIDER_FSR && Variant.Type == SUPER_RESOLUTION_TYPE_TEMPORAL;
+        });
+        if (TemporalFSR == Variants.end())
+        {
+            Report << "Temporal FSR: unavailable\n";
+        }
+        else
+        {
+            for (auto Quality : {RTXPTUpscaleQuality::Quality, RTXPTUpscaleQuality::Native})
+            {
+                auto View = CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, Quality, Provider, Code, {}, RTXPTSuperResolutionProvider::FSR);
+                if (!CheckOk(Code, "temporal FSR view"))
+                    continue;
+                Report << "Temporal FSR: " << View->GetSuperResolutionInfo().Variant << '\n';
+                Check(View->GetSuperResolutionInfo().ActualProvider == SUPER_RESOLUTION_PROVIDER_FSR && View->GetSuperResolutionInfo().Variant == TemporalFSR->Name,
+                      "FSR must prefer its temporal variant");
+                for (Uint32 Frame = 0; Frame < kSRValidationFrames; ++Frame)
+                {
+                    if (Prepare())
+                        CheckOk(Render(*View), "temporal FSR frame");
+                    //The FFX runtime supports a limited number of frames in flight.
+                    m_pImmediateContext->WaitForIdle();
+                }
+                Check(View->GetSuperResolutionInfo().Executes == kSRValidationFrames && View->GetSuperResolutionInfo().Resets == 1, "temporal FSR must preserve history");
+                double Mean = 0;
+                Check(MeanLuminance(View->GetOutputInfo(RTXPTViewOutput::UpscaledRadiance).Texture, Mean) && Mean > 0, "temporal FSR must publish finite scene-linear HDR");
+            }
+        }
         const auto DirectSR = std::find_if(Variants.begin(), Variants.end(), [](const auto& Variant) {
             return Variant.Provider == SUPER_RESOLUTION_PROVIDER_DIRECTSR && Variant.Type == SUPER_RESOLUTION_TYPE_TEMPORAL;
         });
@@ -623,7 +654,7 @@ void RTXPTSample::RunSuperResolutionValidation()
     }
     LOG_INFO_MESSAGE("SR provider validation: spatial FSR, Auto and explicit provider isolation");
     {
-        RefCntAutoPtr<SRTestFactory> Factory{MakeNewRCObj<SRTestFactory>()(Provider.RawPtr(), SRFactoryFault::None, SUPER_RESOLUTION_PROVIDER_FSR)};
+        RefCntAutoPtr<SRTestFactory> Factory{MakeNewRCObj<SRTestFactory>()(Provider.RawPtr(), SRFactoryFault::None, SUPER_RESOLUTION_PROVIDER_FSR, SUPER_RESOLUTION_TYPE_SPATIAL)};
         for (auto Requested : {RTXPTSuperResolutionProvider::FSR, RTXPTSuperResolutionProvider::Auto})
         {
             RTXPTErrorCode Code = RTXPTErrorCode::Ok;
