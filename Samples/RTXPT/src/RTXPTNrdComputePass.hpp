@@ -55,8 +55,7 @@ public:
         IDeviceObject* pObject;
     };
 
-    RTXPTNrdComputePass() = default;
-    ~RTXPTNrdComputePass();
+    RTXPTNrdComputePass()                           = default;
     RTXPTNrdComputePass(const RTXPTNrdComputePass&) = delete;
     RTXPTNrdComputePass& operator=(const RTXPTNrdComputePass&) = delete;
 
@@ -67,7 +66,7 @@ public:
     void Update();
     bool IsReady() const { return m_SRB != nullptr; }
     bool HasFailed() const { return !m_PSO; }
-    // Whether the shader still compiles, for which the destructor would wait.
+    // Whether the shader still compiles, for which the destructor may wait.
     bool IsCompiling() const;
 
     // Runs the pass over Width x Height pixels. False when one of Resources is missing.

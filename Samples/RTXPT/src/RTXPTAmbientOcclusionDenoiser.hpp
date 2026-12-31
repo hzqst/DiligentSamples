@@ -85,7 +85,7 @@ public:
     bool UpdateReady();
     // Whether Denoise can never be called, because Initialize or a shader failed.
     bool HasFailed() const;
-    // Whether shaders still compile, for which the destructor would wait.
+    // Whether shaders still compile, for which the destructor may wait.
     bool IsCompiling() const;
 
     // False with a failure reason when the frame could not be denoised: the next one has to reset the history.
