@@ -236,7 +236,6 @@ const char* GetRTXPTErrorCodeString(RTXPTErrorCode Code)
         case RTXPTErrorCode::DenoiseFailed: return "realtime NRD denoising failed";
         case RTXPTErrorCode::SuperResolutionUnavailable: return "the DLSS provider is unavailable";
         case RTXPTErrorCode::SuperResolutionFactoryUnavailable: return "the super resolution factory is unavailable";
-        case RTXPTErrorCode::DirectSRUnavailable: return "the DirectSR provider is unavailable";
         case RTXPTErrorCode::FSRUnavailable: return "the FSR provider is unavailable";
         case RTXPTErrorCode::SuperResolutionCoverageUnavailable: return "the super resolution provider does not keep the coverage alpha";
         case RTXPTErrorCode::CoverageAlphaFailed: return "the coverage alpha could not be upscaled";

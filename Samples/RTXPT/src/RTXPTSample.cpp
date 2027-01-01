@@ -656,7 +656,7 @@ RTXPTSample::CommandLineStatus RTXPTSample::ProcessCommandLine(int argc, const c
     Args.ParseEnum<RTXPTUpscaleQuality>("sr_quality", 0,
                                         {{"native", RTXPTUpscaleQuality::Native}, {"quality", RTXPTUpscaleQuality::Quality}, {"balanced", RTXPTUpscaleQuality::Balanced}, {"performance", RTXPTUpscaleQuality::Performance}}, m_EmbeddedUpscaleQuality);
     Args.ParseEnum<RTXPTSuperResolutionProvider>("sr_provider", 0,
-                                                 {{"auto", RTXPTSuperResolutionProvider::Auto}, {"dlss", RTXPTSuperResolutionProvider::DLSS}, {"directsr", RTXPTSuperResolutionProvider::DirectSR}, {"fsr", RTXPTSuperResolutionProvider::FSR}}, m_EmbeddedSuperResolutionProvider);
+                                                 {{"auto", RTXPTSuperResolutionProvider::Auto}, {"dlss", RTXPTSuperResolutionProvider::DLSS}, {"fsr", RTXPTSuperResolutionProvider::FSR}}, m_EmbeddedSuperResolutionProvider);
     Args.ParseEnum<RTXPTRayReconstructionQuality>("embedded_rr_quality", 0,
                                                   {{"native", RTXPTRayReconstructionQuality::Native}, {"quality", RTXPTRayReconstructionQuality::Quality}, {"balanced", RTXPTRayReconstructionQuality::Balanced}, {"performance", RTXPTRayReconstructionQuality::Performance}},
                                                   m_EmbeddedReconstructionQuality);

@@ -30,7 +30,6 @@ enum class RTXPTSuperResolutionProvider
 {
     Auto,
     DLSS,
-    DirectSR,
     FSR,
 };
 

@@ -35,8 +35,8 @@ SM 6.9 support does not imply the same performance benefit on every GPU.
 **DirectSR compatibility:** the existing DirectSR preview DLL cannot create its
 device factory with retail SDK 619 on this machine. The old SDK 716 run initialized
 DirectSR successfully. NGX DLSS SR/RR remains available; this upgrade does not
-preserve the preview DirectSR provider. Its DLL is still packaged separately from
-the pinned retail runtime, without replacing the retail D3D12Core DLL.
+preserve the preview DirectSR provider. RTXPT has since stopped offering DirectSR and
+packaging its DLL (HLND2T/HLND2T-DiligentGraphics#3027).
 
 ## Validation
 

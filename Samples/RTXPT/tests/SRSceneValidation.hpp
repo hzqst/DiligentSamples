@@ -590,7 +590,7 @@ void RTXPTSample::RunSuperResolutionValidation()
             View->CommitFrame();
         }
     }
-    LOG_INFO_MESSAGE("SR provider validation: Auto preference, temporal FSR and DirectSR execution");
+    LOG_INFO_MESSAGE("SR provider validation: Auto preference and temporal FSR execution");
     {
         RTXPTErrorCode Code = RTXPTErrorCode::Ok;
         auto           Auto = CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, RTXPTUpscaleQuality::Quality, Provider, Code, {}, RTXPTSuperResolutionProvider::Auto);
@@ -629,27 +629,6 @@ void RTXPTSample::RunSuperResolutionValidation()
                 double Mean = 0;
                 Check(MeanLuminance(View->GetOutputInfo(RTXPTViewOutput::UpscaledRadiance).Texture, Mean) && Mean > 0, "temporal FSR must publish finite scene-linear HDR");
             }
-        }
-        const auto DirectSR = std::find_if(Variants.begin(), Variants.end(), [](const auto& Variant) {
-            return Variant.Provider == SUPER_RESOLUTION_PROVIDER_DIRECTSR && Variant.Type == SUPER_RESOLUTION_TYPE_TEMPORAL;
-        });
-        auto       Direct   = CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, RTXPTUpscaleQuality::Quality, Provider, Code, {}, RTXPTSuperResolutionProvider::DirectSR);
-        if (DirectSR == Variants.end())
-        {
-            Report << "DirectSR: unavailable (negative case)\n";
-            CheckCode(RTXPTErrorCode::DirectSRUnavailable, Code, "DirectSR unavailable on this device");
-        }
-        else if (CheckOk(Code, "DirectSR view"))
-        {
-            Report << "DirectSR: " << Direct->GetSuperResolutionInfo().Variant << '\n';
-            Check(Direct->GetSuperResolutionInfo().ActualProvider == SUPER_RESOLUTION_PROVIDER_DIRECTSR && Direct->GetSuperResolutionInfo().Variant == DirectSR->Name,
-                  "DirectSR must select its first temporal variant");
-            for (Uint32 Frame = 0; Frame < kSRValidationFrames; ++Frame)
-                if (Prepare())
-                    CheckOk(Render(*Direct), "DirectSR frame");
-            Check(Direct->GetSuperResolutionInfo().Executes == kSRValidationFrames && Direct->GetSuperResolutionInfo().Resets == 1, "DirectSR must preserve history");
-            CreateView(RTXPTViewMode::RealtimeDLSSSR, Display, RTXPTUpscaleQuality::Native, Provider, Code, {}, RTXPTSuperResolutionProvider::DirectSR);
-            CheckCode(RTXPTErrorCode::SuperResolutionQueryFailed, Code, "DirectSR Native is unsupported");
         }
     }
     LOG_INFO_MESSAGE("SR provider validation: spatial FSR, Auto and explicit provider isolation");
