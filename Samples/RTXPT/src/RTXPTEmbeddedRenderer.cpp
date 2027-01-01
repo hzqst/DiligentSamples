@@ -413,7 +413,8 @@ struct RTXPTEmbeddedView::Impl
             Visibility.OwnerLightViewModel = (Instance->Mask & OwnerLightViewModelMask) != 0;
 
             const bool Hidden = Visibility == InstanceVisibility{};
-            if (!Hidden || Instance->HasEmissiveAreaLights())
+            // Sky occluders hide the scene whatever their masks.
+            if (!Hidden || Instance->HasEmissiveAreaLights() || Instance->SkyOccluder)
                 Instances.push_back({Instance->Handle, Instance->ContentRevision, Visibility});
         }
 
@@ -506,6 +507,7 @@ struct RTXPTEmbeddedView::Impl
         RaysCI.NEECandidateSamples          = kNEECandidateSamples;
         RaysCI.NEEFullSamples               = kNEEFullSamples;
         RaysCI.EnableEffects                = IsRTXPTEffectsSupported(Device);
+        RaysCI.EnableSkyOccluders           = IsRTXPTSkyOccludersSupported(Device);
         return Rays.Initialize(Device, Context, RaysCI);
     }
 
@@ -577,6 +579,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pEffectTLAS                   = Frame.pEffectTLAS;
         Bindings.pEffectBuffer                 = Frame.pEffectBuffer;
         Bindings.pEntityLightBuffer            = Frame.pEntityLightBuffer;
+        Bindings.pSkyTLAS                      = Frame.pSkyTLAS;
         return Rays.Bind(Context, Bindings);
     }
 

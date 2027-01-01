@@ -580,6 +580,7 @@ struct RTXPTSceneInstanceState
     std::shared_ptr<const std::vector<float4x4>>           Pose;
     RTXPTInstanceVertices                                  Vertices;
     bool                                                   Enabled          = true;
+    bool                                                   SkyOccluder      = false;
     Uint8                                                  Mask             = kRTXPTDefaultInstanceMask;
     Uint64                                                 UserKey          = 0;
     bool                                                   ViewModel        = false;
@@ -620,7 +621,7 @@ struct RTXPTSceneInstanceState
     bool IsEmissiveAreaLight(size_t Slot) const
     {
         const RTXPTInstanceBlend SlotBlend = GetBlend(Slot);
-        return Materials[Slot]->IsEmissiveAreaLight() && !SlotBlend.HasColor && !SlotBlend.Additive;
+        return !SkyOccluder && Materials[Slot]->IsEmissiveAreaLight() && !SlotBlend.HasColor && !SlotBlend.Additive;
     }
 
     // Whether the opacity and blend of the instance apply to the material slot at index Slot: not to a material that is
@@ -713,6 +714,12 @@ public:
     RTXPTSceneResult SetInstanceVertices(RTXPTInstanceHandle Handle, const RTXPTInstanceVertices& Vertices);
     RTXPTSceneResult SetInstanceMaterial(RTXPTInstanceHandle Handle, Uint32 Slot, RTXPTMaterialHandle Material);
     RTXPTSceneResult SetInstanceEnabled(RTXPTInstanceHandle Handle, bool Enabled);
+    // Makes the instance a sky occluder, or a surface again. What a view's camera sees of the scene, directly and through
+    // mirrors and smooth glass, ends at the front faces of an enabled sky occluder, and the environment shows there. No other ray
+    // meets it, whatever its mask, and it lights nothing. On a device without inline ray tracing
+    // (IsRTXPTSkyOccludersSupported) it hides nothing. It is a content change. An instance of a deformable geometry cannot
+    // be one: InvalidArgument.
+    RTXPTSceneResult SetInstanceSkyOccluder(RTXPTInstanceHandle Handle, bool SkyOccluder);
     // Changes which views' rays hit the instance (see RTXPTInstanceDesc::Mask). It is not a content change: a view
     // whose visible instances change resets its own history (see RTXPTEmbeddedView::Render).
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);

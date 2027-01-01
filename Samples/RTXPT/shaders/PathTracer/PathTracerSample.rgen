@@ -7,6 +7,7 @@
 #include "Utils/StatelessSampleGenerators.hlsli"
 #include "PathTracer.hlsli"
 #include "PathTracerEffects.hlsli"
+#include "PathTracerSky.hlsli"
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS || defined(__INTELLISENSE__)
 float2 FirstHitFromVBuffer(inout PathState path,
@@ -107,6 +108,11 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     ray.TMax    = tMinMax.y;
 
     const uint instanceMask = PathTracer::GetScatterInstanceMask(path);
+#if RTXPT_TRACE_SKY_OCCLUDERS
+    const float sceneTMax = ray.TMax;
+    if (PathTracer::SeesSkyOccluders(path))
+        ray.TMax = PathTracer::FindSkyOccluder(ray);
+#endif
 #if RTXPT_TRACE_EFFECTS
     // The segment's distance to what it hits is how far the hit or miss advances the path.
     const bool   seesEffects       = path.isDeltaTransmissionPath();
@@ -122,6 +128,10 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 #if RTXPT_TRACE_EFFECTS
         if (seesEffects)
             effectRadiance += PathTracer::TraceEffects(ray, ray.TMax, effectThroughput);
+#endif
+#if RTXPT_TRACE_SKY_OCCLUDERS
+        if (ray.TMax < sceneTMax)
+            PathTracer::AbsorbToSkyOccluder(path, ray.TMax);
 #endif
         PathTracer::HandleMiss(path, ray.Origin, ray.Direction, kMaxRayTravel, workingContext);
         return;
@@ -147,7 +157,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     path = PathPayload::unpack(payload);
 #if RTXPT_TRACE_EFFECTS
     if (seesEffects)
-        effectRadiance += PathTracer::TraceEffects(ray, path.GetSceneLength() - effectSceneLength, effectThroughput);
+        effectRadiance += PathTracer::TraceEffects(ray, min(path.GetSceneLength() - effectSceneLength, ray.TMax), effectThroughput);
 #endif
 
     tMinMax = float2(0.0, kMaxRayTravel);

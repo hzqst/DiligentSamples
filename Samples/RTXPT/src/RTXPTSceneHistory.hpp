@@ -72,6 +72,9 @@ public:
             return nullptr;
         if (Current.Geometry->ExternalVertices && Current.Vertices.PreviousRevision != Previous.Vertices.Revision)
             return nullptr;
+        // The rays that find surfaces do not meet sky occluders.
+        if (Previous.SkyOccluder || Current.SkyOccluder)
+            return nullptr;
         // Another near fade shows parts of the surface that were absent.
         if (!(Previous.NearFade == Current.NearFade))
             return nullptr;

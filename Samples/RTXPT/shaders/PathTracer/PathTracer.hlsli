@@ -966,6 +966,20 @@ namespace PathTracer
         UpdatePathTravelledLengthOnly(path, rayTCurrent);
     }
 
+    // Applies to path the absorption of the medium it is in along a segment of length distance that ends at a sky occluder
+    // (PathTracerSky.hlsli), before HandleMiss. A ray that leaves the scene is not absorbed: it has no end.
+    inline void AbsorbToSkyOccluder(inout PathState path, const float distance)
+    {
+#if RTXPT_NESTED_DIELECTRICS_QUALITY > 0 || defined(__INTELLISENSE__)
+        // Fill replays the ray to layer 0 with the throughput Build stored, which holds the absorption along it.
+        if (path.interiorList.isEmpty() || IsAtLayer0Surface(path))
+            return;
+
+        const HomogeneousVolumeData volume = Bridge::loadHomogeneousVolumeData(path.interiorList.getTopMaterialID());
+        UpdatePathThroughput(path, HomogeneousVolumeSampler::evalTransmittance(volume, distance));
+#endif
+    }
+
     inline void HandleMiss(inout PathState path,
                            const float3 rayOrigin,
                            const float3 rayDir,
