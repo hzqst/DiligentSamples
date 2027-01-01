@@ -413,7 +413,8 @@ struct RTXPTEmbeddedView::Impl
             Visibility.OwnerLightViewModel = (Instance->Mask & OwnerLightViewModelMask) != 0;
 
             const bool Hidden = Visibility == InstanceVisibility{};
-            if (!Hidden || Instance->HasEmissiveAreaLights())
+            // Sky occluders hide the scene whatever their masks.
+            if (!Hidden || Instance->HasEmissiveAreaLights() || Instance->SkyOccluder)
                 Instances.push_back({Instance->Handle, Instance->ContentRevision, Visibility});
         }
 

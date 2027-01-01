@@ -423,15 +423,17 @@ struct RTXPTSceneFrameBuilder::Impl
     TLASStorage            SceneTLAS;
     RefCntAutoPtr<IBuffer> BLASScratch;
 
-    // A sky occluder: its BLAS, which it keeps, and its transform.
+    // A sky occluder: its BLAS, which it keeps, its transform, and whether its vertices are mirrored
+    // (RTXPTInstanceDesc::MirroredVertices).
     struct SkyOccluder
     {
         RefCntAutoPtr<IBottomLevelAS> BLAS;
         float4x4                      Transform;
+        bool                          MirroredVertices = false;
 
         bool operator==(const SkyOccluder& Other) const
         {
-            return BLAS == Other.BLAS && Transform == Other.Transform;
+            return BLAS == Other.BLAS && Transform == Other.Transform && MirroredVertices == Other.MirroredVertices;
         }
     };
 
@@ -1355,9 +1357,15 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
-    // Finds the BLAS of the mesh of Key, whose geometry is Geometry, resident as Residency and not deformable, and builds it on
+    // The number of words of BLASKey::AnyHitMask, which holds a bit for each primitive.
+    static size_t GetAnyHitMaskSize(size_t PrimitiveCount)
+    {
+        return (PrimitiveCount + 63u) / 64u;
+    }
+
+    // Gives the BLAS of the mesh of Key, whose geometry is Geometry, resident as Residency and not deformable, and builds it on
     // first use. Its buffers stay those of Residency.
-    RTXPTErrorCode FindRigidBLAS(IDeviceContext* pContext, const BLASKey& Key, const RTXPTGeometryAsset& Geometry, const GeometryResidency& Residency, Uint64 PrepareIndex, IBottomLevelAS*& pBLAS)
+    RTXPTErrorCode AcquireRigidBLAS(IDeviceContext* pContext, const BLASKey& Key, const RTXPTGeometryAsset& Geometry, const GeometryResidency& Residency, Uint64 PrepareIndex, IBottomLevelAS*& pBLAS)
     {
         BLASEntry& Entry = BLASes[Key];
         if (!Entry.BLAS &&
@@ -1385,16 +1393,17 @@ struct RTXPTSceneFrameBuilder::Impl
         BLASKey      Key;
         Key.GeometryId = State.Geometry->AssetId;
         Key.MeshIndex  = State.MeshIndex;
-        Key.AnyHitMask.assign((PrimitiveCount + 63u) / 64u, 0u);
+        Key.AnyHitMask.assign(GetAnyHitMaskSize(PrimitiveCount), 0u);
 
         IBottomLevelAS*      pBLAS    = nullptr;
-        const RTXPTErrorCode BLASCode = FindRigidBLAS(pContext, Key, *State.Geometry, *pGeometry, PrepareIndex, pBLAS);
+        const RTXPTErrorCode BLASCode = AcquireRigidBLAS(pContext, Key, *State.Geometry, *pGeometry, PrepareIndex, pBLAS);
         if (BLASCode != RTXPTErrorCode::Ok)
             return BLASCode;
 
         SkyOccluder Occluder;
-        Occluder.BLAS      = pBLAS;
-        Occluder.Transform = State.Transform;
+        Occluder.BLAS             = pBLAS;
+        Occluder.Transform        = State.Transform;
+        Occluder.MirroredVertices = State.MirroredVertices;
         Occluders.push_back(std::move(Occluder));
         return RTXPTErrorCode::Ok;
     }
@@ -1406,31 +1415,31 @@ struct RTXPTSceneFrameBuilder::Impl
         if (SkyTLAS.TLAS && Occluders == BuiltSkyOccluders)
             return RTXPTErrorCode::Ok;
 
-        std::vector<std::string> Names;
-        for (size_t i = 0; i < std::max<size_t>(Occluders.size(), 1u); ++i)
-            Names.push_back(std::to_string(i));
-
-        // Front faces wind counterclockwise in the right-handed space of the geometry, which is clockwise in the left-handed one
-        // that ray tracing tells them in: its default.
         std::vector<TLASBuildInstanceData> Instances;
+        std::vector<std::string>           InstanceNames;
         for (size_t i = 0; i < Occluders.size(); ++i)
         {
+            InstanceNames.push_back(std::to_string(i));
             TLASBuildInstanceData Instance;
-            Instance.InstanceName                = Names[i].c_str();
-            Instance.pBLAS                       = Occluders[i].BLAS;
-            Instance.Transform                   = ToInstanceMatrix(Occluders[i].Transform);
+            Instance.pBLAS     = Occluders[i].BLAS;
+            Instance.Transform = ToInstanceMatrix(Occluders[i].Transform);
+            // Front faces wind counterclockwise in the right-handed space of the geometry, which is clockwise in the
+            // left-handed one that ray tracing tells them in: its default. Those of mirrored vertices wind the other way.
+            Instance.Flags                       = Occluders[i].MirroredVertices ? RAYTRACING_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE : RAYTRACING_INSTANCE_NONE;
             Instance.ContributionToHitGroupIndex = kSkyHitGroupIndex;
             Instances.push_back(Instance);
         }
         if (Instances.empty())
         {
+            InstanceNames.push_back("placeholder");
             TLASBuildInstanceData Instance;
-            Instance.InstanceName                = Names.front().c_str();
             Instance.pBLAS                       = PlaceholderBLAS;
             Instance.Mask                        = 0;
             Instance.ContributionToHitGroupIndex = kSkyHitGroupIndex;
             Instances.push_back(Instance);
         }
+        for (size_t i = 0; i < Instances.size(); ++i)
+            Instances[i].InstanceName = InstanceNames[i].c_str();
 
         BuiltSkyOccluders.clear();
         if (!BuildTLAS(pContext, SkyTLAS, Instances, BindingsChanged))
@@ -1600,7 +1609,7 @@ struct RTXPTSceneFrameBuilder::Impl
             BLASKey                  Key;
             Key.GeometryId = Geometry.AssetId;
             Key.MeshIndex  = pState->MeshIndex;
-            Key.AnyHitMask.assign((PrimitiveCount + 63u) / 64u, 0u);
+            Key.AnyHitMask.assign(GetAnyHitMaskSize(PrimitiveCount), 0u);
             PrimitiveMaterials.resize(PrimitiveCount);
             for (Uint32 i = 0; i < PrimitiveCount; ++i)
             {
@@ -1650,7 +1659,7 @@ struct RTXPTSceneFrameBuilder::Impl
             }
             else
             {
-                const RTXPTErrorCode BLASCode = FindRigidBLAS(pContext, Key, Geometry, *pGeometry, PrepareIndex, pBLAS);
+                const RTXPTErrorCode BLASCode = AcquireRigidBLAS(pContext, Key, Geometry, *pGeometry, PrepareIndex, pBLAS);
                 if (BLASCode != RTXPTErrorCode::Ok)
                     return BLASCode;
             }

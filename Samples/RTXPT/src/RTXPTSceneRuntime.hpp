@@ -715,7 +715,7 @@ public:
     RTXPTSceneResult SetInstanceMaterial(RTXPTInstanceHandle Handle, Uint32 Slot, RTXPTMaterialHandle Material);
     RTXPTSceneResult SetInstanceEnabled(RTXPTInstanceHandle Handle, bool Enabled);
     // Makes the instance a sky occluder, or a surface again. What a view's camera sees of the scene, directly and through
-    // mirrors and glass, ends at the front faces of an enabled sky occluder, and the environment shows there. No other ray
+    // mirrors and smooth glass, ends at the front faces of an enabled sky occluder, and the environment shows there. No other ray
     // meets it, whatever its mask, and it lights nothing. On a device without inline ray tracing
     // (IsRTXPTSkyOccludersSupported) it hides nothing. It is a content change. An instance of a deformable geometry cannot
     // be one: InvalidArgument.

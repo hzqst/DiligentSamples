@@ -360,6 +360,13 @@ static void TestSkyOccluders()
     Require(Occluding->Instances[0]->SkyOccluder && !Created->Instances[0]->SkyOccluder, "only the new snapshot has the occluder");
     Require(Occluding->ContentRevision != Created->ContentRevision, "a new sky occluder changes the content");
 
+    RTXPTSceneHistory History;
+    History.Publish(Created);
+    Require(History.FindPreviousRigid(*Created->Instances[0]), "a surface has history");
+    Require(!History.FindPreviousRigid(*Occluding->Instances[0]), "a sky occluder has no surface history");
+    History.Publish(Occluding);
+    Require(!History.FindPreviousRigid(*Created->Instances[0]), "a surface has no history of the sky occluder it was");
+
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the same");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, true), "the same sky occluder");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Same), "commit the same");

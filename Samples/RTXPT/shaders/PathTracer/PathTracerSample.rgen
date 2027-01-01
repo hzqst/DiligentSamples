@@ -109,6 +109,7 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 
     const uint instanceMask = PathTracer::GetScatterInstanceMask(path);
 #if RTXPT_TRACE_SKY_OCCLUDERS
+    const float sceneTMax = ray.TMax;
     if (PathTracer::SeesSkyOccluders(path))
         ray.TMax = PathTracer::FindSkyOccluder(ray);
 #endif
@@ -127,6 +128,10 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 #if RTXPT_TRACE_EFFECTS
         if (seesEffects)
             effectRadiance += PathTracer::TraceEffects(ray, ray.TMax, effectThroughput);
+#endif
+#if RTXPT_TRACE_SKY_OCCLUDERS
+        if (ray.TMax < sceneTMax)
+            PathTracer::AbsorbToSkyOccluder(path, ray.TMax);
 #endif
         PathTracer::HandleMiss(path, ray.Origin, ray.Direction, kMaxRayTravel, workingContext);
         return;
