@@ -138,6 +138,10 @@ struct RTXPTSceneFrame
     IBuffer* pEntityLightBuffer = nullptr;
     Uint32   EntityLightCount   = 0;
     Uint8    EntityLightMask    = 0;
+    // The sky occluders of the snapshot (RTXPTSceneRuntime::SetInstanceSkyOccluder) on a device that supports them
+    // (IsRTXPTSkyOccludersSupported), null on another one. It is bound even without any, and binds no hit groups: only inline
+    // rays trace it.
+    ITopLevelAS* pSkyTLAS = nullptr;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;
@@ -156,6 +160,13 @@ struct RTXPTSceneFrame
 inline bool IsRTXPTEffectsSupported(IRenderDevice* Device)
 {
     return (Device->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING) != 0;
+}
+
+// Whether the sky occluders of a scene (RTXPTSceneRuntime::SetInstanceSkyOccluder) hide what is behind them on Device: as the
+// effects, the ray generation shader traces them inline.
+inline bool IsRTXPTSkyOccludersSupported(IRenderDevice* Device)
+{
+    return IsRTXPTEffectsSupported(Device);
 }
 
 // Prepares the GPU frames of the snapshots of one RTXPTSceneRuntime on one device. All GPU work of a builder must be

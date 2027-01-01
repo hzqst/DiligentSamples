@@ -340,6 +340,50 @@ static void TestUpdateRules()
     RequireResult(RTXPTSceneResult::InvalidState, Runtime.CommitUpdate(Snapshot), "commit outside an update");
 }
 
+// An instance becomes a sky occluder and a surface again, each a content change while it is enabled; a deformable one cannot.
+static void TestSkyOccluders()
+{
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
+
+    RTXPTInstanceHandle   Sky;
+    RTXPTSceneSnapshotPtr Created, Occluding, Same, Disabled, Restored;
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetInstanceSkyOccluder(Sky, true), "sky occluder outside an update");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin creation");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(RegisterTriangle(Runtime), Material), Sky), "create the sky");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Created), "commit creation");
+    Require(!Created->Instances[0]->SkyOccluder, "a new instance is a surface");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin occluding");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, true), "make it occlude");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Occluding), "commit occluding");
+    Require(Occluding->Instances[0]->SkyOccluder && !Created->Instances[0]->SkyOccluder, "only the new snapshot has the occluder");
+    Require(Occluding->ContentRevision != Created->ContentRevision, "a new sky occluder changes the content");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the same");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, true), "the same sky occluder");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Same), "commit the same");
+    Require(Same->Instances[0] == Occluding->Instances[0] && Same->ContentRevision == Occluding->ContentRevision, "an equal value changes nothing");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin disabling");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceEnabled(Sky, false), "disable the sky");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Disabled), "commit disabling");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin restoring");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, false), "make it a surface again");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Restored), "commit restoring");
+    Require(!Restored->Instances[0]->SkyOccluder && Restored->ContentRevision == Disabled->ContentRevision, "a disabled instance changes without a content change");
+
+    RTXPTInstanceHandle Skinned;
+    const float4x4      Pose = float4x4::Identity();
+    RTXPTInstanceDesc   Desc = MakeInstance(RegisterTriangle(Runtime, 1), Material);
+    Desc.pPose               = &Pose;
+    Desc.PoseMatrixCount     = 1;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin skinned");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Skinned), "create skinned");
+    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceSkyOccluder(Skinned, true), "a skinned sky occluder");
+    Runtime.CancelUpdate();
+}
+
 static void TestInstanceLifecycle()
 {
     RTXPTSceneRuntime         Runtime;
@@ -544,6 +588,7 @@ static void TestInstanceLifecycle()
     RTXPTSceneSnapshotPtr Seventh;
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin 8");
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceEnabled(D, false), "handle of a cancelled update");
+    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceSkyOccluder(D, true), "sky occluder of a cancelled update");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Geometry, Material, 4), E), "create E");
     Require(E.Slot == D.Slot && E.Generation != D.Generation, "E gets a generation the cancelled D never had");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceEnabled(C, false), "C survived the cancelled removal");
@@ -1308,6 +1353,7 @@ int main()
         TestTransformValidation();
         TestUpdateRules();
         TestInstanceLifecycle();
+        TestSkyOccluders();
         TestPosesMaterialsAndLights();
         TestPreparedRigidHistory();
         TestIndependentSurfaceLifetimes();

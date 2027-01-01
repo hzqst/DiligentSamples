@@ -9,6 +9,7 @@ void main(inout ActiveRayPayload Payload)
 {
     PathState path = PathPayload::unpack(Payload);
     PathTracer::WorkingContext workingContext = GetWorkingContext();
-    PathTracer::HandleMiss(path, WorldRayOrigin(), WorldRayDirection(), RayTCurrent(), workingContext);
+    // Not RayTCurrent(): a ray that ends at a sky occluder sees the environment, which is infinitely far.
+    PathTracer::HandleMiss(path, WorldRayOrigin(), WorldRayDirection(), kMaxRayTravel, workingContext);
     Payload = PathPayload::pack(path);
 }

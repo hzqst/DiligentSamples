@@ -250,6 +250,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
     const bool UseHitObject     = CreateInfo.EnableHitObject && SupportsHitObject;
     const bool UseThreadReorder = UseHitObject && CreateInfo.EnableThreadReorder;
     const bool UseEffects       = CreateInfo.EnableEffects && IsRTXPTEffectsSupported(pDevice);
+    const bool UseSkyOccluders  = CreateInfo.EnableSkyOccluders && IsRTXPTSkyOccludersSupported(pDevice);
     LOG_INFO_MESSAGE("RTXPT scatter rays: ", UseHitObject ? (UseThreadReorder ? "HitObject + reorder" : "HitObject") : "TraceRay");
 
     m_IndexValueType      = CreateInfo.IndexValueType;
@@ -331,6 +332,7 @@ bool RTXPTRayTracingPass::Initialize(IRenderDevice* pDevice, IDeviceContext* pCo
         Macros.Add("RTXPT_USE_APPROXIMATE_MIS", CreateInfo.NEEMISType == 2 || (CreateInfo.NEEMISType == 1 && Variant != RTXPTPathTraceVariant::Reference) ? 1 : 0);
         Macros.Add("RTXPT_USE_INLINE_VISIBILITY", UseInlineVisibility ? 1 : 0);
         Macros.Add("RTXPT_ENABLE_EFFECTS", UseEffects ? 1 : 0);
+        Macros.Add("RTXPT_ENABLE_SKY_OCCLUDERS", UseSkyOccluders ? 1 : 0);
         Macros.Add("RTXPT_INDEX_BUFFER_UINT16", CreateInfo.IndexValueType == VT_UINT16 ? 1 : 0);
         Macros.Add("MATERIAL_TEXTURE_COUNT", static_cast<int>(CreateInfo.MaterialTextureCount));
         Macros.Add("MATERIAL_SAMPLER_COUNT", static_cast<int>(m_Stats.MaterialSamplerCount));
@@ -569,7 +571,8 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pEnvironmentImportanceSampler == m_Bound.pEnvironmentImportanceSampler &&
         Bindings.pEffectTLAS == m_Bound.pEffectTLAS &&
         Bindings.pEffectBuffer == m_Bound.pEffectBuffer &&
-        Bindings.pEntityLightBuffer == m_Bound.pEntityLightBuffer;
+        Bindings.pEntityLightBuffer == m_Bound.pEntityLightBuffer &&
+        Bindings.pSkyTLAS == m_Bound.pSkyTLAS;
 
     if (!ObjectsEqual && !CreateBindings(Bindings))
     {
@@ -664,6 +667,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"t_EffectBVH", Bindings.pEffectTLAS, false},
         {"t_EffectData", BufferSRV(Bindings.pEffectBuffer), false},
         {"t_EntityLightData", BufferSRV(Bindings.pEntityLightBuffer), false},
+        {"t_SkyBVH", Bindings.pSkyTLAS, false},
     };
 
     bool EnvironmentReflected = false;

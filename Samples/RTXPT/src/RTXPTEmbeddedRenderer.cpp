@@ -506,6 +506,7 @@ struct RTXPTEmbeddedView::Impl
         RaysCI.NEECandidateSamples          = kNEECandidateSamples;
         RaysCI.NEEFullSamples               = kNEEFullSamples;
         RaysCI.EnableEffects                = IsRTXPTEffectsSupported(Device);
+        RaysCI.EnableSkyOccluders           = IsRTXPTSkyOccludersSupported(Device);
         return Rays.Initialize(Device, Context, RaysCI);
     }
 
@@ -577,6 +578,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pEffectTLAS                   = Frame.pEffectTLAS;
         Bindings.pEffectBuffer                 = Frame.pEffectBuffer;
         Bindings.pEntityLightBuffer            = Frame.pEntityLightBuffer;
+        Bindings.pSkyTLAS                      = Frame.pSkyTLAS;
         return Rays.Bind(Context, Bindings);
     }
 
