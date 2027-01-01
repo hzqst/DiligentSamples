@@ -19,9 +19,6 @@ set(RTXPT_AGILITY_DLLS
     "${rtxpt_agility_SOURCE_DIR}/build/native/bin/x64/D3D12StateObjectCompiler.dll"
     "${rtxpt_agility_SOURCE_DIR}/build/native/bin/x64/d3d12SDKLayers.dll"
 )
-if(DILIGENT_DSR_SUPPORTED)
-    list(APPEND RTXPT_AGILITY_DLLS "${DIRECTSR_BIN_DIR}/DirectSR.dll")
-endif()
 set(RTXPT_DXC_DLLS "${rtxpt_dxc_SOURCE_DIR}/bin/x64/dxcompiler.dll" "${rtxpt_dxc_SOURCE_DIR}/bin/x64/dxil.dll")
 add_custom_command(TARGET RTXPT POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:RTXPT>/D3D12"

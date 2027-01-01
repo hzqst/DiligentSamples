@@ -143,7 +143,6 @@ enum class RTXPTErrorCode : Uint32
     SuperResolutionInputsFailed,
     SuperResolutionExecuteFailed,
     SuperResolutionFactoryUnavailable,
-    DirectSRUnavailable,
     FSRUnavailable,
     SuperResolutionCoverageUnavailable,
     CoverageAlphaFailed,

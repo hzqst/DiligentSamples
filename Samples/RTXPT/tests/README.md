@@ -1748,19 +1748,19 @@ sequence. An unsuccessful producer/display frame invalidates its pending executi
 and requires reset without advancing that sequence. `RTXPTSuperResolutionInputs`
 remains the path-tracing camera and guide adapter.
 
-`RTXPTEmbeddedViewCreateInfo::SuperResolutionProvider` selects DLSS, DirectSR,
-FSR, or Auto (DLSS, then temporal FSR, then DirectSR, then spatial FSR, testing the
-requested query). FSR prefers its temporal variant (FSR 4 or 3.1, as the AMD FSR SDK
-selects for the device) and uses spatial FSR 1 when the temporal one is unavailable or
-cannot keep the coverage. The setting's default remains DLSS for existing embedded
+`RTXPTEmbeddedViewCreateInfo::SuperResolutionProvider` selects DLSS, FSR,
+or Auto (DLSS, then temporal FSR, then spatial FSR, testing the requested query).
+FSR prefers its temporal variant (FSR 4 or 3.1, as the AMD FSR SDK selects for the
+device) and uses spatial FSR 1 when the temporal one is unavailable, fails its query or
+cannot keep the coverage. `RTXPTViewUpscalerCreateInfo::KeepCoverage` skips every
+temporal variant, so that only spatial FSR is left and Native fails. The setting's default remains DLSS for existing embedded
 callers; the shared upscaler itself
 defaults to Auto. Explicit providers never substitute another provider, and neither
-Auto nor explicit choices substitute another quality. DirectSR selects its first
-enumerated temporal variant. Selection uses Core's public provider identity, so a
-DirectSR variant wrapping DLSS remains DirectSR. Creation/execute failures do not
-trigger another provider selection.
+Auto nor explicit choices substitute another quality. Selection uses Core's public
+provider identity; the DirectSR variants of a Core built with `DILIGENT_NO_DSR=OFF` are
+never selected. Creation/execute failures do not trigger another provider selection.
 
-The Sample accepts `--sr_provider auto|dlss|directsr|fsr` with `--embedded_mode
+The Sample accepts `--sr_provider auto|dlss|fsr` with `--embedded_mode
 dlss_sr`; the historical view-mode name is retained. Spatial FSR uses an RTV,
 zero jitter, and no temporal SR input pass, depth, motion or masks. Its output is
 linear HDR before shared display processing; FSR 1 provides upscaling without
@@ -1769,11 +1769,9 @@ receive the ignore-history mask only if their capability flags allow it.
 
 The validation also tests Auto preference, Auto with only spatial FSR available, explicit
 provider isolation, unsupported Native queries and spatial execution. Temporal FSR
-executes in Quality and Native when present. DirectSR
-executes when present and otherwise checks its specific unavailable error. Every
-run writes `sr-validation.log` with the variants exercised, render/display sizes,
-failures and whether DirectSR took the positive or unavailable path. A zero exit
-with an unavailable DirectSR does not validate its execution on another runtime.
+executes in Quality and Native when present. Every
+run writes `sr-validation.log` with the variants exercised, render/display sizes
+and failures.
 
 Both exited 0 on RTX 5060 / Windows, Debug, 2026-11-02; the Vulkan run of
 `--sr_validation` passed as well but reported `VUID-vkCmdDraw-None-09600` for NGX's
