@@ -235,6 +235,10 @@ constexpr Uint32 kMaterialFlag_SurfaceOverTransmission = 0x200000u;
 // The opacity and blend of an instance leave the material as it is (RTXPTSceneInstanceState::IsBlended): one that hides
 // its surfaces keeps hiding them in a solid color. For the host alone.
 constexpr Uint32 kMaterialFlag_IgnoreInstanceBlend = 0x400000u;
+// The surface shows on its back faces as well (glTF's doubleSided) where it is layered (RTXPTSceneInstanceState::IsLayered),
+// which shows the others on their front faces alone. No effect with kMaterialFlag_HasTransmission, whose back faces the light
+// passes, and not together with kMaterialFlag_CullBackFaces.
+constexpr Uint32 kMaterialFlag_DoubleSided = 0x800000u;
 // The flags besides coverage that decide which surfaces a ray hits. Any-hit filtering applies them.
 constexpr Uint32 kMaterialVisibilityFlags = kMaterialFlag_CullBackFaces | kMaterialFlag_ExcludeFromNEE | kMaterialFlag_DoubleSidedOcclusion;
 

@@ -31,12 +31,14 @@ namespace PathTracer
             return background / GetGain();
         }
 
-        // A surface of alpha, that of its material, shows on the front faces alone: light leaving closed glass passes its
-        // back faces as they are. Only the camera's rays and those that follow them through delta lobes see an additive one.
-        static LayeredSurface make(SubInstanceData subInstance, float alpha, bool frontFacing, PathState path)
+        // A surface of material, whose alpha is alpha, shows on its back faces where they are double sided
+        // (ShowsLayerOnFrontFacesAlone). Only the camera's rays and those that follow them through delta lobes see an
+        // additive one.
+        static LayeredSurface make(SubInstanceData subInstance, MaterialPTData material, float alpha, bool frontFacing, PathState path)
         {
-            const bool additive = IsAdditiveSubInstance(subInstance);
-            const bool shows    = frontFacing && (!additive || path.isDeltaOnlyPath());
+            const bool additive  = IsAdditiveSubInstance(subInstance);
+            const bool showsFace = frontFacing || !ShowsLayerOnFrontFacesAlone(material);
+            const bool shows     = showsFace && (!additive || path.isDeltaOnlyPath());
 
             LayeredSurface ret;
             ret.surface    = shows ? subInstance.opacity * alpha : 0.0;
@@ -257,7 +259,7 @@ namespace PathTracer
         if (layered)
         {
             const float          alpha  = BlendsMaterialAlpha(subInstance, material) ? saturate(baseColorWithAlpha.a) : 1.0;
-            const LayeredSurface layers = LayeredSurface::make(subInstance, alpha, frontFacing, path);
+            const LayeredSurface layers = LayeredSurface::make(subInstance, material, alpha, frontFacing, path);
             surfaceEmission *= layers.surface;
             layerGain                 = layers.GetGain();
             metallic                  = 0.0;
