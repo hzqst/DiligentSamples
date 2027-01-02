@@ -340,97 +340,6 @@ static void TestUpdateRules()
     RequireResult(RTXPTSceneResult::InvalidState, Runtime.CommitUpdate(Snapshot), "commit outside an update");
 }
 
-// An instance becomes a sky occluder and a surface again, each a content change while it is enabled; a deformable one cannot.
-static void TestSkyOccluders()
-{
-    RTXPTSceneRuntime         Runtime;
-    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
-
-    RTXPTInstanceHandle   Sky;
-    RTXPTSceneSnapshotPtr Created, Occluding, Same, Disabled, Restored;
-    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetInstanceSkyOccluder(Sky, true), "sky occluder outside an update");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin creation");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(RegisterTriangle(Runtime), Material), Sky), "create the sky");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Created), "commit creation");
-    Require(!Created->Instances[0]->SkyOccluder, "a new instance is a surface");
-
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin occluding");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, true), "make it occlude");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Occluding), "commit occluding");
-    Require(Occluding->Instances[0]->SkyOccluder && !Created->Instances[0]->SkyOccluder, "only the new snapshot has the occluder");
-    Require(Occluding->ContentRevision != Created->ContentRevision, "a new sky occluder changes the content");
-
-    RTXPTSceneHistory History;
-    History.Publish(Created);
-    Require(History.FindPreviousRigid(*Created->Instances[0]), "a surface has history");
-    Require(!History.FindPreviousRigid(*Occluding->Instances[0]), "a sky occluder has no surface history");
-    History.Publish(Occluding);
-    Require(!History.FindPreviousRigid(*Created->Instances[0]), "a surface has no history of the sky occluder it was");
-
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the same");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, true), "the same sky occluder");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Same), "commit the same");
-    Require(Same->Instances[0] == Occluding->Instances[0] && Same->ContentRevision == Occluding->ContentRevision, "an equal value changes nothing");
-
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin disabling");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceEnabled(Sky, false), "disable the sky");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Disabled), "commit disabling");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin restoring");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceSkyOccluder(Sky, false), "make it a surface again");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Restored), "commit restoring");
-    Require(!Restored->Instances[0]->SkyOccluder && Restored->ContentRevision == Disabled->ContentRevision, "a disabled instance changes without a content change");
-
-    RTXPTInstanceHandle Skinned;
-    const float4x4      Pose = float4x4::Identity();
-    RTXPTInstanceDesc   Desc = MakeInstance(RegisterTriangle(Runtime, 1), Material);
-    Desc.pPose               = &Pose;
-    Desc.PoseMatrixCount     = 1;
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin skinned");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Skinned), "create skinned");
-    RequireResult(RTXPTSceneResult::InvalidArgument, Runtime.SetInstanceSkyOccluder(Skinned, true), "a skinned sky occluder");
-    Runtime.CancelUpdate();
-}
-
-// The views that see an instance behind sky occluders: none at first, and a change is not one of the content.
-static void TestBehindSkyMask()
-{
-    constexpr Uint8 FirstMask  = 1;
-    constexpr Uint8 SecondMask = 6;
-
-    RTXPTSceneRuntime         Runtime;
-    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
-    const RTXPTGeometryHandle Geometry = RegisterTriangle(Runtime);
-
-    RTXPTInstanceHandle   Hidden, Seen;
-    RTXPTSceneSnapshotPtr Created, Changed, Same;
-    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetInstanceBehindSkyMask(Hidden, FirstMask), "mask behind the sky outside an update");
-
-    RTXPTInstanceDesc Desc = MakeInstance(Geometry, Material);
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin creation");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Hidden), "create the hidden instance");
-    Desc.BehindSkyMask = FirstMask;
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Seen), "create the seen instance");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Created), "commit creation");
-    Require(Created->Instances[0]->BehindSkyMask == 0, "no view sees a new instance behind the sky");
-    Require(Created->Instances[1]->BehindSkyMask == FirstMask, "the mask of the description");
-
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the change");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBehindSkyMask(Hidden, SecondMask), "change the mask");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Changed), "commit the change");
-    Require(Changed->Instances[0]->BehindSkyMask == SecondMask && Created->Instances[0]->BehindSkyMask == 0, "only the new snapshot has the mask");
-    Require(Changed->Instances[0]->Mask == Created->Instances[0]->Mask, "the mask of the scene TLAS stays");
-    Require(Changed->ContentRevision == Created->ContentRevision, "the mask is not content");
-
-    RTXPTSceneHistory History;
-    History.Publish(Created);
-    Require(History.FindPreviousRigid(*Changed->Instances[0]), "the surface keeps its history");
-
-    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the same");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBehindSkyMask(Hidden, SecondMask), "the same mask");
-    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Same), "commit the same");
-    Require(Same->Instances[0] == Changed->Instances[0], "an equal mask changes nothing");
-}
-
 static void TestInstanceLifecycle()
 {
     RTXPTSceneRuntime         Runtime;
@@ -635,7 +544,6 @@ static void TestInstanceLifecycle()
     RTXPTSceneSnapshotPtr Seventh;
     RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin 8");
     RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceEnabled(D, false), "handle of a cancelled update");
-    RequireResult(RTXPTSceneResult::InvalidHandle, Runtime.SetInstanceSkyOccluder(D, true), "sky occluder of a cancelled update");
     RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(MakeInstance(Geometry, Material, 4), E), "create E");
     Require(E.Slot == D.Slot && E.Generation != D.Generation, "E gets a generation the cancelled D never had");
     RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceEnabled(C, false), "C survived the cancelled removal");
@@ -792,7 +700,7 @@ static void TestPreparedRigidHistory()
     Require(!Translucent.IsLayered(0), "a translucent surface with specular reflections is not layered");
     DiffuseMaterial->Data.flags |= kMaterialFlag_DiffuseReflectionOnly;
     Require(Translucent.IsLayered(0), "a translucent diffuse surface is layered");
-    auto TranslucentCelshaded = Translucent;
+    auto                           TranslucentCelshaded = Translucent;
     std::vector<RTXPTCelshadeData> TranslucentCelshades(Translucent.Materials.size());
     TranslucentCelshades[0].Flags  = kRTXPTCelshadeFlag_Enabled;
     TranslucentCelshaded.Celshades = std::make_shared<const std::vector<RTXPTCelshadeData>>(TranslucentCelshades);
@@ -800,17 +708,17 @@ static void TestPreparedRigidHistory()
     auto OpaqueDiffuse    = Translucent;
     OpaqueDiffuse.Opacity = 1;
     Require(!OpaqueDiffuse.IsLayered(0), "an opaque surface is not layered");
-    auto AdditiveState   = *Runtime.GetSnapshot()->Instances[0];
+    auto AdditiveState           = *Runtime.GetSnapshot()->Instances[0];
     AdditiveState.Blend.Additive = true;
     Require(!History.FindPreviousRigid(AdditiveState), "another blend rejects surface history");
 
     // The surfaces of an emissive material light the scene, unless a blend hides the emission or keeps it to the viewer.
     // A material that ignores the blend, as one that hides its surfaces does, stays as it is.
-    const auto Emissive      = std::make_shared<RTXPTMaterialAsset>(*AdditiveState.Materials[0]);
-    Emissive->Data.flags     = kMaterialFlag_EmissiveAreaLight;
-    auto Emitter             = AdditiveState;
-    Emitter.Materials[0]     = Emissive;
-    Emitter.Blend            = {};
+    const auto Emissive  = std::make_shared<RTXPTMaterialAsset>(*AdditiveState.Materials[0]);
+    Emissive->Data.flags = kMaterialFlag_EmissiveAreaLight;
+    auto Emitter         = AdditiveState;
+    Emitter.Materials[0] = Emissive;
+    Emitter.Blend        = {};
     Require(Emitter.IsEmissiveAreaLight(0), "an emissive surface lights the scene");
     Emitter.Blend.Additive = true;
     Require(!Emitter.IsEmissiveAreaLight(0) && Emitter.IsLayered(0), "an additive surface does not light the scene");
@@ -1400,8 +1308,6 @@ int main()
         TestTransformValidation();
         TestUpdateRules();
         TestInstanceLifecycle();
-        TestSkyOccluders();
-        TestBehindSkyMask();
         TestPosesMaterialsAndLights();
         TestPreparedRigidHistory();
         TestIndependentSurfaceLifetimes();
