@@ -33,7 +33,9 @@ using Uint64 = uint64_t;
 constexpr int BIND_RAY_TRACING=1, BUFFER_MODE_UNDEFINED=0, USAGE_IMMUTABLE=1;
 constexpr int VT_FLOAT32=1, RAYTRACING_GEOMETRY_FLAG_OPAQUE=1;
 constexpr int RESOURCE_STATE_TRANSITION_MODE_TRANSITION=1, RAYTRACING_BUILD_AS_PREFER_FAST_TRACE=1;
-constexpr int HIT_GROUP_BINDING_MODE_PER_GEOMETRY=1, TLAS_INSTANCE_DATA_SIZE=64;
+constexpr int TLAS_INSTANCE_DATA_SIZE=64;
+enum HIT_GROUP_BINDING_MODE { HIT_GROUP_BINDING_MODE_PER_GEOMETRY, HIT_GROUP_BINDING_MODE_USER_DEFINED, HIT_GROUP_BINDING_MODE_LAST=HIT_GROUP_BINDING_MODE_USER_DEFINED };
+constexpr Uint32 INVALID_INDEX=~0u;
 constexpr int kRTXPTImmediateContextMask=1, kMinTLASInstances=16, kHitGroupStride=1;
 constexpr Uint32 kGeometryVertexStride=32;
 struct float3 { float x,y,z; };
@@ -61,7 +63,13 @@ struct BLASTriangleDesc { const char* GeometryName; Uint32 MaxVertexCount,Vertex
 struct BottomLevelASDesc { int ImmediateContextMask; const char* Name; BLASTriangleDesc* pTriangles; Uint32 TriangleCount; };
 struct IBottomLevelAS { bool built=false; ScratchSizes GetScratchBufferSizes() { return {}; } };
 struct TopLevelASDesc { int ImmediateContextMask; const char* Name; Uint32 MaxInstanceCount; int Flags; };
-struct ITopLevelAS { TopLevelASDesc desc; const auto& GetDesc() { return desc; } ScratchSizes GetScratchBufferSizes() { return {}; } };
+struct TLASBuildInfo { Uint32 InstanceCount=0; HIT_GROUP_BINDING_MODE BindingMode=HIT_GROUP_BINDING_MODE_PER_GEOMETRY; Uint32 FirstContributionToHitGroupIndex=0; };
+struct ITopLevelAS {
+    TopLevelASDesc desc; TLASBuildInfo info;
+    const auto& GetDesc() { return desc; }
+    const auto& GetBuildInfo() { return info; }
+    ScratchSizes GetScratchBufferSizes() { return {}; }
+};
 struct BLASBuildTriangleData { const char* GeometryName; IBuffer* pVertexBuffer; Uint32 VertexStride,VertexCount,VertexValueType,VertexComponentCount,PrimitiveCount; int Flags; };
 struct BuildBLASAttribs {
     IBottomLevelAS* pBLAS; int BLASTransitionMode, GeometryTransitionMode;
@@ -72,7 +80,7 @@ struct TLASBuildInstanceData { IBottomLevelAS* pBLAS=nullptr; };
 struct BuildTLASAttribs {
     ITopLevelAS* pTLAS; int TLASTransitionMode, BLASTransitionMode;
     const TLASBuildInstanceData* pInstances; Uint32 InstanceCount; IBuffer* pInstanceBuffer;
-    int InstanceBufferTransitionMode, HitGroupStride, BindingMode;
+    int InstanceBufferTransitionMode; Uint32 BaseContributionToHitGroupIndex=0, HitGroupStride; HIT_GROUP_BINDING_MODE BindingMode;
     IBuffer* pScratchBuffer; int ScratchBufferTransitionMode; bool Update;
 };
 struct MockDevice {
@@ -84,13 +92,24 @@ struct MockDevice {
 };
 struct IDeviceContext {
     int blasBuilds=0, tlasBuilds=0;
+    bool failTLASBuild=false;
     Uint64 lastCopyOffset=0;
     void CopyBuffer(IBuffer* src, Uint64 start, int, IBuffer* dst, Uint64 offset, Uint64 bytes, int) {
         assert(src && dst && start==0 && bytes==3*kGeometryVertexStride);
         lastCopyOffset=offset;
     }
     void BuildBLAS(const BuildBLASAttribs& a) { assert(a.pBLAS && a.pScratchBuffer); a.pBLAS->built=true; ++blasBuilds; }
-    void BuildTLAS(const BuildTLASAttribs& a) { assert(a.pTLAS && a.pInstanceBuffer && a.pScratchBuffer); ++tlasBuilds; }
+    void BuildTLAS(const BuildTLASAttribs& a) {
+        assert(a.pTLAS && a.pInstanceBuffer && a.pScratchBuffer);
+        // As TopLevelASBase::SetInstanceData leaves the build info when it fails: with the previous instance count.
+        if (failTLASBuild) {
+            a.pTLAS->info.BindingMode=HIT_GROUP_BINDING_MODE_LAST;
+            a.pTLAS->info.FirstContributionToHitGroupIndex=INVALID_INDEX;
+            return;
+        }
+        a.pTLAS->info={a.InstanceCount,a.BindingMode,a.BaseContributionToHitGroupIndex};
+        ++tlasBuilds;
+    }
 };
 Uint32 NextCapacity(Uint32 old, Uint32 count, Uint32 minimum) { return std::max({old*2,count,minimum}); }
 enum class RTXPTErrorCode { Ok, SkinningPassFailed, JointPaletteFailed, SkinningBindingsFailed, SkinningDispatchFailed, BLASBuildFailed };
@@ -121,9 +140,8 @@ struct MockSkinning {
 };
 struct Fixture {
     MockDevice* Device;
-    RefCntAutoPtr<IBuffer> BLASScratch, PlaceholderVertices, TLASInstanceBuffer, TLASScratch;
+    RefCntAutoPtr<IBuffer> BLASScratch, PlaceholderVertices;
     RefCntAutoPtr<IBottomLevelAS> PlaceholderBLAS;
-    RefCntAutoPtr<ITopLevelAS> TLAS;
     struct { int TLASCreateCount=0,TLASBuildCount=0,SkinningDispatchCount=0,ExternalVertexCopyCount=0; } Stats;
     MockSkinning Skinning;
     BufferHolder JointMatrices,Vertices,SkinData,SkinnedVertices;
@@ -144,17 +162,31 @@ MAIN = r'''
 };
 int main() {
     for (int fail=1; fail<=3; ++fail) {
-        MockDevice device; device.fail=fail; IDeviceContext context; Fixture f{&device}; bool changed=false;
+        MockDevice device; device.fail=fail; IDeviceContext context; Fixture f{&device}; Fixture::TLASStorage storage; bool changed=false;
         std::vector<TLASBuildInstanceData> instances(1);
-        assert(!f.BuildTLAS(&context,instances,changed));
-        assert(!f.TLAS && !changed && context.tlasBuilds==0);
+        assert(!f.BuildTLAS(&context,storage,instances,changed));
+        assert(!storage.TLAS && !changed && context.tlasBuilds==0);
         device.fail=0;
-        assert(f.BuildTLAS(&context,instances,changed));
+        assert(f.BuildTLAS(&context,storage,instances,changed));
         assert(changed && context.tlasBuilds==1);
-        auto old=f.TLAS.RawPtr(); instances.resize(100); device.fail=device.calls+2;
-        assert(!f.BuildTLAS(&context,instances,changed));
-        assert(f.TLAS.RawPtr()==old);
-        device.fail=0; assert(f.BuildTLAS(&context,instances,changed));
+        auto old=storage.TLAS.RawPtr(); instances.resize(100); device.fail=device.calls+2;
+        assert(!f.BuildTLAS(&context,storage,instances,changed));
+        assert(storage.TLAS.RawPtr()==old);
+        device.fail=0; assert(f.BuildTLAS(&context,storage,instances,changed));
+    }
+    // A build the backend abandons is a failure in every binding mode, for a new TLAS and for one with content.
+    for (const auto mode : {HIT_GROUP_BINDING_MODE_PER_GEOMETRY,HIT_GROUP_BINDING_MODE_USER_DEFINED}) {
+        MockDevice device; IDeviceContext context; Fixture f{&device}; Fixture::TLASStorage storage; storage.BindingMode=mode;
+        std::vector<TLASBuildInstanceData> instances(1);
+        for (int builds=0; builds<2; ++builds) {
+            bool changed=false;
+            context.failTLASBuild=true;
+            assert(!f.BuildTLAS(&context,storage,instances,changed));
+            assert(!storage.TLAS && !storage.InstanceBuffer && !storage.Scratch && context.tlasBuilds==builds);
+            context.failTLASBuild=false; changed=false;
+            assert(f.BuildTLAS(&context,storage,instances,changed));
+            assert(storage.TLAS && changed && context.tlasBuilds==builds+1);
+        }
     }
     for (int fail=1; fail<=3; ++fail) {
         MockDevice device; device.fail=fail; IDeviceContext context; Fixture f{&device};
@@ -229,7 +261,7 @@ int main() {
 def main():
     source = (Path(__file__).resolve().parent.parent / "src/RTXPTSceneFrame.cpp").read_text(encoding="utf-8")
     signatures = ["bool BuildBLAS(", "bool BuildPlaceholderBLAS(", "bool BuildTLAS(", "RTXPTErrorCode PrepareSkinnedInstances("]
-    program = MOCKS + "\n".join(method(source, signature) for signature in signatures) + MAIN
+    program = MOCKS + method(source, "struct TLASStorage") + ";\n" + "\n".join(method(source, signature) for signature in signatures) + MAIN
     with tempfile.TemporaryDirectory(prefix="rtxpt-retry-") as directory:
         path = Path(directory)
         (path / "test.cpp").write_text(program, encoding="utf-8")

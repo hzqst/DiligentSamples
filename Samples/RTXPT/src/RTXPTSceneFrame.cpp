@@ -1169,7 +1169,8 @@ struct RTXPTSceneFrameBuilder::Impl
         return true;
     }
 
-    // Builds the TLAS of Storage from Instances, creating a larger one when they do not fit.
+    // Builds the TLAS of Storage from Instances, creating a larger one when they do not fit. Storage is empty after a build
+    // that failed, so that no TLAS without content, or with that of an earlier frame, is taken for a built one.
     bool BuildTLAS(IDeviceContext* pContext, TLASStorage& Storage, const std::vector<TLASBuildInstanceData>& Instances, bool& BindingsChanged)
     {
         const Uint32 Count = static_cast<Uint32>(Instances.size());
@@ -1214,6 +1215,14 @@ struct RTXPTSceneFrameBuilder::Impl
         Attribs.ScratchBufferTransitionMode  = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
         Attribs.Update                       = false;
         pContext->BuildTLAS(Attribs);
+        // The build does not report a failure: it ends early when the TLAS cannot take the instances, which invalidates its
+        // hit group range. The instance count is kept then, and the binding mode it gets is a valid one.
+        if (Storage.TLAS->GetBuildInfo().FirstContributionToHitGroupIndex != Attribs.BaseContributionToHitGroupIndex)
+        {
+            LOG_ERROR_MESSAGE("The build of the ", Storage.Name, " failed");
+            Storage.Release();
+            return false;
+        }
         return true;
     }
 
