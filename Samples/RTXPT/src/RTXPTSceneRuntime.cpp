@@ -784,6 +784,7 @@ RTXPTSceneResult RTXPTSceneRuntime::CreateInstance(const RTXPTInstanceDesc& Desc
             pState->Pose = std::make_shared<const std::vector<float4x4>>(Desc.pPose, Desc.pPose + Desc.PoseMatrixCount);
         pState->Enabled          = Desc.Enabled;
         pState->Mask             = Desc.Mask;
+        pState->BehindSkyMask    = Desc.BehindSkyMask;
         pState->UserKey          = Desc.UserKey;
         pState->Continuity       = Desc.Continuity;
         pState->ViewModel        = Desc.ViewModel;
@@ -997,6 +998,25 @@ RTXPTSceneResult RTXPTSceneRuntime::SetInstanceMask(RTXPTInstanceHandle Handle, 
     return Impl::Guard([&]() {
         auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
         pState->Mask                     = Mask;
+        I.Pending.Instances[Handle.Slot] = std::move(pState);
+        return RTXPTSceneResult::Ok;
+    });
+}
+
+RTXPTSceneResult RTXPTSceneRuntime::SetInstanceBehindSkyMask(RTXPTInstanceHandle Handle, Uint8 BehindSkyMask)
+{
+    Impl& I = *m_Impl;
+    if (!I.bUpdating)
+        return RTXPTSceneResult::InvalidState;
+    const std::shared_ptr<const RTXPTSceneInstanceState> pCurrent = I.FindInstance(Handle);
+    if (!pCurrent)
+        return RTXPTSceneResult::InvalidHandle;
+    if (pCurrent->BehindSkyMask == BehindSkyMask)
+        return RTXPTSceneResult::Ok;
+
+    return Impl::Guard([&]() {
+        auto pState                      = std::make_shared<RTXPTSceneInstanceState>(*pCurrent);
+        pState->BehindSkyMask            = BehindSkyMask;
         I.Pending.Instances[Handle.Slot] = std::move(pState);
         return RTXPTSceneResult::Ok;
     });

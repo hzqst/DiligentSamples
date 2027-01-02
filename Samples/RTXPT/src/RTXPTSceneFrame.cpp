@@ -53,6 +53,7 @@ constexpr Uint32 kMinEntityLights         = 16;
 constexpr Uint32 kMinCelshadeRecords      = 16;
 constexpr Uint32 kEffectHitGroupIndex     = 0;   // The effect TLAS binds no hit groups: only inline rays trace it.
 constexpr Uint32 kSkyHitGroupIndex        = 0;   // Nor does the TLAS of the sky occluders.
+constexpr Uint32 kBehindSkyHitGroupIndex  = 0;   // The first hit groups of the scene TLAS, which are those of every geometry.
 constexpr Uint64 kBLASRetainPrepares      = 120; // Unused BLASes survive this many prepares, so toggled instances reuse them.
 constexpr Uint32 kTextureTableSizes[]     = {256, 1024, 4096};
 constexpr Uint32 kMinSamplerTableSize     = 8;
@@ -441,6 +442,10 @@ struct RTXPTSceneFrameBuilder::Impl
     bool                     SkyOccludersSupported = false;
     TLASStorage              SkyTLAS;
     std::vector<SkyOccluder> BuiltSkyOccluders;
+
+    // The TLAS of the instances behind them (RTXPTSceneFrame::pBehindSkyTLAS) and the union of the masks it was built with.
+    TLASStorage BehindSkyTLAS;
+    Uint8       BuiltBehindSkyMask = 0;
 
     // The effects of the prepared snapshots (RTXPTSceneFrame::pEffectTLAS), on devices with inline ray tracing: the
     // unit quad every effect instance shares, the TLAS and records of the effects last built, their mask and the
@@ -1451,6 +1456,51 @@ struct RTXPTSceneFrameBuilder::Impl
         return RTXPTErrorCode::Ok;
     }
 
+    // An instance that views see behind sky occluders: its index among the instances of the scene TLAS, and its mask there.
+    struct BehindSkyInstance
+    {
+        size_t TLASIndex = 0;
+        Uint8  Mask      = 0;
+    };
+
+    // Builds the TLAS of BehindSky from SceneInstances, those of the scene TLAS with their final BLASes and names. Without any
+    // it holds one instance that no ray sees, as it stays bound, and is not built again.
+    RTXPTErrorCode PrepareBehindSkyInstances(IDeviceContext* pContext, const std::vector<BehindSkyInstance>& BehindSky, const std::vector<TLASBuildInstanceData>& SceneInstances, bool& BindingsChanged)
+    {
+        if (BehindSkyTLAS.TLAS && BehindSky.empty() && BuiltBehindSkyMask == 0)
+            return RTXPTErrorCode::Ok;
+
+        std::vector<TLASBuildInstanceData> Instances;
+        Instances.reserve(std::max<size_t>(BehindSky.size(), 1u));
+        Uint8 Mask = 0;
+        for (const BehindSkyInstance& Behind : BehindSky)
+        {
+            TLASBuildInstanceData Instance       = SceneInstances[Behind.TLASIndex];
+            Instance.Mask                        = Behind.Mask;
+            Instance.ContributionToHitGroupIndex = kBehindSkyHitGroupIndex;
+            Instances.push_back(Instance);
+            Mask |= Behind.Mask;
+        }
+        if (Instances.empty())
+        {
+            TLASBuildInstanceData Instance;
+            Instance.InstanceName                = "placeholder";
+            Instance.pBLAS                       = PlaceholderBLAS;
+            Instance.Mask                        = 0;
+            Instance.ContributionToHitGroupIndex = kBehindSkyHitGroupIndex;
+            Instances.push_back(Instance);
+        }
+
+        if (!BuildTLAS(pContext, BehindSkyTLAS, Instances, BindingsChanged))
+        {
+            BehindSkyTLAS.Release();
+            BuiltBehindSkyMask = 0;
+            return RTXPTErrorCode::SceneTablesFailed;
+        }
+        BuiltBehindSkyMask = Mask;
+        return RTXPTErrorCode::Ok;
+    }
+
     // The index in Records of *pCelshade, added unless the last record equals it, as those of the primitives of an instance
     // often do; kRTXPTNoCelshadeIndex for a null pCelshade.
     static Uint32 AddCelshadeRecord(const RTXPTCelshadeData* pCelshade, std::vector<RTXPTCelshadeData>& Records)
@@ -1579,6 +1629,7 @@ struct RTXPTSceneFrameBuilder::Impl
         float                              ProxyWeight       = 0.0f;
         std::vector<SkinJob>               SkinJobs;
         std::vector<SkyOccluder>           SkyOccluders;
+        std::vector<BehindSkyInstance>     BehindSkyInstances;
         Uint32                             ValidPreviousRigidInstances   = 0;
         Uint32                             ValidPreviousSkinnedInstances = 0;
         TLASInstances.reserve(Snapshot->Instances.size());
@@ -1762,6 +1813,8 @@ struct RTXPTSceneFrameBuilder::Impl
 
             Instance.Flags = bFiltered ? RAYTRACING_INSTANCE_FORCE_NO_OPAQUE : RAYTRACING_INSTANCE_NONE;
             Instance.Mask  = pState->Mask;
+            if (pState->BehindSkyMask != 0)
+                BehindSkyInstances.push_back({TLASInstances.size(), pState->BehindSkyMask});
             TLASInstances.push_back(Instance);
         }
 
@@ -1807,6 +1860,12 @@ struct RTXPTSceneFrameBuilder::Impl
 
         if (SkyOccludersSupported)
         {
+            // Nothing is behind the sky without occluders.
+            if (SkyOccluders.empty())
+                BehindSkyInstances.clear();
+            const RTXPTErrorCode BehindSkyCode = PrepareBehindSkyInstances(pContext, BehindSkyInstances, TLASInstances, BindingsChanged);
+            if (BehindSkyCode != RTXPTErrorCode::Ok)
+                return BehindSkyCode;
             const RTXPTErrorCode SkyCode = PrepareSkyOccluders(pContext, std::move(SkyOccluders), BindingsChanged);
             if (SkyCode != RTXPTErrorCode::Ok)
                 return SkyCode;
@@ -1892,6 +1951,8 @@ struct RTXPTSceneFrameBuilder::Impl
         Frame.EntityLightCount            = EffectsSupported ? static_cast<Uint32>(Snapshot->EntityLights->size()) : 0u;
         Frame.EntityLightMask             = EffectsSupported ? BuiltEntityLightMask : Uint8{0};
         Frame.pSkyTLAS                    = SkyOccludersSupported ? SkyTLAS.TLAS.RawPtr() : nullptr;
+        Frame.pBehindSkyTLAS              = SkyOccludersSupported ? BehindSkyTLAS.TLAS.RawPtr() : nullptr;
+        Frame.BehindSkyMask               = SkyOccludersSupported ? BuiltBehindSkyMask : Uint8{0};
         Frame.pVertexBuffer               = Vertices.Buffer;
         Frame.pSkinnedVertexBuffer        = SkinnedVertices.Buffer;
         Frame.pDirectionBuffer            = Directions.Buffer;
@@ -2028,7 +2089,9 @@ struct RTXPTSceneFrameBuilder::Impl
         SkyOccludersSupported = false;
         SkyTLAS.Release();
         BuiltSkyOccluders.clear();
-        EffectsSupported = false;
+        BehindSkyTLAS.Release();
+        BuiltBehindSkyMask = 0;
+        EffectsSupported   = false;
         EffectQuadBLAS.Release();
         EffectQuadVertices.Release();
         EffectTLAS.Release();
@@ -2121,6 +2184,11 @@ RTXPTErrorCode RTXPTSceneFrameBuilder::Initialize(IRenderDevice* pDevice, const 
     I.SkyTLAS.ScratchName           = "RTXPT sky occluder TLAS scratch buffer";
     I.SkyTLAS.HitGroupStride        = 0;
     I.SkyTLAS.BindingMode           = HIT_GROUP_BINDING_MODE_USER_DEFINED;
+    I.BehindSkyTLAS.Name            = "RTXPT behind sky TLAS";
+    I.BehindSkyTLAS.InstanceName    = "RTXPT behind sky TLAS instance buffer";
+    I.BehindSkyTLAS.ScratchName     = "RTXPT behind sky TLAS scratch buffer";
+    I.BehindSkyTLAS.HitGroupStride  = kHitGroupStride;
+    I.BehindSkyTLAS.BindingMode     = HIT_GROUP_BINDING_MODE_USER_DEFINED;
     I.SkyOccludersSupported         = IsRTXPTSkyOccludersSupported(pDevice);
     I.EffectRecords.Name            = "RTXPT effect buffer";
     I.EffectRecords.Minimum         = kMinEffects;

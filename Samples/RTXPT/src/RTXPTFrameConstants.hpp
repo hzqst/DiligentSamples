@@ -96,12 +96,15 @@ constexpr Uint8 kRTXPTDefaultInstanceMask = 0xFF;
 // (RTXPTSceneEntityLightDesc::OwnerCastsShadows): the host leaves the instances of that owner out of it. From a view
 // model those rays also include the bits of Camera that World lacks, and leave out those of World that Camera lacks.
 // Without it the lights shadow as the others.
+// BehindSky, 0 for none, selects the instances that what the camera sees does not lose behind sky occluders: those whose
+// RTXPTInstanceDesc::BehindSkyMask shares a bit with it. Its bits have nothing to do with those of the other masks.
 struct RTXPTViewInstanceMasks
 {
     Uint8 Camera           = kRTXPTDefaultInstanceMask;
     Uint8 World            = kRTXPTDefaultInstanceMask;
     Uint8 Effects          = 0;
     Uint8 EntityLightOwner = 0;
+    Uint8 BehindSky        = 0;
 };
 
 // The light sampling techniques of PathTracerConstants::NEEType and RTXPTLightsBakerSettings::ImportanceSamplingType.
@@ -173,8 +176,13 @@ struct PathTracerConstants
     Uint32 entityLightCount              = 0;
     Uint32 entityLightOwnerInclusionMask = 0; // RTXPTViewInstanceMasks::EntityLightOwner.
     float  displayExposure               = 0; // The exposure tone mapping applies, but for RTXPTRayTracingDispatch::pDisplayExposureSRV.
+
+    Uint32 behindSkyInclusionMask = 0; // The instances the camera sees behind sky occluders (RTXPTViewInstanceMasks::BehindSky).
+    Uint32 _behindSkyPadding0     = 0;
+    Uint32 _behindSkyPadding1     = 0;
+    Uint32 _behindSkyPadding2     = 0;
 };
-static_assert(sizeof(PathTracerConstants) == 416, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(PathTracerConstants) == 432, "PathTracerConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, sampleBaseIndex) == 8, "PathTracerConstants sampleBaseIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, invSubSampleCount) == 32, "PathTracerConstants invSubSampleCount offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, frameIndex) == 48, "PathTracerConstants frameIndex offset must match PathTracer/PathTracerShared.h");
@@ -191,6 +199,7 @@ static_assert(offsetof(PathTracerConstants, prevCamera) == 288, "PathTracerConst
 static_assert(offsetof(PathTracerConstants, entityLightInclusionMask) == 400, "PathTracerConstants entityLightInclusionMask offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, entityLightOwnerInclusionMask) == 408, "PathTracerConstants entityLightOwnerInclusionMask offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(PathTracerConstants, displayExposure) == 412, "PathTracerConstants displayExposure offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(PathTracerConstants, behindSkyInclusionMask) == 416, "PathTracerConstants behindSkyInclusionMask offset must match PathTracer/PathTracerShared.h");
 
 struct RTXPTEnvMapConstants
 {
@@ -290,20 +299,20 @@ struct SampleConstants
     float2 padding0          = {};
 };
 // These check the host side only; tests/FrameConstantsLayoutTest.cpp compares the compiled shader's layout with it.
-static_assert(sizeof(SampleConstants) == 1648, "SampleConstants layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SampleConstants) == 1664, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTimeRest) == 128, "SampleConstants cameraPositionAndTimeRest offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, view) == 160, "SampleConstants view offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, previousView) == 528, "SampleConstants previousView offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, camera) == 896, "SampleConstants camera offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, ptConsts) == 1008, "SampleConstants ptConsts offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, envMap) == 1424, "SampleConstants envMap offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, sun) == 1552, "SampleConstants sun offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, backgroundColor) == 1600, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, initialMediumSlots) == 1616, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, initialMediumCount) == 1624, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, sceneTimePeriods) == 1628, "SampleConstants sceneTimePeriods offset must match PathTracer/PathTracerShared.h");
-static_assert(offsetof(SampleConstants, previousSceneTime) == 1632, "SampleConstants previousSceneTime offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, envMap) == 1440, "SampleConstants envMap offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, sun) == 1568, "SampleConstants sun offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, backgroundColor) == 1616, "SampleConstants backgroundColor offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, initialMediumSlots) == 1632, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, initialMediumCount) == 1640, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, sceneTimePeriods) == 1644, "SampleConstants sceneTimePeriods offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, previousSceneTime) == 1648, "SampleConstants previousSceneTime offset must match PathTracer/PathTracerShared.h");
 static_assert(sizeof(SampleConstants::initialMediumSlots) == sizeof(uint2), "SampleConstants initialMediumSlots must match the uint2 of PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants

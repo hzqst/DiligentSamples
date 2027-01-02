@@ -341,10 +341,11 @@ struct RTXPTEmbeddedView::Impl
         bool World               = false;
         bool OwnerLight          = false; //Shadow rays from the world that leave out the owner of an entity light.
         bool OwnerLightViewModel = false; //The same shadow rays from a view model.
+        bool BehindSky           = false; //What the camera sees behind sky occluders.
 
         bool operator==(const InstanceVisibility& Other) const
         {
-            return Camera == Other.Camera && World == Other.World && OwnerLight == Other.OwnerLight && OwnerLightViewModel == Other.OwnerLightViewModel;
+            return Camera == Other.Camera && World == Other.World && OwnerLight == Other.OwnerLight && OwnerLightViewModel == Other.OwnerLightViewModel && BehindSky == Other.BehindSky;
         }
     };
     //An instance that affects the image of the Reference view: one its rays can hit, or one that lights the scene.
@@ -411,6 +412,7 @@ struct RTXPTEmbeddedView::Impl
             Visibility.World               = (Instance->Mask & Masks.World) != 0;
             Visibility.OwnerLight          = (Instance->Mask & OwnerLightMask) != 0;
             Visibility.OwnerLightViewModel = (Instance->Mask & OwnerLightViewModelMask) != 0;
+            Visibility.BehindSky           = (Instance->BehindSkyMask & Masks.BehindSky) != 0;
 
             const bool Hidden = Visibility == InstanceVisibility{};
             // Sky occluders hide the scene whatever their masks.
@@ -580,6 +582,7 @@ struct RTXPTEmbeddedView::Impl
         Bindings.pEffectBuffer                 = Frame.pEffectBuffer;
         Bindings.pEntityLightBuffer            = Frame.pEntityLightBuffer;
         Bindings.pSkyTLAS                      = Frame.pSkyTLAS;
+        Bindings.pBehindSkyTLAS                = Frame.pBehindSkyTLAS;
         return Rays.Bind(Context, Bindings);
     }
 
@@ -986,6 +989,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
     PT.cameraInstanceInclusionMask      = InstanceMasks.Camera;
     PT.worldInstanceInclusionMask       = InstanceMasks.World;
+    PT.behindSkyInclusionMask           = InstanceMasks.BehindSky & Frame.BehindSkyMask;
     PT.effectInclusionMask              = EffectMask & Frame.EffectMask;
     PT.entityLightInclusionMask         = EffectMask & Frame.EntityLightMask;
     PT.entityLightCount                 = Frame.EntityLightCount;

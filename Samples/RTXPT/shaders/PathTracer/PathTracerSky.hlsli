@@ -6,6 +6,11 @@
 // ray, shadow rays among them, passes, so that the environment and the lights behind them light the scene. Ray generation
 // finds them inline in a TLAS of their own before it traces a segment, and ends the segment there: it misses unless it
 // hits the scene closer than that.
+//
+// The instances with a bit of the view's mask (RTXPTInstanceDesc::BehindSkyMask) show behind the occluders all the same. They
+// are in one more TLAS, which a segment traces from the occluder on when it meets one of them there and nothing of the scene
+// before. What the camera sees from then on, as through a translucent instance, is in that TLAS alone: the rest of the scene
+// behind the occluder stays hidden.
 
 #include "PathTracer.hlsli"
 
@@ -21,6 +26,7 @@
 
 #if RTXPT_TRACE_SKY_OCCLUDERS || defined(__INTELLISENSE__)
 RaytracingAccelerationStructure t_SkyBVH;
+RaytracingAccelerationStructure t_BehindSkyBVH;
 
 namespace PathTracer
 {
@@ -42,6 +48,59 @@ namespace PathTracer
         query.TraceRayInline(t_SkyBVH, RAY_FLAG_NONE, kSkyOccluderInstanceMask, ray);
         query.Proceed();
         return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : ray.TMax;
+    }
+
+    // Whether ray, the next one of path, meets an instance the view sees behind sky occluders.
+    bool MeetsInstanceBehindSky(const PathState path, const RayDesc ray)
+    {
+        const uint mask = g_Const.ptConsts.behindSkyInclusionMask;
+        if (mask == 0u)
+            return false;
+
+        RayQuery<RAY_FLAG_NONE> query;
+        query.TraceRayInline(t_BehindSkyBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, ray);
+        Bridge::findScatterHit(ray, path.isDeltaOnlyPath(), query);
+        return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+
+    // Whether ray, the next one of path, meets the scene.
+    bool MeetsScene(const PathState path, const uint instanceMask, const RayDesc ray)
+    {
+        RayQuery<RAY_FLAG_NONE> query;
+        query.TraceRayInline(t_SceneBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, instanceMask, ray);
+        Bridge::findScatterHit(ray, path.isDeltaOnlyPath(), query);
+        return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+
+    // Limits ray, the next one of path, by the sky occluders, and returns the TLAS it traces: false for the scene, where it ends
+    // at the occluder it meets, and true for t_BehindSkyBVH, where it starts at that occluder.
+    bool LimitRayBySky(inout PathState path, const uint instanceMask, inout RayDesc ray)
+    {
+        if (!SeesSkyOccluders(path))
+            return false;
+        // Fill replays such a segment of Build as well, which stored the counters with the layer.
+        if (path.getCounter(PackedCounters::BehindSky) != 0u)
+            return true;
+
+        const float skyT = FindSkyOccluder(ray);
+        if (!(skyT < ray.TMax))
+            return false;
+
+        RayDesc front  = ray;
+        RayDesc behind = ray;
+        front.TMax     = skyT;
+        behind.TMin    = skyT;
+
+        // Few rays meet an instance behind the sky, so that is found first. Both queries accept what the traced ray does.
+        if (!MeetsInstanceBehindSky(path, behind) || MeetsScene(path, instanceMask, front))
+        {
+            ray = front;
+            return false;
+        }
+
+        path.setCounter(PackedCounters::BehindSky, 1u);
+        ray = behind;
+        return true;
     }
 } // namespace PathTracer
 #endif

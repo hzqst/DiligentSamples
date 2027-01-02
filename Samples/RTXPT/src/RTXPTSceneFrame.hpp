@@ -142,6 +142,11 @@ struct RTXPTSceneFrame
     // (IsRTXPTSkyOccludersSupported), null on another one. It is bound even without any, and binds no hit groups: only inline
     // rays trace it.
     ITopLevelAS* pSkyTLAS = nullptr;
+    // The instances that views see behind those occluders (RTXPTInstanceDesc::BehindSkyMask), on the same devices, null on
+    // another one, and the union of their masks. Without occluders it holds none. It is bound even then. Each instance has the
+    // instance ID it has in pTLAS and starts at its first hit group, as every geometry there binds the same ones.
+    ITopLevelAS* pBehindSkyTLAS = nullptr;
+    Uint8        BehindSkyMask  = 0;
 
     Uint32 InstanceCount    = 0;
     Uint32 SubInstanceCount = 0;

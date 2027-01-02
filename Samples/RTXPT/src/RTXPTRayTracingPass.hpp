@@ -168,6 +168,8 @@ struct RTXPTRayTracingBindings
     IBuffer*     pEntityLightBuffer = nullptr;
     // The TLAS of the sky occluders (RTXPTSceneFrame::pSkyTLAS), for a pass compiled with them.
     ITopLevelAS* pSkyTLAS = nullptr;
+    // The TLAS of the instances seen behind them (RTXPTSceneFrame::pBehindSkyTLAS), for the same pass.
+    ITopLevelAS* pBehindSkyTLAS = nullptr;
 };
 
 struct RTXPTRayTracingVariantStats
