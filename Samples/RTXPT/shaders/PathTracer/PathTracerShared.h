@@ -139,6 +139,12 @@ struct PathTracerConstants
     // scene unit, not in working units.
     float displayExposure;
 
+    // The instances the view's camera sees behind sky occluders (RTXPTViewInstanceMasks::BehindSky), 0 for none.
+    uint behindSkyInclusionMask;
+    uint _behindSkyPadding0;
+    uint _behindSkyPadding1;
+    uint _behindSkyPadding2;
+
     uint GetActiveDenoisingLayerCount()
     {
 #if defined(RTXPT_ACTIVE_DENOISING_LAYER_COUNT)

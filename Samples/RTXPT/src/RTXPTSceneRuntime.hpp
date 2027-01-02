@@ -346,6 +346,9 @@ struct RTXPTInstanceBlend
 // Vertices for external deformation. UserKey identifies the instance in light sampling history and diagnostics.
 // Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the ray's
 // inclusion mask (see RTXPTViewInstanceMasks).
+// BehindSkyMask selects the views whose cameras see the instance behind sky occluders too
+// (RTXPTSceneRuntime::SetInstanceSkyOccluder): those whose RTXPTViewInstanceMasks::BehindSky shares a bit with it. The
+// camera rays of those views must hit the instance by Mask as well, so that it shows on both sides of an occluder.
 // ViewModel marks the surface of a view model: the rays leaving it take the camera's inclusion mask, so that a view model
 // a view's camera rays see also shows in its own reflections and shadows.
 // pCelshades, when not null, tells how the surfaces of each of the MaterialCount material slots are cel shaded
@@ -371,6 +374,7 @@ struct RTXPTInstanceDesc
     Uint32                     MaterialCount    = 0;
     bool                       Enabled          = true;
     Uint8                      Mask             = kRTXPTDefaultInstanceMask;
+    Uint8                      BehindSkyMask    = 0;
     const float4x4*            pPose            = nullptr;
     Uint32                     PoseMatrixCount  = 0;
     Uint64                     UserKey          = 0;
@@ -583,6 +587,7 @@ struct RTXPTSceneInstanceState
     bool                                                   Enabled          = true;
     bool                                                   SkyOccluder      = false;
     Uint8                                                  Mask             = kRTXPTDefaultInstanceMask;
+    Uint8                                                  BehindSkyMask    = 0;
     Uint64                                                 UserKey          = 0;
     bool                                                   ViewModel        = false;
     bool                                                   MirroredVertices = false;
@@ -716,7 +721,8 @@ public:
     RTXPTSceneResult SetInstanceMaterial(RTXPTInstanceHandle Handle, Uint32 Slot, RTXPTMaterialHandle Material);
     RTXPTSceneResult SetInstanceEnabled(RTXPTInstanceHandle Handle, bool Enabled);
     // Makes the instance a sky occluder, or a surface again. What a view's camera sees of the scene, directly and through
-    // mirrors and smooth glass, ends at the front faces of an enabled sky occluder, and the environment shows there. No other ray
+    // mirrors and smooth glass, ends at the front faces of an enabled sky occluder, and the environment shows there, but for
+    // the instances the view sees behind it (SetInstanceBehindSkyMask). No other ray
     // meets it, whatever its mask, and it lights nothing. On a device without inline ray tracing
     // (IsRTXPTSkyOccludersSupported) it hides nothing. It is a content change. An instance of a deformable geometry cannot
     // be one: InvalidArgument.
@@ -724,6 +730,9 @@ public:
     // Changes which views' rays hit the instance (see RTXPTInstanceDesc::Mask). It is not a content change: a view
     // whose visible instances change resets its own history (see RTXPTEmbeddedView::Render).
     RTXPTSceneResult SetInstanceMask(RTXPTInstanceHandle Handle, Uint8 Mask);
+    // Changes which views' cameras see the instance behind sky occluders (see RTXPTInstanceDesc::BehindSkyMask). As with
+    // SetInstanceMask, it is not a content change.
+    RTXPTSceneResult SetInstanceBehindSkyMask(RTXPTInstanceHandle Handle, Uint8 BehindSkyMask);
     // Changes where the instance fades in near the cameras. It is a content change.
     RTXPTSceneResult SetInstanceNearFade(RTXPTInstanceHandle Handle, const RTXPTInstanceNearFade& NearFade);
     // Changes the opacity of the instance (see RTXPTInstanceDesc::Opacity). It is a content change, unless it applies to no

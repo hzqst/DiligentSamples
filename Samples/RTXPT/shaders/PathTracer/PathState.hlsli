@@ -56,6 +56,8 @@ enum class PackedCounters
     DiffuseBounces         = 0,
     RejectedHits           = 1,
     BouncesFromDenoisingLayer = 2,
+    // Nonzero once the path has passed a sky occluder to an instance behind it (PathTracerSky.hlsli). PathFlags has no bit left.
+    BehindSky              = 3,
 };
 
 struct PathState

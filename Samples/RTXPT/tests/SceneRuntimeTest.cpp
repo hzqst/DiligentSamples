@@ -391,6 +391,46 @@ static void TestSkyOccluders()
     Runtime.CancelUpdate();
 }
 
+// The views that see an instance behind sky occluders: none at first, and a change is not one of the content.
+static void TestBehindSkyMask()
+{
+    constexpr Uint8 FirstMask  = 1;
+    constexpr Uint8 SecondMask = 6;
+
+    RTXPTSceneRuntime         Runtime;
+    const RTXPTMaterialHandle Material = RegisterMaterial(Runtime);
+    const RTXPTGeometryHandle Geometry = RegisterTriangle(Runtime);
+
+    RTXPTInstanceHandle   Hidden, Seen;
+    RTXPTSceneSnapshotPtr Created, Changed, Same;
+    RequireResult(RTXPTSceneResult::InvalidState, Runtime.SetInstanceBehindSkyMask(Hidden, FirstMask), "mask behind the sky outside an update");
+
+    RTXPTInstanceDesc Desc = MakeInstance(Geometry, Material);
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin creation");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Hidden), "create the hidden instance");
+    Desc.BehindSkyMask = FirstMask;
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CreateInstance(Desc, Seen), "create the seen instance");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Created), "commit creation");
+    Require(Created->Instances[0]->BehindSkyMask == 0, "no view sees a new instance behind the sky");
+    Require(Created->Instances[1]->BehindSkyMask == FirstMask, "the mask of the description");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the change");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBehindSkyMask(Hidden, SecondMask), "change the mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Changed), "commit the change");
+    Require(Changed->Instances[0]->BehindSkyMask == SecondMask && Created->Instances[0]->BehindSkyMask == 0, "only the new snapshot has the mask");
+    Require(Changed->Instances[0]->Mask == Created->Instances[0]->Mask, "the mask of the scene TLAS stays");
+    Require(Changed->ContentRevision == Created->ContentRevision, "the mask is not content");
+
+    RTXPTSceneHistory History;
+    History.Publish(Created);
+    Require(History.FindPreviousRigid(*Changed->Instances[0]), "the surface keeps its history");
+
+    RequireResult(RTXPTSceneResult::Ok, Runtime.BeginUpdate(), "begin the same");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.SetInstanceBehindSkyMask(Hidden, SecondMask), "the same mask");
+    RequireResult(RTXPTSceneResult::Ok, Runtime.CommitUpdate(Same), "commit the same");
+    Require(Same->Instances[0] == Changed->Instances[0], "an equal mask changes nothing");
+}
+
 static void TestInstanceLifecycle()
 {
     RTXPTSceneRuntime         Runtime;
@@ -1361,6 +1401,7 @@ int main()
         TestUpdateRules();
         TestInstanceLifecycle();
         TestSkyOccluders();
+        TestBehindSkyMask();
         TestPosesMaterialsAndLights();
         TestPreparedRigidHistory();
         TestIndependentSurfaceLifetimes();

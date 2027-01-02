@@ -572,7 +572,8 @@ bool RTXPTRayTracingPass::Bind(IDeviceContext* pContext, const RTXPTRayTracingBi
         Bindings.pEffectTLAS == m_Bound.pEffectTLAS &&
         Bindings.pEffectBuffer == m_Bound.pEffectBuffer &&
         Bindings.pEntityLightBuffer == m_Bound.pEntityLightBuffer &&
-        Bindings.pSkyTLAS == m_Bound.pSkyTLAS;
+        Bindings.pSkyTLAS == m_Bound.pSkyTLAS &&
+        Bindings.pBehindSkyTLAS == m_Bound.pBehindSkyTLAS;
 
     if (!ObjectsEqual && !CreateBindings(Bindings))
     {
@@ -668,6 +669,7 @@ bool RTXPTRayTracingPass::CreateBindings(const RTXPTRayTracingBindings& Bindings
         {"t_EffectData", BufferSRV(Bindings.pEffectBuffer), false},
         {"t_EntityLightData", BufferSRV(Bindings.pEntityLightBuffer), false},
         {"t_SkyBVH", Bindings.pSkyTLAS, false},
+        {"t_BehindSkyBVH", Bindings.pBehindSkyTLAS, false},
     };
 
     bool EnvironmentReflected = false;

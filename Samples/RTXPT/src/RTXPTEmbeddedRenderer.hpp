@@ -341,6 +341,7 @@ public:
     //Reference restarts only its accumulation. The host need not reset the view for visibility changes.
     //Changes of the instances that no ray of the view can hit do not restart it, unless their surfaces light the scene.
     //
+    //InstanceMasks.BehindSky selects the instances its camera sees behind sky occluders (RTXPTInstanceDesc::BehindSkyMask).
     //InstanceMasks.Effects selects the effects the view sees (RTXPTSceneEffectDesc), on a device that supports them
     //(IsRTXPTEffectsSupported). Reference adds them to its samples and restarts its accumulation when they change
     //(RTXPTSceneSnapshot::GetEffectRevision); the realtime modes add them to their HDR after denoising, super resolution
