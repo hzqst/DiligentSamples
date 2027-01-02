@@ -283,9 +283,14 @@ struct SampleConstants
 
     // RTXPTSceneTime::Periods.
     float sceneTimePeriods = 0;
+
+    // The scene time of the previous frame (x: RTXPTSceneTime::Periods, y: RTXPTSceneTime::Rest), by which the realtime
+    // modes find how a scrolling normal map moved what a surface refracts or reflects. That of this frame without history.
+    float2 previousSceneTime = {};
+    float2 padding0          = {};
 };
 // These check the host side only; tests/FrameConstantsLayoutTest.cpp compares the compiled shader's layout with it.
-static_assert(sizeof(SampleConstants) == 1632, "SampleConstants layout must match PathTracer/PathTracerShared.h");
+static_assert(sizeof(SampleConstants) == 1648, "SampleConstants layout must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, cameraPositionAndTimeRest) == 128, "SampleConstants cameraPositionAndTimeRest offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, viewportSizeAndFrameIndex) == 144, "SampleConstants viewportSizeAndFrameIndex offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, view) == 160, "SampleConstants view offset must match PathTracer/PathTracerShared.h");
@@ -298,6 +303,7 @@ static_assert(offsetof(SampleConstants, backgroundColor) == 1600, "SampleConstan
 static_assert(offsetof(SampleConstants, initialMediumSlots) == 1616, "SampleConstants initialMediumSlots offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, initialMediumCount) == 1624, "SampleConstants initialMediumCount offset must match PathTracer/PathTracerShared.h");
 static_assert(offsetof(SampleConstants, sceneTimePeriods) == 1628, "SampleConstants sceneTimePeriods offset must match PathTracer/PathTracerShared.h");
+static_assert(offsetof(SampleConstants, previousSceneTime) == 1632, "SampleConstants previousSceneTime offset must match PathTracer/PathTracerShared.h");
 static_assert(sizeof(SampleConstants::initialMediumSlots) == sizeof(uint2), "SampleConstants initialMediumSlots must match the uint2 of PathTracer/PathTracerShared.h");
 
 struct SampleMiniConstants

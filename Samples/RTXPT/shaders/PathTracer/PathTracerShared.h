@@ -201,6 +201,10 @@ struct SampleConstants
 
     // The whole periods of kSceneTimePeriod seconds in the scene time.
     float sceneTimePeriods;
+
+    // The scene time of the previous frame (x: whole periods, y: the rest in seconds); that of this frame without history.
+    float2 previousSceneTime;
+    float2 padding0;
 };
 
 struct SampleMiniConstants

@@ -153,6 +153,8 @@ namespace PathTracer
         bool previousSurfaceUnchanged;
         // Zero normal means the reflector has no supported previous plane.
         float4 previousReflectionPlane;
+        // The shading normal a scrolling normal map gave the surface in the previous frame; zero without one.
+        float3 previousScrolledNormal;
 #endif
         uint    neeTriangleLightIndex;
         uint    neeAnalyticLightIndex;
@@ -177,6 +179,7 @@ namespace PathTracer
                                 bool previousSurfaceValid,
                                 bool previousSurfaceUnchanged,
                                 float4 previousReflectionPlane,
+                                float3 previousScrolledNormal,
 #endif
                                 uint neeTriangleLightIndex,
                                 uint neeAnalyticLightIndex,
@@ -194,6 +197,7 @@ namespace PathTracer
             ret.previousSurfaceValid = previousSurfaceValid;
             ret.previousSurfaceUnchanged = previousSurfaceUnchanged;
             ret.previousReflectionPlane = previousReflectionPlane;
+            ret.previousScrolledNormal = previousScrolledNormal;
 #endif
             ret.neeTriangleLightIndex = neeTriangleLightIndex;
             ret.neeAnalyticLightIndex = neeAnalyticLightIndex;

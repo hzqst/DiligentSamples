@@ -51,6 +51,16 @@ namespace PathTracer
         return normalize(cross(axis, normal));
     }
 
+    // normal turned by the unit normal tangentNormal of a normal map, in the tangent frame of tangent, whose w is its handedness.
+    inline float3 ApplyTangentNormal(float3 normal, float4 tangent, float3 tangentNormal)
+    {
+        const float3 T            = tangent.xyz;
+        const float3 B            = cross(normal, T) * tangent.w;
+        const float3 mappedNormal = T * tangentNormal.x + B * tangentNormal.y + normal * tangentNormal.z;
+        const float  lenSq        = dot(mappedNormal, mappedNormal);
+        return lenSq > 1e-8 ? mappedNormal * rsqrt(lenSq) : normal;
+    }
+
     inline SurfaceData LoadCurrentSurfaceData(BuiltInTriangleIntersectionAttributes Attributes,
                                               const PathState path,
                                               out float3 surfaceEmission)
@@ -150,19 +160,31 @@ namespace PathTracer
         if (!hasVertexTangent)
             worldNormal = vertexNormal;
 
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+        const float3 unmappedNormal         = worldNormal;
+        float3       previousScrolledNormal = 0.0.xxx;
+#endif
         const float2 sceneTime     = float2(g_Const.sceneTimePeriods, g_Const.cameraPositionAndTimeRest.w);
         const float3 tangentNormal = Bridge::ignoreMeshTangentSpace(material) ? float3(0.0, 0.0, 1.0) :
             Bridge::getTangentNormal(material, texCoord, footprint, sceneTime);
         if (abs(tangentNormal.x) + abs(tangentNormal.y) > 1e-5)
         {
             const float4 worldTangent = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, worldNormal);
-            const float3 T            = worldTangent.xyz;
-            const float3 B            = cross(worldNormal, T) * worldTangent.w;
-            const float3 mappedNormal = T * tangentNormal.x + B * tangentNormal.y + worldNormal * tangentNormal.z;
-            const float  lenSq        = dot(mappedNormal, mappedNormal);
-            if (lenSq > 1e-8)
-                worldNormal = mappedNormal * rsqrt(lenSq);
+            worldNormal               = ApplyTangentNormal(worldNormal, worldTangent, tangentNormal);
         }
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
+        // The normal the map gave the surface in the previous frame, in the same tangent frame as that of this one.
+        const bool previousMaterial = (subInstance.Flags & kSubInstanceFlagPreviousMaterial) != 0u;
+        if (previousSurfaceValid && previousMaterial && HasScrollingNormalMap(material) && !Bridge::ignoreMeshTangentSpace(material))
+        {
+            const float3 previousTangentNormal = Bridge::getTangentNormal(material, texCoord, footprint, g_Const.previousSceneTime);
+            const float4 worldTangent          = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, unmappedNormal);
+            previousScrolledNormal             = ApplyTangentNormal(unmappedNormal, worldTangent, previousTangentNormal);
+            if (hasVertexTangent && flipNormal)
+                previousScrolledNormal = -previousScrolledNormal;
+            previousScrolledNormal = CorrectShadingNormal(previousScrolledNormal, faceNormal, normalize(-rayDir));
+        }
+#endif
         // A supplied tangent frame still uses the original vertex orientation. Apply its
         // side change once, independently of how far the normal map perturbed the normal.
         if (hasVertexTangent && flipNormal)
@@ -350,7 +372,9 @@ namespace PathTracer
                             abs(dot(normalize(V2.normal), localNormal)) > planarNormalThreshold &&
                             abs(dot(worldNormal, geometricNormal)) > planarNormalThreshold;
         float4 previousReflectionPlane = 0.0.xxxx;
-        if (previousSurfaceValid && planar && (subInstance.Flags & kSubInstanceFlagPreviousRigidSurface) != 0u &&
+        // What a mirror with a scrolling normal map shows moves with the map, even where the map leaves it flat.
+        const bool planeKept = planar && !HasScrollingNormalMap(material);
+        if (previousSurfaceValid && planeKept && (subInstance.Flags & kSubInstanceFlagPreviousRigidSurface) != 0u &&
             (subInstance.Flags & kSubInstanceFlagPreviousMaterial) != 0u)
         {
             const float3 previousEdge1 = mul(float4(V1.position - V0.position, 0.0), subInstance.PreviousTransform).xyz;
@@ -369,6 +393,7 @@ namespace PathTracer
                                  previousSurfaceValid,
                                  previousUnchanged,
                                  previousReflectionPlane,
+                                 previousScrolledNormal,
 #endif
                                  neeTriangleLightIndex,
                                  0xFFFFFFFFu,
