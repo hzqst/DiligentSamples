@@ -354,10 +354,11 @@ struct RTXPTInstanceBlend
 // should not transmit light.
 // Opacity, from 0 to 1, is the share of the instance's surface that rays hit, at random per sample as with blended
 // materials; the hard shadows without noise pass through an instance below 1, as they do through blended materials. Below
-// 1, and at any opacity of an additive instance, the alpha of alpha tested materials blends too. It leaves out the transmissive materials, which let light through
-// themselves, but for those with kMaterialFlag_SurfaceOverTransmission. These, the surfaces of an additive instance (Blend),
-// and those of a translucent one that reflect diffusely alone, without cel shading, are layered: the rays that see them so
-// all hit them, without noise, and weigh their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade,
+// 1, and at any opacity of an additive instance, the alpha of alpha tested materials blends too. It leaves out the
+// transmissive materials, which let light through themselves, but for those with
+// kMaterialFlag_SurfaceOverTransmission. These, the surfaces of an additive instance (Blend), and those of a
+// translucent one that reflect diffusely alone, without cel shading, are layered: the rays that see them so all hit
+// them, without noise, and weigh their light by the opacity (RTXPTSceneInstanceState::IsLayered). As with NearFade,
 // the light sampling does not know of the opacity: emissive area lights light the scene in full.
 // MirroredVertices marks vertices that mirror the geometry their materials were authored for, whose front faces wind
 // clockwise in object space. ViewModel and MirroredVertices hold for the life of the instance.
