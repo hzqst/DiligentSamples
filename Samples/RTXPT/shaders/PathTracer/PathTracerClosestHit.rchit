@@ -174,7 +174,8 @@ namespace PathTracer
         }
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
         // The normal the map gave the surface in the previous frame, in the same tangent frame as that of this one.
-        if (previousSurfaceValid && HasScrollingNormalMap(material) && !Bridge::ignoreMeshTangentSpace(material))
+        const bool previousMaterial = (subInstance.Flags & kSubInstanceFlagPreviousMaterial) != 0u;
+        if (previousSurfaceValid && previousMaterial && HasScrollingNormalMap(material) && !Bridge::ignoreMeshTangentSpace(material))
         {
             const float3 previousTangentNormal = Bridge::getTangentNormal(material, texCoord, footprint, g_Const.previousSceneTime);
             const float4 worldTangent          = hasVertexTangent ? vertexTangent : Bridge::computeWorldTangent(V0, V1, V2, unmappedNormal);

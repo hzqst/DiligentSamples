@@ -22,12 +22,20 @@ namespace PathTracer
     // the rounding of the directions stays well within.
     static const float kUnbentRayCosine = 0.99999;
 
+    // Whether previousReflectionPlane of the path holds the previous ray of DenoisingLayersGetPreviousRay, not a plane.
+    inline bool DenoisingLayersHasPreviousRay(const PathState path)
+    {
+        const float3 previousDir = path.previousReflectionPlane.xyz;
+        return path.hasFlag(PathFlags::unsupportedMotionPath) && dot(previousDir, previousDir) > 0.5;
+    }
+
     // Whether the path, whose last ray has direction rayDir, shows a surface through panes of glass alone: it left every
     // volume it entered, in the direction of the camera ray. The surface then moves on screen as it does without the glass;
-    // a thick pane only shifts it a little.
+    // a thick pane only shifts it a little. Not through ripples that bent the ray in the previous frame.
     inline bool DenoisingLayersSeesThroughPanes(const PathState path, const float3 rayDir, const float3 cameraDir)
     {
-        return path.getVertexIndex() > 1 && path.isDeltaTransmissionPath() && !path.isInsideDielectricVolume() &&
+        const bool bentBefore = DenoisingLayersHasPreviousRay(path) && dot(path.previousReflectionPlane.xyz, cameraDir) < kUnbentRayCosine;
+        return !bentBefore && path.getVertexIndex() > 1 && path.isDeltaTransmissionPath() && !path.isInsideDielectricVolume() &&
             dot(rayDir, cameraDir) >= kUnbentRayCosine;
     }
 
@@ -41,41 +49,40 @@ namespace PathTracer
 #endif
     }
 
-    // The direction in which the delta lobe of surfaceData sent the ray of direction rayDir in the previous frame, when a
-    // scrolling normal map turns the lobe with time. Zero without such a map, where the surface lets the ray straight through,
-    // and where the lobe did not exist, as by total internal reflection.
-    inline float3 DenoisingLayersGetPreviousRayDirection(const float3 rayDir, const SurfaceData surfaceData, const DeltaLobe lobe)
+    // The previous ray of path once the delta lobe of surfaceData has sent it on, for PathState::previousReflectionPlane. Only the
+    // ripples of the last surface that bends the path are in it. Its direction is zero without such ripples, and where the lobe did
+    // not exist in the previous frame, as by total internal reflection.
+    inline float4 DenoisingLayersGetPreviousRay(const PathState path, const float3 rayDir, const SurfaceData surfaceData, const DeltaLobe lobe)
     {
-        const float3      normal      = surfaceData.previousScrolledNormal;
         const ShadingData shadingData = surfaceData.shadingData;
+        // A pane lets the ray straight through, whatever its normal map.
+        if (lobe.transmission != 0 && shadingData.mtl.isThinSurface())
+            return DenoisingLayersHasPreviousRay(path) ? path.previousReflectionPlane : 0.0.xxxx;
+
+        const float3 normal = surfaceData.previousScrolledNormal;
         if (dot(normal, normal) < 0.5)
-            return 0.0.xxx;
-        if (lobe.transmission == 0)
-            return reflect(rayDir, normal);
-        if (shadingData.mtl.isThinSurface())
-            return 0.0.xxx;
-        const float eta = shadingData.frontFacing ? shadingData.exteriorIoR / shadingData.interiorIoR : shadingData.interiorIoR / shadingData.exteriorIoR;
-        return refract(rayDir, normal, eta);
+            return 0.0.xxxx;
+        const float  eta         = shadingData.frontFacing ? shadingData.exteriorIoR / shadingData.interiorIoR : shadingData.interiorIoR / shadingData.exteriorIoR;
+        const float3 previousDir = lobe.transmission == 0 ? reflect(rayDir, normal) : refract(rayDir, normal, eta);
+        return float4(previousDir, path.GetSceneLength());
     }
 
-    // How far the scrolling normal map the path last left through a delta lobe has moved the image of the surface at position,
-    // which the pixel shows, since the previous frame, in the plane of that surface: the previous ray of the pixel met the plane
-    // somewhere else, and as the map turns neighboring rays about alike, the surface showed as far from the pixel, the other way.
-    // Zero without such a map.
-    inline float3 DenoisingLayersGetScrolledMotion(const PathState path, const float3 rayOrigin, const float3 position, const float3 faceNormal)
+    // How far a scrolling normal map has moved the image of the surface that the path, whose last ray has direction rayDir, ends at
+    // since the previous frame, in the plane of that surface: the previous ray of the pixel met the plane somewhere else, and as the
+    // map turns neighboring rays about alike, the surface showed as far from the pixel, the other way. Zero without such a map.
+    inline float3 DenoisingLayersGetScrolledMotion(const PathState path, const float3 rayDir, const float3 faceNormal)
     {
-        const float3 previousDir = path.previousReflectionPlane.xyz;
-        const bool   scrolled    = path.hasFlag(PathFlags::unsupportedMotionPath) && dot(previousDir, previousDir) > 0.5;
-        if (!scrolled)
+        if (!DenoisingLayersHasPreviousRay(path))
             return 0.0.xxx;
-        const float3 toPosition = position - rayOrigin;
-        const float  cosine     = dot(previousDir, faceNormal);
-        const float  hitT       = dot(toPosition, faceNormal) / cosine;
+        const float4 previousRay = path.previousReflectionPlane;
+        const float3 toPosition  = rayDir * (path.GetSceneLength() - previousRay.w);
+        const float  cosine      = dot(previousRay.xyz, faceNormal);
+        const float  hitT        = dot(toPosition, faceNormal) / cosine;
         // A ray along the plane, or away from it, showed another surface.
         const float kMaxLengthRatio = 2.0;
         if (!(hitT > 0.0) || hitT > kMaxLengthRatio * length(toPosition))
             return 0.0.xxx;
-        return toPosition - previousDir * hitT;
+        return toPosition - previousRay.xyz * hitT;
     }
 
     inline PathState SplitDeltaPath(const PathState oldPath,
@@ -106,7 +113,7 @@ namespace PathTracer
         newPath.setFlag(PathFlags::lostSurfacePath,
             oldPath.hasFlag(PathFlags::lostSurfacePath) || !surfaceData.hasPreviousSurface);
         newPath.previousReflectionPlane = supportedReflection ? surfaceData.previousReflectionPlane :
-            float4(DenoisingLayersGetPreviousRayDirection(rayDir, surfaceData, lobe), 0.0);
+            DenoisingLayersGetPreviousRay(oldPath, rayDir, surfaceData, lobe);
 
         if (lobe.transmission == 0)
         {
@@ -270,7 +277,7 @@ namespace PathTracer
             // The history stays unsupported: the motion follows the ripples of water only where they do not fold the image. It is
             // for DLSS RR, which takes the history of such a path all the same (DenoisingGuidesRR.hlsli).
             if (!blockedAtSurface)
-                worldMotion += DenoisingLayersGetScrolledMotion(path, rayOrigin, surfaceData.shadingData.posW, surfaceData.shadingData.faceNCorrected);
+                worldMotion += DenoisingLayersGetScrolledMotion(path, rayDir, surfaceData.shadingData.faceNCorrected);
             float3 virtualWorldMotion = mul(imageXform, worldMotion);
             const bool singleReflection = vertexIndex == 2 && !blockedAtSurface &&
                 !path.hasFlag(PathFlags::unsupportedMotionPath);
@@ -424,7 +431,12 @@ namespace PathTracer
             path.GetMotionVectorSceneLength() :
             kEnvironmentMapSceneDistance;
         const float3 virtualWorldPos = cameraRay.origin + cameraRay.dir * sceneLengthForMVs;
-        float3 motionVectors = Bridge::computeMotionVector(virtualWorldPos, virtualWorldPos);
+        // What DenoisingLayersGetScrolledMotion is for a surface, for the sky, which the turn of the ray alone moves.
+        float3 previousVirtualPos = virtualWorldPos;
+        if (!blockedAtSurface && DenoisingLayersHasPreviousRay(path))
+            previousVirtualPos += mul(path.GetImageXform(), rayDir - path.previousReflectionPlane.xyz) * sceneLengthForMVs;
+        float3 motionVectors = Bridge::computeMotionVector(virtualWorldPos, previousVirtualPos);
+        motionVectors = all(isfinite(motionVectors)) ? clamp(motionVectors, -HLF_MAX, HLF_MAX) : 0.0.xxx;
 
         bool isDominant = path.hasFlag(PathFlags::denoisingLayerOnDominantBranch);
         float3 skyAlbedo = sqrt(ReinhardMax(emission));
@@ -448,7 +460,7 @@ namespace PathTracer
                                                      isDominant,
                                                      path.flagsAndVertexIndex,
                                                      path.packedCounters,
-                                                     float4(virtualWorldPos, history));
+                                                     float4(previousVirtualPos, history));
         StoreDenoisingLayerInteriorList(path, workingContext);
 
         if (isDominant)

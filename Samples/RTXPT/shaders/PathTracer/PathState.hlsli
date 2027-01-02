@@ -67,8 +67,8 @@ struct PathState
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_DENOISING_LAYERS
     uint2 imageXformPacked;
     // The plane of the mirror that the path left, in the previous frame; its normal is zero without a supported one. For a
-    // path with unsupportedMotionPath, xyz is the direction of DenoisingLayersGetPreviousRayDirection, by which a scrolling
-    // normal map moves what it shows.
+    // path with unsupportedMotionPath that a surface with a scrolling normal map bent, the ray it had from there in the
+    // previous frame instead: xyz is its direction, and w the scene length of the path up to the surface.
     float4 previousReflectionPlane;
 #else
     uint2 pack45;

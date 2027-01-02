@@ -959,8 +959,10 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
             EffectMask != R.EffectMask || EffectRevision != R.EffectRevision ||
             NormalMapsScrolled || DisplayExposureChanged;
     }
-    const Uint32    Samples = ResetHistory ? 1u : R.Samples + 1u;
-    SampleConstants Constants;
+    const Uint32 Samples = ResetHistory ? 1u : R.Samples + 1u;
+    //Without history nothing moved since the previous frame.
+    const RTXPTSceneTime PreviousSceneTime = ResetHistory ? SceneTime : LastSceneTime;
+    SampleConstants      Constants;
     Constants.view                      = FrameView;
     Constants.previousView              = ResetHistory ? FrameView : R.PreviousView;
     Constants.camera                    = FrameCamera;
@@ -968,7 +970,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.viewProjInv               = View.MatClipToWorldNoOffset;
     Constants.cameraPositionAndTimeRest = float4{Camera.PosW, SceneTime.Rest};
     Constants.sceneTimePeriods          = SceneTime.Periods;
-    Constants.previousSceneTime         = ResetHistory ? float2{SceneTime.Periods, SceneTime.Rest} : float2{LastSceneTime.Periods, LastSceneTime.Rest};
+    Constants.previousSceneTime         = float2{PreviousSceneTime.Periods, PreviousSceneTime.Rest};
     Constants.viewportSizeAndFrameIndex = float4{float(R.Width), float(R.Height), 1.0f / R.Width, float(R.FrameIndex)};
     auto& PT                            = Constants.ptConsts;
     PT.imageWidth                       = R.Width;
