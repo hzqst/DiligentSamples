@@ -394,7 +394,8 @@ struct RTXPTEmbeddedView::Impl
     //masks themselves are not compared: their bits can be reassigned when another view or a hidden effect comes and goes. A
     //failed frame leaves OutputValid false, so the next sample starts a new accumulation regardless. May throw
     //std::bad_alloc.
-    bool UpdateReferenceContent(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks)
+    //BehindSkyMask is that of the instances the camera does see behind sky occluders: 0 in a scene without them.
+    bool UpdateReferenceContent(const RTXPTSceneSnapshot& Snapshot, const RTXPTViewInstanceMasks& Masks, Uint8 BehindSkyMask)
     {
         const Uint8 OwnerLightMask          = GetOwnerLightMask(false, Masks);
         const Uint8 OwnerLightViewModelMask = GetOwnerLightMask(true, Masks);
@@ -412,7 +413,7 @@ struct RTXPTEmbeddedView::Impl
             Visibility.World               = (Instance->Mask & Masks.World) != 0;
             Visibility.OwnerLight          = (Instance->Mask & OwnerLightMask) != 0;
             Visibility.OwnerLightViewModel = (Instance->Mask & OwnerLightViewModelMask) != 0;
-            Visibility.BehindSky           = (Instance->BehindSkyMask & Masks.BehindSky) != 0;
+            Visibility.BehindSky           = (Instance->BehindSkyMask & BehindSkyMask) != 0;
 
             const bool Hidden = Visibility == InstanceVisibility{};
             // Sky occluders hide the scene whatever their masks.
@@ -925,6 +926,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //change, the realtime modes, which add them after their history, never.
     const Uint8  EffectMask     = Frame.pEffectTLAS ? InstanceMasks.Effects : Uint8{0};
     const Uint64 EffectRevision = Frame.Snapshot->GetEffectRevision(EffectMask);
+    const Uint8  BehindSkyMask  = InstanceMasks.BehindSky & Frame.BehindSkyMask;
     //Reference accumulation restarts on any camera/projection or effect change, on any change of the scene the view shows, and, with a scrolling
     //normal map resident, on any change of the time the shaders read (RTXPTSceneTime). The host additionally resets
     //cuts, pipeline changes and discontinuities; successful executed frames alone advance history. Cel shading and
@@ -951,7 +953,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
         bool ContentChanged;
         try
         {
-            ContentChanged = R.UpdateReferenceContent(*Frame.Snapshot, InstanceMasks);
+            ContentChanged = R.UpdateReferenceContent(*Frame.Snapshot, InstanceMasks, BehindSkyMask);
         }
         catch (const std::bad_alloc&)
         {
@@ -989,7 +991,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     PT.environmentNEEEnabled            = (Frame.pLights->GetEmissiveTriangleCount() << 1u) | (S.Environment.GetLightsBakerParams().Enabled > 0.0f ? 1u : 0u);
     PT.cameraInstanceInclusionMask      = InstanceMasks.Camera;
     PT.worldInstanceInclusionMask       = InstanceMasks.World;
-    PT.behindSkyInclusionMask           = InstanceMasks.BehindSky & Frame.BehindSkyMask;
+    PT.behindSkyInclusionMask           = BehindSkyMask;
     PT.effectInclusionMask              = EffectMask & Frame.EffectMask;
     PT.entityLightInclusionMask         = EffectMask & Frame.EntityLightMask;
     PT.entityLightCount                 = Frame.EntityLightCount;

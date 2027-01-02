@@ -31,6 +31,9 @@ RaytracingAccelerationStructure t_BehindSkyBVH;
 namespace PathTracer
 {
     static const uint kSkyOccluderInstanceMask = 0xFFu;
+    // How far before a sky occluder, as a share of its distance, a ray starts to look for the instances behind it: a surface
+    // in the plane of the occluder is then behind it, as the limits of a ray leave out what lies exactly at them.
+    static const float kBehindSkyTolerance = 1e-5;
 
     // Whether the next segment of path ends at sky occluders: the camera sees it directly, or through mirrors and smooth
     // glass. One that a rough or diffuse surface scattered does not, as light sampling there, which shares the environment
@@ -72,13 +75,13 @@ namespace PathTracer
         return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     }
 
-    // Limits ray, the next one of path, by the sky occluders, and returns the TLAS it traces: false for the scene, where it ends
-    // at the occluder it meets, and true for t_BehindSkyBVH, where it starts at that occluder.
+    // Limits ray, the next one of path, by the sky occluders, and returns whether it traces t_BehindSkyBVH: if so, it starts at
+    // the occluder it meets, and if not, it traces the scene and ends there.
     bool LimitRayBySky(inout PathState path, const uint instanceMask, inout RayDesc ray)
     {
         if (!SeesSkyOccluders(path))
             return false;
-        // Fill replays such a segment of Build as well, which stored the counters with the layer.
+        // Also when Fill replays such a segment: Build stored the counters with the layer.
         if (path.getCounter(PackedCounters::BehindSky) != 0u)
             return true;
 
@@ -89,7 +92,7 @@ namespace PathTracer
         RayDesc front  = ray;
         RayDesc behind = ray;
         front.TMax     = skyT;
-        behind.TMin    = skyT;
+        behind.TMin    = max(ray.TMin, skyT * (1.0 - kBehindSkyTolerance));
 
         // Few rays meet an instance behind the sky, so that is found first. Both queries accept what the traced ray does.
         if (!MeetsInstanceBehindSky(path, behind) || MeetsScene(path, instanceMask, front))

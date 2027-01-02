@@ -347,8 +347,8 @@ struct RTXPTInstanceBlend
 // Mask is the mask of the TLAS instance: a view's rays hit the instance only where it shares a bit with the ray's
 // inclusion mask (see RTXPTViewInstanceMasks).
 // BehindSkyMask selects the views whose cameras see the instance behind sky occluders too
-// (RTXPTSceneRuntime::SetInstanceSkyOccluder): those whose RTXPTViewInstanceMasks::BehindSky shares a bit with it. Whether
-// they see it there does not depend on Mask.
+// (RTXPTSceneRuntime::SetInstanceSkyOccluder): those whose RTXPTViewInstanceMasks::BehindSky shares a bit with it. The
+// camera rays of those views must hit the instance by Mask as well, so that it shows on both sides of an occluder.
 // ViewModel marks the surface of a view model: the rays leaving it take the camera's inclusion mask, so that a view model
 // a view's camera rays see also shows in its own reflections and shadows.
 // pCelshades, when not null, tells how the surfaces of each of the MaterialCount material slots are cel shaded
