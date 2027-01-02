@@ -240,6 +240,14 @@ float evalFresnelSchlick(float f0, float f90, float cosTheta)
 
 float evalFresnelDielectric(float eta, float cosThetaI, out float cosThetaT)
 {
+    // Equal indices let the ray straight through. At grazing incidence 1 - cosThetaI^2 can round to 1,
+    // giving a zero transmitted cosine and full reflection even on a layered surface.
+    if (eta == 1.0)
+    {
+        cosThetaT = saturate(abs(cosThetaI));
+        return 0.0;
+    }
+
     eta       = max(eta, 1e-7);
     cosThetaI = clamp(cosThetaI, -1.0, 1.0);
     if (cosThetaI < 0.0)
