@@ -7,7 +7,6 @@
 #include "Utils/StatelessSampleGenerators.hlsli"
 #include "PathTracer.hlsli"
 #include "PathTracerEffects.hlsli"
-#include "PathTracerSky.hlsli"
 
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_DENOISING_LAYERS || defined(__INTELLISENSE__)
 float2 FirstHitFromVBuffer(inout PathState path,
@@ -109,14 +108,6 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 
     const uint instanceMask = PathTracer::GetScatterInstanceMask(path);
 #if RTXPT_TRACE_EFFECTS
-    // The effects show from the start of the segment on, also when it starts at a sky occluder below.
-    const RayDesc effectRay = ray;
-#endif
-#if RTXPT_TRACE_SKY_OCCLUDERS
-    const float sceneTMax = ray.TMax;
-    const bool  behindSky = PathTracer::LimitRayBySky(path, instanceMask, ray);
-#endif
-#if RTXPT_TRACE_EFFECTS
     // The segment's distance to what it hits is how far the hit or miss advances the path.
     const bool   seesEffects       = path.isDeltaTransmissionPath();
     const float3 effectThroughput  = path.GetThp();
@@ -125,26 +116,12 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
 
 #if USE_DX_HIT_OBJECT_EXTENSION
     RayQuery<RAY_FLAG_NONE> rayQuery;
-#if RTXPT_TRACE_SKY_OCCLUDERS
-    if (behindSky)
-    {
-        rayQuery.TraceRayInline(t_BehindSkyBVH, RAY_FLAG_NONE, g_Const.ptConsts.behindSkyInclusionMask, ray);
-        Bridge::findScatterHit(ray, path.isDeltaOnlyPath(), rayQuery);
-    }
-    else
-#endif
-    {
-        Bridge::traceScatterRay(ray, instanceMask, path.isDeltaOnlyPath(), rayQuery);
-    }
+    Bridge::traceScatterRay(ray, instanceMask, path.isDeltaOnlyPath(), rayQuery);
     if (rayQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     {
 #if RTXPT_TRACE_EFFECTS
         if (seesEffects)
-            effectRadiance += PathTracer::TraceEffects(effectRay, ray.TMax, effectThroughput);
-#endif
-#if RTXPT_TRACE_SKY_OCCLUDERS
-        if (ray.TMax < sceneTMax)
-            PathTracer::AbsorbToSkyOccluder(path, ray.TMax);
+            effectRadiance += PathTracer::TraceEffects(ray, ray.TMax, effectThroughput);
 #endif
         PathTracer::HandleMiss(path, ray.Origin, ray.Direction, kMaxRayTravel, workingContext);
         return;
@@ -158,35 +135,19 @@ void nextHit(inout PathState path, inout float2 tMinMax, const PathTracer::Worki
     dx::HitObject::Invoke(hit, payload);
 #else
     PathPayload payload = PathPayload::pack(path);
-#if RTXPT_TRACE_SKY_OCCLUDERS
-    if (behindSky)
-    {
-        TraceRay(t_BehindSkyBVH,
-                 RAY_FLAG_NONE,
-                 g_Const.ptConsts.behindSkyInclusionMask,
-                 RTXPT_PRIMARY_RAY_INDEX,
-                 RTXPT_HIT_GROUP_STRIDE,
-                 RTXPT_PRIMARY_RAY_INDEX,
-                 ray,
-                 payload);
-    }
-    else
-#endif
-    {
-        TraceRay(t_SceneBVH,
-                 RAY_FLAG_NONE,
-                 instanceMask,
-                 RTXPT_PRIMARY_RAY_INDEX,
-                 RTXPT_HIT_GROUP_STRIDE,
-                 RTXPT_PRIMARY_RAY_INDEX,
-                 ray,
-                 payload);
-    }
+    TraceRay(t_SceneBVH,
+             RAY_FLAG_NONE,
+             instanceMask,
+             RTXPT_PRIMARY_RAY_INDEX,
+             RTXPT_HIT_GROUP_STRIDE,
+             RTXPT_PRIMARY_RAY_INDEX,
+             ray,
+             payload);
 #endif
     path = PathPayload::unpack(payload);
 #if RTXPT_TRACE_EFFECTS
     if (seesEffects)
-        effectRadiance += PathTracer::TraceEffects(effectRay, min(path.GetSceneLength() - effectSceneLength, ray.TMax), effectThroughput);
+        effectRadiance += PathTracer::TraceEffects(ray, path.GetSceneLength() - effectSceneLength, effectThroughput);
 #endif
 
     tMinMax = float2(0.0, kMaxRayTravel);

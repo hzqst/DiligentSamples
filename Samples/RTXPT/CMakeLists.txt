@@ -144,7 +144,6 @@ set(SHADERS
     shaders/PathTracer/BSDFs/StandardBSDFData.hlsli
     shaders/PathTracer/PathTracerSample.rgen
     shaders/PathTracer/PathTracerEffects.hlsli
-    shaders/PathTracer/PathTracerSky.hlsli
     shaders/PathTracer/PathTracerEffectResources.hlsli
     shaders/PathTracer/PathTracerEntityLights.hlsli
     shaders/PathTracer/PathTracerCelshade.hlsli

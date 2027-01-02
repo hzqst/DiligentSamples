@@ -196,10 +196,10 @@ namespace Bridge
         return rayQuery.CommittedStatus() == COMMITTED_NOTHING ? ray.TMax : rayQuery.CommittedRayT();
     }
 
-#if USE_DX_HIT_OBJECT_EXTENSION || RTXPT_ENABLE_SKY_OCCLUDERS
-    // Finishes rayQuery, which traces ray, with the candidate filter of the primary hit group.
-    void findScatterHit(RayDesc ray, bool deltaOnlyPath, inout RayQuery<RAY_FLAG_NONE> rayQuery)
+#if USE_DX_HIT_OBJECT_EXTENSION
+    void traceScatterRay(RayDesc ray, uint instanceMask, bool deltaOnlyPath, inout RayQuery<RAY_FLAG_NONE> rayQuery)
     {
+        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
         while (rayQuery.Proceed())
         {
             if (rayQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -208,14 +208,6 @@ namespace Bridge
                                        ray.Origin + ray.Direction * rayQuery.CandidateTriangleRayT(), deltaOnlyPath))
                 rayQuery.CommitNonOpaqueTriangleHit();
         }
-    }
-#endif
-
-#if USE_DX_HIT_OBJECT_EXTENSION
-    void traceScatterRay(RayDesc ray, uint instanceMask, bool deltaOnlyPath, inout RayQuery<RAY_FLAG_NONE> rayQuery)
-    {
-        rayQuery.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, instanceMask, ray);
-        findScatterHit(ray, deltaOnlyPath, rayQuery);
     }
 
     dx::HitObject makeScatterHit(inout RayQuery<RAY_FLAG_NONE> rayQuery)

@@ -122,10 +122,7 @@ struct RTXPTRayTracingPassCreateInfo
     bool   EnableSharc                  = false;
     // Compiles the effects the camera rays see (RTXPTSceneEffectDesc) into the Reference and BuildDenoisingLayers
     // variants, on a device with inline ray tracing (IsRTXPTEffectsSupported); Bind then requires their TLAS and records.
-    bool EnableEffects = false;
-    // Ends the rays the camera sees at the sky occluders (RTXPTSceneRuntime::SetInstanceSkyOccluder) in every variant but
-    // SharcTrain, on a device with inline ray tracing; Bind then requires their TLAS.
-    bool EnableSkyOccluders    = false;
+    bool EnableEffects         = false;
     bool HybridDenoisingLayers = false;
 };
 
@@ -166,10 +163,6 @@ struct RTXPTRayTracingBindings
     ITopLevelAS* pEffectTLAS        = nullptr;
     IBuffer*     pEffectBuffer      = nullptr;
     IBuffer*     pEntityLightBuffer = nullptr;
-    // The TLAS of the sky occluders (RTXPTSceneFrame::pSkyTLAS), for a pass compiled with them.
-    ITopLevelAS* pSkyTLAS = nullptr;
-    // The TLAS of the instances seen behind them (RTXPTSceneFrame::pBehindSkyTLAS), for the same pass.
-    ITopLevelAS* pBehindSkyTLAS = nullptr;
 };
 
 struct RTXPTRayTracingVariantStats
