@@ -74,6 +74,8 @@ static constexpr ExpectedMember s_Members[] = {
     {"initialMediumSlots", offsetof(SampleConstants, initialMediumSlots), kRTXPTInitialMediumCapacity},
     {"initialMediumCount", offsetof(SampleConstants, initialMediumCount), 1},
     {"sceneTimePeriods", offsetof(SampleConstants, sceneTimePeriods)},
+    {"previousSceneTime", offsetof(SampleConstants, previousSceneTime)},
+    {"padding0", offsetof(SampleConstants, padding0)},
 };
 
 // Whether the shader declares Member as a uint (Components 1) or a uintN vector, not an array.

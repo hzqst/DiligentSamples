@@ -1335,13 +1335,15 @@ void RTXPTSample::UpdateFrameConstants(double CurrTime)
     const PathTracerCameraData PreviousCamera = m_HasPreviousFrameConstants ? m_PreviousFrameCamera : CurrentCamera;
     const PathTracerViewData   PreviousView   = m_HasPreviousFrameConstants ? m_PreviousFrameView : CurrentView;
 
-    const RTXPTSceneTime SceneTime = SplitRTXPTSceneTime(CurrTime);
+    const RTXPTSceneTime SceneTime         = SplitRTXPTSceneTime(CurrTime);
+    const RTXPTSceneTime PreviousSceneTime = m_HasPreviousFrameConstants ? SplitRTXPTSceneTime(m_LastFrameTime) : SceneTime;
 
     m_LastFrameTime                                = CurrTime;
     m_LastFrameConstants.viewProj                  = ViewProj;
     m_LastFrameConstants.viewProjInv               = ViewProj.Inverse();
     m_LastFrameConstants.cameraPositionAndTimeRest = float4{CameraPosition.x, CameraPosition.y, CameraPosition.z, SceneTime.Rest};
     m_LastFrameConstants.sceneTimePeriods          = SceneTime.Periods;
+    m_LastFrameConstants.previousSceneTime         = float2{PreviousSceneTime.Periods, PreviousSceneTime.Rest};
     m_LastFrameConstants.viewportSizeAndFrameIndex = float4{Width, Height, Width > 0.0f ? 1.0f / Width : 0.0f, static_cast<float>(m_FrameIndex)};
     m_LastFrameConstants.view                      = CurrentView;
     m_LastFrameConstants.previousView              = PreviousView;

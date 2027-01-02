@@ -41,6 +41,43 @@ namespace PathTracer
 #endif
     }
 
+    // The direction in which the delta lobe of surfaceData sent the ray of direction rayDir in the previous frame, when a
+    // scrolling normal map turns the lobe with time. Zero without such a map, where the surface lets the ray straight through,
+    // and where the lobe did not exist, as by total internal reflection.
+    inline float3 DenoisingLayersGetPreviousRayDirection(const float3 rayDir, const SurfaceData surfaceData, const DeltaLobe lobe)
+    {
+        const float3      normal      = surfaceData.previousScrolledNormal;
+        const ShadingData shadingData = surfaceData.shadingData;
+        if (dot(normal, normal) < 0.5)
+            return 0.0.xxx;
+        if (lobe.transmission == 0)
+            return reflect(rayDir, normal);
+        if (shadingData.mtl.isThinSurface())
+            return 0.0.xxx;
+        const float eta = shadingData.frontFacing ? shadingData.exteriorIoR / shadingData.interiorIoR : shadingData.interiorIoR / shadingData.exteriorIoR;
+        return refract(rayDir, normal, eta);
+    }
+
+    // How far the scrolling normal map the path last left through a delta lobe has moved the image of the surface at position,
+    // which the pixel shows, since the previous frame, in the plane of that surface: the previous ray of the pixel met the plane
+    // somewhere else, and as the map turns neighboring rays about alike, the surface showed as far from the pixel, the other way.
+    // Zero without such a map.
+    inline float3 DenoisingLayersGetScrolledMotion(const PathState path, const float3 rayOrigin, const float3 position, const float3 faceNormal)
+    {
+        const float3 previousDir = path.previousReflectionPlane.xyz;
+        const bool   scrolled    = path.hasFlag(PathFlags::unsupportedMotionPath) && dot(previousDir, previousDir) > 0.5;
+        if (!scrolled)
+            return 0.0.xxx;
+        const float3 toPosition = position - rayOrigin;
+        const float  cosine     = dot(previousDir, faceNormal);
+        const float  hitT       = dot(toPosition, faceNormal) / cosine;
+        // A ray along the plane, or away from it, showed another surface.
+        const float kMaxLengthRatio = 2.0;
+        if (!(hitT > 0.0) || hitT > kMaxLengthRatio * length(toPosition))
+            return 0.0.xxx;
+        return toPosition - previousDir * hitT;
+    }
+
     inline PathState SplitDeltaPath(const PathState oldPath,
                                     const float3 rayDir,
                                     const SurfaceData surfaceData,
@@ -68,7 +105,8 @@ namespace PathTracer
             oldPath.hasFlag(PathFlags::changedMotionPath) || !surfaceData.previousSurfaceUnchanged);
         newPath.setFlag(PathFlags::lostSurfacePath,
             oldPath.hasFlag(PathFlags::lostSurfacePath) || !surfaceData.hasPreviousSurface);
-        newPath.previousReflectionPlane = surfaceData.previousReflectionPlane;
+        newPath.previousReflectionPlane = supportedReflection ? surfaceData.previousReflectionPlane :
+            float4(DenoisingLayersGetPreviousRayDirection(rayDir, surfaceData, lobe), 0.0);
 
         if (lobe.transmission == 0)
         {
@@ -229,6 +267,10 @@ namespace PathTracer
             float sceneLengthForMVs = blockedAtSurface ? path.GetMotionVectorSceneLength() : path.GetSceneLength();
             float3 virtualWorldPos  = cameraRay.origin + cameraRay.dir * sceneLengthForMVs;
             float3 worldMotion      = surfaceData.prevPosW - surfaceData.shadingData.posW;
+            // The history stays unsupported: the motion follows the ripples of water only where they do not fold the image. It is
+            // for DLSS RR, which takes the history of such a path all the same (DenoisingGuidesRR.hlsli).
+            if (!blockedAtSurface)
+                worldMotion += DenoisingLayersGetScrolledMotion(path, rayOrigin, surfaceData.shadingData.posW, surfaceData.shadingData.faceNCorrected);
             float3 virtualWorldMotion = mul(imageXform, worldMotion);
             const bool singleReflection = vertexIndex == 2 && !blockedAtSurface &&
                 !path.hasFlag(PathFlags::unsupportedMotionPath);

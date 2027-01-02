@@ -929,7 +929,8 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     //compensation and limits of the auto one restarts it as well. An adapting auto exposure, which only the GPU knows, does not: the frames it changed the look of fade out as
     //the accumulation goes on.
     const RTXPTSceneTime    SceneTime          = SplitRTXPTSceneTime(Time);
-    const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && SceneTime != SplitRTXPTSceneTime(R.PreviousTime);
+    const RTXPTSceneTime    LastSceneTime      = SplitRTXPTSceneTime(R.PreviousTime);
+    const bool              NormalMapsScrolled = Frame.HasScrollingNormalMaps && SceneTime != LastSceneTime;
     const RTXPTSunConstants Sun                = MakeRTXPTSunConstants(*Frame.pLights);
     //Whether the traced radiance depends on the display exposure: through cel shading in the sun, which takes inline rays, or
     //through display-referred emission.
@@ -967,6 +968,7 @@ RTXPTErrorCode RTXPTEmbeddedView::Render(const PathTracerCameraData& Camera, con
     Constants.viewProjInv               = View.MatClipToWorldNoOffset;
     Constants.cameraPositionAndTimeRest = float4{Camera.PosW, SceneTime.Rest};
     Constants.sceneTimePeriods          = SceneTime.Periods;
+    Constants.previousSceneTime         = ResetHistory ? float2{SceneTime.Periods, SceneTime.Rest} : float2{LastSceneTime.Periods, LastSceneTime.Rest};
     Constants.viewportSizeAndFrameIndex = float4{float(R.Width), float(R.Height), 1.0f / R.Width, float(R.FrameIndex)};
     auto& PT                            = Constants.ptConsts;
     PT.imageWidth                       = R.Width;
