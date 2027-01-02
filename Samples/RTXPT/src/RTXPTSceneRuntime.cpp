@@ -502,7 +502,7 @@ RTXPTSceneResult ValidateMaterialDesc(const RTXPTMaterialDesc& Desc)
     }
     if ((Data.flags & kMaterialFlag_AlphaTested) && (Data.flags & kMaterialFlag_AlphaBlend))
         return RTXPTSceneResult::InvalidArgument;
-    if ((Data.flags & kMaterialFlag_CullBackFaces) && (Data.flags & kMaterialFlag_TwoSidedEmission))
+    if ((Data.flags & kMaterialFlag_CullBackFaces) && (Data.flags & (kMaterialFlag_TwoSidedEmission | kMaterialFlag_DoubleSided)))
         return RTXPTSceneResult::InvalidArgument;
     if (!IsFinite(Data.baseColorFactor.w) || !IsFinite(Data.alphaCutoff))
         return RTXPTSceneResult::InvalidArgument;

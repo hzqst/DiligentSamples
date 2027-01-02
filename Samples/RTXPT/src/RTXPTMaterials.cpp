@@ -283,6 +283,9 @@ void FillMaterialPTDataFromGLTF(const GLTF::Material& Material, MaterialPTData& 
     // glTF doubleSided=false does not cull back faces: kMaterialFlag_CullBackFaces is tested in any-hit, so it would take
     // every single-sided opaque geometry off the opaque BLAS path. HLND2T#2472 moves back-face culling to the hardware.
 
+    if (Material.DoubleSided)
+        Data.flags |= kMaterialFlag_DoubleSided;
+
     if (RTXPTMaterialIsAlphaTested(Material) && (Data.flags & kMaterialFlag_HasBaseColorTexture) != 0u)
         Data.flags |= kMaterialFlag_AlphaTested;
 

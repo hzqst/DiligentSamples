@@ -536,6 +536,7 @@ static const uint kMaterialFlagDisplayReferredEmission     = 0x40000u;
 static const uint kMaterialFlagDiffuseReflectionOnly       = 0x80000u;
 static const uint kMaterialFlagDoubleSidedOcclusion        = 0x100000u;
 static const uint kMaterialFlagSurfaceOverTransmission     = 0x200000u;
+static const uint kMaterialFlagDoubleSided                 = 0x800000u;
 
 // Whether the normal map of material moves with time: it perturbs the normal and a layer of it has a velocity. Mirrors
 // Diligent::HasScrollingNormalMap in RTXPTMaterialData.hpp.
@@ -567,11 +568,19 @@ float MaterialCoverage(MaterialPTData material, float textureAlpha)
 }
 
 // Whether the alpha of material weighs the surface of subInstance, instead of a cutoff that decides whether it is there:
-// that of blended materials, and that of alpha tested ones where the opacity of the instance is below 1.
+// that of blended materials, and that of alpha tested ones where the instance blends, by an opacity below 1 or additively.
 bool BlendsMaterialAlpha(SubInstanceData subInstance, MaterialPTData material)
 {
-    const bool blendsTestedAlpha = subInstance.opacity < 1.0 && (material.flags & kMaterialFlagAlphaTested) != 0u;
+    const bool blends            = subInstance.opacity < 1.0 || IsAdditiveSubInstance(subInstance);
+    const bool blendsTestedAlpha = blends && (material.flags & kMaterialFlagAlphaTested) != 0u;
     return blendsTestedAlpha || (material.flags & kMaterialFlagAlphaBlend) != 0u;
+}
+
+// Whether a layered surface of material shows on its front faces alone: all but the double sided ones. Light leaving closed
+// glass passes its back faces as they are, whether they are double sided or not.
+bool ShowsLayerOnFrontFacesAlone(MaterialPTData material)
+{
+    return (material.flags & kMaterialFlagDoubleSided) == 0u || (material.flags & kMaterialFlagHasTransmission) != 0u;
 }
 
 // Whether a ray sees subInstance, of material, as a layered surface: every such ray hits it, and the hit shader weighs its
